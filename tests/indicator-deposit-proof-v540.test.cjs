@@ -108,3 +108,12 @@ test('Fresh sufficient indicator approval wins over an older insufficient genera
  c.state.verifications=[old,fresh];r.ea_indicator_renewal_requests=[{status:'pending',created_at:new Date(now-500).toISOString()}];assert.equal(verify().state,'pending');
  r.ea_indicator_renewal_requests[0].created_at=new Date(now-2000).toISOString();assert.equal(verify().state,'ok');
 });
+
+test('Admin renewal queue detects new and resolved requests and bypasses cache on refresh',()=>{
+ const core=read('admin-ea-indicator-v238.js');const enterprise=read('admin-ea-indicator-enterprise-v374.js');
+ const a=core.indexOf('function pendingRenewalKey('),b=core.indexOf('let renewalPollBusy=',a);const ctx={};vm.createContext(ctx);vm.runInContext(core.slice(a,b),ctx);
+ ctx.rows=[{id:'renewal-b',status:'pending'},{id:'renewal-a',status:'pending'},{id:'old',status:'fulfilled'}];
+ assert.equal(vm.runInContext('pendingRenewalKey(rows)',ctx),'renewal-a|renewal-b');ctx.rows[0].status='fulfilled';assert.equal(vm.runInContext('pendingRenewalKey(rows)',ctx),'renewal-a');
+ assert.match(core,/window\.setInterval\(refreshRenewalQueue,30000\)/);assert.match(core,/await window\.PSPEAIAdmin\.load\(true\)/);assert.match(enterprise,/return api\.load\(true\)/);
+ const i=enterprise.indexOf('function statusMatch('),j=enterprise.indexOf('function setOptions(',i);const c={issuedStatuses:new Set(['ready','downloaded']),isExpired:()=>true,r:{status:'downloaded',ea_indicator_renewal_requests:[{status:'pending'}]}};vm.createContext(c);vm.runInContext(enterprise.slice(i,j),c);assert.equal(vm.runInContext("statusMatch(r,'new')",c),true);assert.equal(vm.runInContext("statusMatch(r,'expired')",c),false);
+});

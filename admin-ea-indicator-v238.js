@@ -259,7 +259,29 @@ async function saveRequest(e,r){
 }
 // Read-only admin presentation snapshot. The underlying RLS and verification gates stay authoritative.
 function snapshot(){return {products:state.products.slice(),requests:state.requests.slice(),verifications:state.verifications.slice(),tab:state.tab,loaded:state.loaded,loading:state.loading,loadError:state.loadError}}
+// Check only the lightweight pending-renewal index while the admin queue is visible.
+// Refresh the full snapshot when a new request arrives or a pending request is resolved.
+// Do not disrupt an open file-issue form, and do not poll hidden pages.
+function pendingRenewalKey(rows){return (rows||[]).filter(x=>x.status==='pending').map(x=>String(x.id)).sort().join('|')}
+let renewalPollBusy=false;
+async function refreshRenewalQueue(){
+ const page=document.getElementById('page-eaindicator');
+ if(document.hidden||!page?.classList.contains('active')||document.getElementById('eaiAModal')||state.loading||renewalPollBusy)return;
+ const c=db();if(!c||!state.loaded)return;
+ renewalPollBusy=true;
+ try{
+  const result=await indicatorTimed(c.from('ea_indicator_renewal_requests').select('id,status').eq('status','pending'),10000);
+  if(result.error)throw result.error;
+  const local=pendingRenewalKey(state.requests.flatMap(r=>r.ea_indicator_renewal_requests||[]));
+  if(local!==pendingRenewalKey(result.data)&&!document.getElementById('eaiAModal')&&!document.hidden&&page.classList.contains('active')){
+   await window.PSPEAIAdmin.load(true);
+  }
+ }catch(error){console.warn('Indicator renewal queue refresh failed:',error?.message||error)}
+ finally{renewalPollBusy=false}
+}
 window.PSPEAIAdmin={load,tab,productForm,requestForm,proof,rejectNotUnder,approveAndDeliver,verificationFor,getSnapshot:snapshot};
+if(typeof window.setInterval==='function')window.setInterval(refreshRenewalQueue,30000);
+document.addEventListener?.('visibilitychange',refreshRenewalQueue);
 function init(){inject();if(document.getElementById('page-eaindicator')?.classList.contains('active'))setTimeout(()=>window.PSPEAIAdmin?.load(),100)}
 window.addEventListener('psp-admin-auth-ready',()=>{if(document.getElementById('page-eaindicator')?.classList.contains('active'))window.PSPEAIAdmin?.load()});
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
