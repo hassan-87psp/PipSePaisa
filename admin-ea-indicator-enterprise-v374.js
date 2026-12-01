@@ -162,8 +162,8 @@ function statusMatch(r,key){
  if(key==='total')return true;
  if(key==='rejected')return st==='rejected';
  if(key==='expired')return isExpired(r);
- if(key==='approved')return issuedStatuses.has(st)&&!isExpired(r);
- if(key==='new')return !issuedStatuses.has(st)&&st!=='rejected';
+ if(key==='approved')return issuedStatuses.has(st)&&!isExpired(r)&&!r.ea_indicator_renewal_requests?.some(x=>x.status==='pending');
+ if(key==='new')return r.ea_indicator_renewal_requests?.some(x=>x.status==='pending')||(!issuedStatuses.has(st)&&st!=='rejected');
  return false;
 }
 function setOptions(id,pairs,value,label){
@@ -189,10 +189,11 @@ function card(r){
  const remarks=String(r.user_note||'').trim();
  const issued=issuedStatuses.has(String(r.status||'').toLowerCase());
  const expired=isExpired(r);
- const status=expired?'Expired':issued?'Approved':r.status==='rejected'?'Rejected':'Unchecked';
+ const renewal=r.ea_indicator_renewal_requests?.find(x=>x.status==='pending');
+ const status=renewal?'New File Requested':expired?'Expired':issued?'Approved':r.status==='rejected'?'Rejected':'Unchecked';
  const brokerValid=['exness','dprime','xm'].includes(String(r.broker||'').trim().toLowerCase());
- const badge=expired?'License expired':issued?'File delivered':r.status==='rejected'?'Rejected':brokerValid?'Awaiting review':'Correct broker';
- const action=expired?'Renew / Review':issued?'View License':r.status==='rejected'?'Reapprove / Issue':'Review & Issue';
+ const badge=renewal?'Renewal pending':expired?'License expired':issued?'File delivered':r.status==='rejected'?'Rejected':brokerValid?'Awaiting review':'Correct broker';
+ const action=renewal?'Review & Renew':expired?'Renew / Review':issued?'View License':r.status==='rejected'?'Reapprove / Issue':'Review & Issue';
  const proofButtons=[
    r.deposit_proof_path?'<button type="button" class="eaiV374-proofBtn" data-e374-proof="'+escape(r.id)+'" data-e374-kind="deposit" aria-label="View deposit proof for account '+escape(r.trading_account_id||'')+'">📎 View Deposit Proof</button>':'<small class="eaiV374-noProof">Deposit proof not uploaded</small>',
    r.payment_proof_path?'<button type="button" class="eaiV374-proofBtn" data-e374-proof="'+escape(r.id)+'" data-e374-kind="payment">View Payment Proof</button>':''
@@ -207,7 +208,7 @@ function card(r){
   (remarks?'<div class="eaiV374-remarks"><strong>Student remarks</strong><span>'+escape(remarks)+'</span></div>':'')+
   '<span class="eaiV374-productFile">'+(r.licensed_file_name?'File: '+escape(r.licensed_file_name):'File not delivered')+'</span>'+
   '<div class="eaiV374-proofs">'+proofButtons+'</div></div>'+
-  '<div class="eaiV374-flags"><span class="eaiV374-stage '+statusClass(r)+'">'+escape(status)+'</span>'+
+  '<div class="eaiV374-flags"><span class="eaiV374-stage '+ (renewal?'pending':statusClass(r))+'">'+escape(status)+'</span>'+
   '<span class="eaiV374-broker '+(issued&&!expired?'ok':'needs')+'">'+escape(badge)+'</span></div>'+
   '<div class="eaiS-timeCol"><small>Time remaining</small>'+time+'</div>'+
   '<div class="eaiV374-actions"><button type="button" data-e374-request="'+escape(r.id)+'">'+action+' <span aria-hidden="true">→</span></button></div></article>';
@@ -299,7 +300,7 @@ function attachDrawer(requestId){
  const accountId=String(r.trading_account_id||'—');
  const safeName=escape(student),safeAccount=escape(accountId),safeBroker=escape(String(r.broker||'').trim().toLowerCase()==='other'?'Other — name not provided':r.broker||'Not provided');
  const head=modal.querySelector('.eaiA-mhead b');
- if(head)head.textContent='Issue Indicator File';
+ if(head)head.textContent=r.ea_indicator_renewal_requests?.some(x=>x.status==='pending')?'Renew Indicator File':'Issue Indicator File';
  const header=document.createElement('div');
  header.className='eaiS-student eaiA-wide';
  header.innerHTML='<div class="eaiS-studentTop"><div class="eaiS-avatar">'+escape(student.trim().charAt(0).toUpperCase()||'P')+'</div>'+
