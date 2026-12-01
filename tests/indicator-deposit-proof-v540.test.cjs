@@ -90,3 +90,21 @@ test('Custom broker is mandatory and saved as its actual name, not Other',()=>{
 
 test('New file request is available exactly 48 hours before expiry and after expiry',()=>{const user=read('ea-indicator-user-v215.js');const from=user.indexOf('function renewalEligible('),to=user.indexOf('function renewalButton(',from);const c={Date};vm.createContext(c);vm.runInContext(user.slice(from,to),c);const expiry='2026-12-03T00:00:00Z',t=Date.parse(expiry);for(const [status,offset,expected] of [['ready',48*3600000,true],['downloaded',48*3600000+1,false],['ready',0,true],['ready',-1,true],['pending',0,false]]){c.row={status,license_expires_at:expiry};c.at=t-offset;assert.equal(vm.runInContext('renewalEligible(row,at)',c),expected)}assert.match(user,/ea_indicator_renewal_requests'\).insert/);});
 test('Renewal is visible in the admin queue without overwriting the issued license',()=>{const html=cardFor({status:'downloaded',ea_indicator_renewal_requests:[{status:'pending'}]});assert.match(html,/New File Requested/);assert.match(html,/Review &amp; Renew|Review & Renew/);assert.match(html,/Renewal pending/);});
+
+test('Fresh sufficient indicator approval wins over an older insufficient general verification',()=>{
+ const src=read('admin-ea-indicator-v238.js');
+ const a=src.indexOf('function norm(v)'),b=src.indexOf('function pendingCount()',a);
+ const now=Date.now(),future=new Date(now+30*86400000).toISOString(),reviewed=new Date(now-1000).toISOString();
+ const baseRow={user_id:'u1',broker:'dprime',trading_account_id:'60031018',submission_status:'approved',approved_expires_at:future};
+ const old={...baseRow,available_deposit:300},fresh={...baseRow,available_deposit:500,reviewed_at:reviewed};
+ const r={user_id:'u1',product_id:'p1',broker:'DPrime',trading_account_id:'60031018',deposit_amount:500};
+ const c={state:{products:[{id:'p1',requirements:{min_deposit_usd:500}}],verifications:[old,fresh]},r};vm.createContext(c);vm.runInContext(src.slice(a,b),c);
+ const verify=()=>vm.runInContext('verificationFor(r)',c);
+ assert.equal(verify().state,'ok');assert.equal(verify().row.available_deposit,500);
+ c.state.verifications=[fresh,old];assert.equal(verify().row.available_deposit,500);
+ c.state.verifications=[old];assert.equal(verify().state,'funding');
+ c.state.verifications=[old,{...fresh,trading_account_id:'999999'}];assert.equal(verify().state,'funding');
+ c.state.verifications=[old,{...fresh,approved_expires_at:new Date(now-1).toISOString()}];assert.equal(verify().state,'funding');
+ c.state.verifications=[old,fresh];r.ea_indicator_renewal_requests=[{status:'pending',created_at:new Date(now-500).toISOString()}];assert.equal(verify().state,'pending');
+ r.ea_indicator_renewal_requests[0].created_at=new Date(now-2000).toISOString();assert.equal(verify().state,'ok');
+});
