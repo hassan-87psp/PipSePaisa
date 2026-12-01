@@ -77,7 +77,28 @@ async function load(force){
  finally{state.loadPromise=null}
 }
 function norm(v){return String(v==null?'':v).trim().toLowerCase()}
-function verificationFor(r){const rows=state.verifications.filter(v=>String(v.user_id)===String(r.user_id));if(!rows.length)return{state:'none',row:null,label:'No broker verification found'};const matches=rows.filter(v=>norm(v.broker)===norm(r.broker)&&String(v.trading_account_id||'').trim()===String(r.trading_account_id||'').trim());const renewal=r.ea_indicator_renewal_requests?.find(x=>x.status==='pending');const same=renewal?matches.find(v=>v.reviewed_at&&Date.parse(v.reviewed_at)>=Date.parse(renewal.created_at)&&Date.parse(v.approved_expires_at)>Date.now()):matches.find(v=>norm(v.submission_status)==='approved'&&(!v.approved_expires_at||Date.parse(v.approved_expires_at)>Date.now()))||matches[0];if(renewal&&!same)return{state:'pending',row:null,label:'New file requested — review deposit and renew account approval'};if(same&&norm(same.submission_status)==='approved'&&(!same.approved_expires_at||new Date(same.approved_expires_at)>new Date())){var p=state.products.find(x=>x.id===r.product_id),min=Number(p?.requirements?.min_deposit_usd)||0;if(Number(same.available_deposit||0)<min)return{state:'funding',row:same,label:'Verified account; funding below $'+min};return{state:'ok',row:same,label:'Verified under PipSePaisa · $'+Number(same.available_deposit||0).toFixed(2)+' approved'};}if(same&&norm(same.submission_status)==='approved'&&same.approved_expires_at&&new Date(same.approved_expires_at)<=new Date())return{state:'expired',row:same,label:'Broker verification expired'};if(same)return{state:'pending',row:same,label:'Verification '+(same.submission_status||'pending')};const approved=rows.find(v=>norm(v.submission_status)==='approved');if(approved)return{state:'different',row:approved,label:'Approved account is different'};return{state:'none',row:rows[0],label:'No approved broker account'} }
+function verificationFor(r){
+ const rows=state.verifications.filter(v=>String(v.user_id)===String(r.user_id));
+ if(!rows.length)return{state:'none',row:null,label:'No broker verification found'};
+ const matches=rows.filter(v=>norm(v.broker)===norm(r.broker)&&String(v.trading_account_id||'').trim()===String(r.trading_account_id||'').trim());
+ const renewal=r.ea_indicator_renewal_requests?.find(x=>x.status==='pending');
+ const product=state.products.find(x=>x.id===r.product_id),min=Number(product?.requirements?.min_deposit_usd)||0;
+ const active=v=>norm(v.submission_status)==='approved'&&(!v.approved_expires_at||Date.parse(v.approved_expires_at)>Date.now());
+ const eligible=v=>active(v)&&Number(v.available_deposit||0)>=min&&(!v.reviewed_at||Number(v.available_deposit||0)>=Number(r.deposit_amount||0))&&(!renewal||(v.reviewed_at&&Date.parse(v.reviewed_at)>=Date.parse(renewal.created_at)&&Date.parse(v.approved_expires_at)>Date.now()));
+ // A general verification may coexist with an indicator-specific approval.
+ // Choose a qualifying exact-account record before inspecting insufficient or expired records.
+ const candidates=matches.filter(eligible).sort((a,b)=>Number(!!b.reviewed_at)-Number(!!a.reviewed_at)||(Date.parse(b.reviewed_at||b.updated_at||'')||0)-(Date.parse(a.reviewed_at||a.updated_at||'')||0));
+ const valid=candidates[0];
+ if(valid)return{state:'ok',row:valid,label:'Verified under PipSePaisa · $'+Number(valid.available_deposit||0).toFixed(2)+' approved'};
+ if(renewal)return{state:'pending',row:null,label:'New file requested — review deposit and renew account approval'};
+ const same=matches.find(active)||matches.find(v=>norm(v.submission_status)==='approved')||matches[0];
+ if(same&&active(same))return{state:'funding',row:same,label:'Verified account; funding below required amount'};
+ if(same&&norm(same.submission_status)==='approved'&&same.approved_expires_at&&Date.parse(same.approved_expires_at)<=Date.now())return{state:'expired',row:same,label:'Broker verification expired'};
+ if(same)return{state:'pending',row:same,label:'Verification '+(same.submission_status||'pending')};
+ const approved=rows.find(v=>norm(v.submission_status)==='approved');
+ if(approved)return{state:'different',row:approved,label:'Approved account is different'};
+ return{state:'none',row:rows[0],label:'No approved broker account'};
+}
 function pendingCount(){return state.requests.filter(r=>['pending','under_review'].includes(norm(r.status))||r.ea_indicator_renewal_requests?.some(x=>x.status==='pending')).length}
 function syncPendingBadge(){const n=pendingCount(),b=document.getElementById('eaiANavPending'),t=document.getElementById('eaiAReqCount');if(b){b.textContent=String(n);b.style.display=n?'inline-flex':'none'}if(t)t.textContent=n?'('+n+')':'(0)'}
 function tab(t){state.tab=t;document.getElementById('eaiAProductsTab')?.classList.toggle('on',t==='products');document.getElementById('eaiARequestsTab')?.classList.toggle('on',t==='requests');render()}
