@@ -7,7 +7,8 @@ on:
       - 'scripts/generate-public-articles.mjs'
       - '.github/workflows/public-articles-seo-sync.yml'
   schedule:
-    - cron: '17 * * * *'
+    # Keep periodic article publication and removal in sync; manual dispatch remains available.
+    - cron: '17 */2 * * *'
   workflow_dispatch:
 
 permissions:
