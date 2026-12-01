@@ -126,7 +126,7 @@ function rowsFromSnapshot(){
  const rank=r=>({
   pending:0,under_review:1,approved:2,license_preparing:2,rejected:3,ready:4,downloaded:5
  })[String(r.status||'').toLowerCase()]??6;
- rows.sort((a,b)=>rank(a)-rank(b)||(new Date(a.created_at||0)-new Date(b.created_at||0)));
+ rows.sort((a,b)=>Number(!!b.ea_indicator_renewal_requests?.some(x=>x.status==='pending'))-Number(!!a.ea_indicator_renewal_requests?.some(x=>x.status==='pending'))||rank(a)-rank(b)||(new Date(a.created_at||0)-new Date(b.created_at||0)));
  return rows;
 }
 function updateData(){
@@ -161,7 +161,7 @@ function statusMatch(r,key){
  const st=String(r.status||'').toLowerCase();
  if(key==='total')return true;
  if(key==='rejected')return st==='rejected';
- if(key==='expired')return isExpired(r);
+ if(key==='expired')return isExpired(r)&&!r.ea_indicator_renewal_requests?.some(x=>x.status==='pending');
  if(key==='approved')return issuedStatuses.has(st)&&!isExpired(r)&&!r.ea_indicator_renewal_requests?.some(x=>x.status==='pending');
  if(key==='new')return r.ea_indicator_renewal_requests?.some(x=>x.status==='pending')||(!issuedStatuses.has(st)&&st!=='rejected');
  return false;
@@ -424,7 +424,7 @@ function attachDrawer(requestId){
  document.addEventListener('keydown',escapeKey,true);
 }
 function refresh(){
- if(typeof api.load==='function')return api.load();
+ if(typeof api.load==='function')return api.load(true);
  updateData();
 }
 const prevLoad=api.load;
