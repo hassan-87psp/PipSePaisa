@@ -65,3 +65,16 @@ test('Proof action keeps compact layout and accessible focus',()=>{
  assert.match(css,/\.eaiV374-proofBtn:focus-visible/);
  assert.match(css,/@media\(max-width:580px\)/);
 });
+
+test('Application card prominently labels submitted broker, account, and reported deposit',()=>{
+ const html=cardFor({deposit_amount:500,user_note:'Please review <script>'});
+ assert.match(html,/<span>Broker<\/span><strong class="eaiV374-brokerName">DPrime<\/strong>/);
+ assert.match(html,/Trading account · MT5/);
+ assert.match(html,/Reported deposit/);assert.match(html,/USD 500\.00/);
+ assert.match(html,/Student remarks/);assert.match(html,/Please review &lt;script&gt;/);
+ assert.doesNotMatch(html,/<script>/);
+});
+test('Legacy Other and missing broker values are disclosed without guessing',()=>{
+ assert.match(cardFor({broker:'Other'}),/Other — name not provided/);
+ assert.match(cardFor({broker:null,deposit_amount:null}),/Not provided/);
+});
