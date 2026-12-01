@@ -59,6 +59,8 @@ function detail(s){return ({
 })[s]||'Get a trading-account-specific PipSePaisa license.'}
 function buttonInfo(r){
  if(!r)return ['Apply for Access','apply'];
+ if(api.renewalPending(r))return ['Renewal Requested — Under Review','renew-pending'];
+ if(api.renewalEligible(r))return ['Request New File','renew'];
  if(expired(r))return ['License Expired — Details','install'];
  if(r.status==='rejected')return ['Correct & Resubmit','resubmit'];
  if(r.status==='ready')return ['Download Indicator','download'];
@@ -186,7 +188,7 @@ function decorateProducts(){
  grid.querySelectorAll('.eai-card').forEach(card=>{
   var id=pid(card),p=catalog.find(x=>x.id===id);if(!p)return;
   var r=requestList.find(x=>x.product_id===id)||null,installed=!!(r&&feedback(r.id)?.installation_confirmed_at);
-  var hash=(r?r.status:'new')+(installed?'_installed':'');
+  var hash=(r?r.status:'new')+(installed?'_installed':'')+(r?buttonInfo(r)[1]:'');
   if(card.dataset.eailState===hash)return;
   card.dataset.eailState=hash;
   var cover=card.querySelector('.eai-cover'),body=card.querySelector('.eai-body');
@@ -196,7 +198,7 @@ function decorateProducts(){
   var v=badge(r?.status,r?.id);var chip=document.createElement('span');chip.className='eaiL-cardState '+v[0];chip.textContent=v[1];cover.appendChild(chip);
   var actions=document.createElement('div');actions.className='eaiL-cardActions';
   var main=document.createElement('button');main.type='button';main.className='eaiL-btn primary';
-  var act=buttonInfo(r);main.textContent=act[0];
+  var act=buttonInfo(r);main.textContent=act[0];main.disabled=act[1]==='renew-pending';
   main.addEventListener('click',e=>{e.stopPropagation();runAction(act[1],r?.id,p.id)});
   actions.appendChild(main);
   var secondary=document.createElement('button');secondary.type='button';secondary.className='eaiL-btn';secondary.textContent='View Details';
@@ -222,7 +224,7 @@ function licHtml(r){
  '<div class="eaiL-licHead">'+(preview?'<img loading="lazy" src="'+esc(preview)+'" alt="">':'')+
  '<div><h4>'+esc(p?.title||r.ea_indicator_products?.title||'PipSePaisa Indicator')+'</h4>'+
  '<span class="eaiL-state '+b[0]+'">'+esc(b[1])+'</span></div></div>'+
- '<p class="eaiL-copy">'+esc(isExpired?'This license has reached its recorded expiry date. Review license details or contact support.':f?.installation_confirmed_at?'You confirmed installation on '+date(f.installation_confirmed_at)+'.':detail(r.status))+'</p>'+
+ '<p class="eaiL-copy">'+esc(isExpired?'This license has expired. Request a new account-specific file for admin review.':f?.installation_confirmed_at?'You confirmed installation on '+date(f.installation_confirmed_at)+'.':detail(r.status))+'</p>'+
  '<div class="eaiL-meta"><strong>Broker:</strong> '+esc(r.broker)+' &nbsp;·&nbsp; <strong>MT5 Account:</strong> '+esc(r.trading_account_id)+
  '<br><strong>Applied:</strong> '+esc(date(r.created_at))+
  ((r.status==='ready'||r.status==='downloaded')?'<br><strong>File issued:</strong> '+esc(date(r.ready_at)):'')+
@@ -234,7 +236,7 @@ function licHtml(r){
  '<button class="eaiL-btn primary" type="button" data-eail-action="update" data-request="'+esc(r.id)+'">Request Updated License</button>')+'</div>':'')+
  (r.status==='rejected'?'<div class="eaiL-confirm"><span>!</span><div><strong>Correction required:</strong> '+esc(r.admin_note||'Please verify the broker account and resubmit.')+'</div></div>':'')+
  (f?.issue_description?'<div class="eaiL-confirm"><span>i</span><div><strong>Installation support requested:</strong> '+esc(f.issue_description)+'</div></div>':'')+
- '<div class="eaiL-actions"><button type="button" class="eaiL-btn primary" data-eail-action="'+action+'" data-request="'+esc(r.id)+'" data-product="'+esc(r.product_id)+'">'+esc(mainAction)+'</button>'+
+ '<div class="eaiL-actions"><button type="button" class="eaiL-btn primary" data-eail-action="'+action+'" '+(action==='renew-pending'?'disabled':'')+' data-request="'+esc(r.id)+'" data-product="'+esc(r.product_id)+'">'+esc(mainAction)+'</button>'+
  '<button type="button" class="eaiL-btn" data-eail-action="install" data-request="'+esc(r.id)+'">Installation Guide</button>'+ '<button type="button" class="eaiL-btn" data-eail-action="versions" data-product="'+esc(r.product_id)+'">Version History</button>'+ '<button type="button" class="eaiL-btn" data-eail-action="whatsapp" data-request="'+esc(r.id)+'" data-product="'+esc(r.product_id)+'">Get Support on WhatsApp</button>'+
  (r.status==='downloaded'&&!f?.installation_confirmed_at?'<button type="button" class="eaiL-btn" data-eail-action="confirm" data-request="'+esc(r.id)+'">Confirm Installed</button>':'')+
  '</div></div></article>'
@@ -268,6 +270,8 @@ function renderLibrary(){
  d('eaiLNavCount').textContent=String(items.length);
 }
 function runAction(action,id,pid){
+ if(action==='renew')return api.requestNewFile(id);
+ if(action==='renew-pending')return;
  if(action==='download')return api.download(id);
  if(action==='track')return api.track(id);
  if(action==='resubmit'||action==='apply')return api.request(pid);
@@ -341,6 +345,7 @@ function showInstall(id){
  '<div class="eaiL-confirm"><span>ℹ</span><div>Download history does not verify that MetaTrader activated the indicator. Mark installation complete only after you have installed it successfully.</div></div>'+
  '<div class="eaiL-modalActions">'+
  (ready&&!isExpired?'<button type="button" class="eaiL-btn primary" data-eail-modal-action="download">↓ Download Licensed File</button>':'')+
+ (api.renewalPending(r)?'<span class="eaiL-state">Renewal Requested — Under Review</span>':api.renewalEligible(r)?'<button type="button" class="eaiL-btn primary" data-eail-modal-action="renew">Request New File</button>':'')+
  (r.status==='downloaded'&&!f?.installation_confirmed_at?'<button type="button" class="eaiL-btn" data-eail-modal-action="confirm">✓ I Installed It</button>':'')+
  '<button type="button" class="eaiL-btn" data-eail-modal-action="support">Get Support on WhatsApp</button>'+
  '<button type="button" class="eaiL-btn" data-eail-close="1">Close</button></div>';
@@ -349,6 +354,7 @@ function showInstall(id){
  var action=button.dataset.eailModalAction;
  if(action==='download')Promise.resolve(api.download(id)).then(ok=>{if(ok&&d('eaiModalBack'))showInstall(id)});
  if(action==='copy'){navigator.clipboard?.writeText('MQL5/Indicators').then(()=>{if(window.pipToast)window.pipToast('MT5 indicator folder path copied.','ok')}).catch(()=>alert('Folder path: MQL5/Indicators'))}
+ if(action==='renew')api.requestNewFile(id);
  if(action==='confirm')confirmInstall(id);
  if(action==='support')showSupport(id);
  });
@@ -392,7 +398,7 @@ async function initialize(){
   if(/^[a-f0-9-]{36}$/i.test(id)&&findRequest(id)){state.requestOpened=true;setTab('licenses',false);api.track(id)}
  }
 }
-api.download=function(id){if(expired(findRequest(id))){alert('This license has expired. Please contact PipSePaisa support to request renewal.');return}return originalDownload.apply(api,arguments)};
+api.download=function(id){if(expired(findRequest(id))){alert('This license has expired. Use Request New File to request renewal.');return}return originalDownload.apply(api,arguments)};
 api.load=async function(){
  var thisSeq=++state.requestSeq;
  var result=await originalLoad.apply(api,arguments);

@@ -87,3 +87,6 @@ test('Custom broker is mandatory and saved as its actual name, not Other',()=>{
  assert.throws(make('Other',''));assert.throws(make('Other','Other'));assert.throws(make('Other','DPrime'));
  assert.match(user,/broker:wizardBroker\(true\)/);assert.match(user,/broker:brokerName/);
 });
+
+test('New file request is available exactly 48 hours before expiry and after expiry',()=>{const user=read('ea-indicator-user-v215.js');const from=user.indexOf('function renewalEligible('),to=user.indexOf('function renewalButton(',from);const c={Date};vm.createContext(c);vm.runInContext(user.slice(from,to),c);const expiry='2026-12-03T00:00:00Z',t=Date.parse(expiry);for(const [status,offset,expected] of [['ready',48*3600000,true],['downloaded',48*3600000+1,false],['ready',0,true],['ready',-1,true],['pending',0,false]]){c.row={status,license_expires_at:expiry};c.at=t-offset;assert.equal(vm.runInContext('renewalEligible(row,at)',c),expected)}assert.match(user,/ea_indicator_renewal_requests'\).insert/);});
+test('Renewal is visible in the admin queue without overwriting the issued license',()=>{const html=cardFor({status:'downloaded',ea_indicator_renewal_requests:[{status:'pending'}]});assert.match(html,/New File Requested/);assert.match(html,/Review &amp; Renew|Review & Renew/);assert.match(html,/Renewal pending/);});
