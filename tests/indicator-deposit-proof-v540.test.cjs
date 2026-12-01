@@ -78,3 +78,12 @@ test('Legacy Other and missing broker values are disclosed without guessing',()=
  assert.match(cardFor({broker:'Other'}),/Other — name not provided/);
  assert.match(cardFor({broker:null,deposit_amount:null}),/Not provided/);
 });
+
+test('Custom broker is mandatory and saved as its actual name, not Other',()=>{
+ const user=read('ea-indicator-user-v215.js');
+ const start=user.indexOf('function wizardBroker(strict)'),end=user.indexOf('function verifiedFunding(){',start);
+ const make=(broker,custom)=>{const c={d:id=>id==='eaiPBroker'?{value:broker}:{value:custom,focus(){}}};vm.createContext(c);vm.runInContext(user.slice(start,end),c);return ()=>vm.runInContext('wizardBroker(true)',c)};
+ assert.equal(make('DPrime','')(),'DPrime');assert.equal(make('Other',' Example Markets ')(),'Example Markets');
+ assert.throws(make('Other',''));assert.throws(make('Other','Other'));assert.throws(make('Other','DPrime'));
+ assert.match(user,/broker:wizardBroker\(true\)/);assert.match(user,/broker:brokerName/);
+});
