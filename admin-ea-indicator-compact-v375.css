@@ -286,3 +286,11 @@
  #page-eaindicator .eaiV375-addBtn,#page-eaindicator .eaiV374-metric,
  #page-eaindicator .eaiV374-item{animation:none!important;transition:none!important}
 }
+/* Broker and submitted details remain visible in the compact queue. */
+#page-eaindicator .eaiV374-requestDetails{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin:3px 0;min-width:0}
+#page-eaindicator .eaiV374-requestDetails>div{display:grid;gap:2px;min-width:0}
+#page-eaindicator .eaiV374-requestDetails strong{overflow-wrap:anywhere;white-space:normal;font-size:12px;font-weight:850}
+#page-eaindicator .eaiV374-requestDetails .eaiV374-brokerName{color:var(--eaiU-text);font-size:13px}
+#page-eaindicator .eaiV374-remarks{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#page-eaindicator .eaiV374-remarks span{white-space:pre-wrap}
+@media(max-width:420px){#page-eaindicator .eaiV374-requestDetails{grid-template-columns:1fr}}

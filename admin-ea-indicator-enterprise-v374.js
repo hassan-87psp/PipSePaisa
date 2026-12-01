@@ -183,6 +183,10 @@ function card(r){
  const name=String(r.profiles?.full_name||r.profiles?.email||'Student');
  const email=String(r.profiles?.email||'');
  const title=String(r.ea_indicator_products?.title||'Trading Software');
+ const broker=String(r.broker||'').trim()||'Not provided';
+ const brokerName=broker.toLowerCase()==='other'?'Other — name not provided':broker;
+ const deposit=r.deposit_amount!=null&&r.deposit_amount!==''&&Number.isFinite(Number(r.deposit_amount))?'USD '+Number(r.deposit_amount).toFixed(2):'Not provided';
+ const remarks=String(r.user_note||'').trim();
  const issued=issuedStatuses.has(String(r.status||'').toLowerCase());
  const expired=isExpired(r);
  const status=expired?'Expired':issued?'Approved':r.status==='rejected'?'Rejected':'Unchecked';
@@ -199,7 +203,8 @@ function card(r){
   '<div class="eaiV374-personText"><strong title="'+escape(name)+'">'+escape(name)+'</strong><span title="'+escape(email)+'">'+escape(email||title)+'</span>'+
   '<small>Submitted '+escape(timeLabel(r.created_at))+'</small></div></div>'+
   '<div class="eaiV374-product"><strong title="'+escape(title)+'">'+escape(title)+'</strong>'+
-  '<span>'+escape(r.broker||'—')+' <b>•</b> '+escape(r._platform)+' <b>•</b> Account '+escape(r.trading_account_id||'—')+'</span>'+
+  '<div class="eaiV374-requestDetails"><div><span>Broker</span><strong class="eaiV374-brokerName">'+escape(brokerName)+'</strong></div><div><span>Trading account · '+escape(r._platform)+'</span><strong>'+escape(r.trading_account_id||'Not provided')+'</strong></div><div><span>Reported deposit</span><strong>'+escape(deposit)+'</strong></div></div>'+
+  (remarks?'<div class="eaiV374-remarks"><strong>Student remarks</strong><span>'+escape(remarks)+'</span></div>':'')+
   '<span class="eaiV374-productFile">'+(r.licensed_file_name?'File: '+escape(r.licensed_file_name):'File not delivered')+'</span>'+
   '<div class="eaiV374-proofs">'+proofButtons+'</div></div>'+
   '<div class="eaiV374-flags"><span class="eaiV374-stage '+statusClass(r)+'">'+escape(status)+'</span>'+
@@ -292,7 +297,7 @@ function attachDrawer(requestId){
  const student=String(r.profiles?.full_name||r.profiles?.email||'Student');
  const email=String(r.profiles?.email||'');
  const accountId=String(r.trading_account_id||'—');
- const safeName=escape(student),safeAccount=escape(accountId),safeBroker=escape(r.broker||'—');
+ const safeName=escape(student),safeAccount=escape(accountId),safeBroker=escape(String(r.broker||'').trim().toLowerCase()==='other'?'Other — name not provided':r.broker||'Not provided');
  const head=modal.querySelector('.eaiA-mhead b');
  if(head)head.textContent='Issue Indicator File';
  const header=document.createElement('div');
@@ -300,7 +305,7 @@ function attachDrawer(requestId){
  header.innerHTML='<div class="eaiS-studentTop"><div class="eaiS-avatar">'+escape(student.trim().charAt(0).toUpperCase()||'P')+'</div>'+
   '<div class="eaiS-studentDetail"><strong>'+safeName+'</strong>'+(email?'<small>'+escape(email)+'</small>':'')+'</div>'+
   '<span class="eaiS-status '+(verified?'verified':'unverified')+'">'+(verified?'✓ Verified':'! Verification needed')+'</span></div>'+
-  '<div class="eaiS-account">'+safeBroker+' <span>•</span> '+escape(platform)+' <span>•</span> Account <b>'+safeAccount+'</b></div>'+
+  '<div class="eaiS-account">Broker: <b>'+safeBroker+'</b> <span>•</span> '+escape(platform)+' <span>•</span> Account <b>'+safeAccount+'</b></div>'+
   (!verified?'<div class="eaiS-hint">You can save this private file now. Delivery requires broker account verification. <button type="button" id="eaiSGoVerify">Open Access Approvals</button></div>':'');
  form.prepend(header);
  const grid=section.querySelector('.eaiU-fieldGrid');
