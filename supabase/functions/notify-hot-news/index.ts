@@ -39,8 +39,8 @@ async function sb(path,opts={}){
  return {ok:true,data:parsed,status:response.status};
 }
 async function reserve(item,digest){
- return await sb("psp_hot_news_push_log",{
-  method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({
+ return await sb("psp_hot_news_push_log?on_conflict=digest&select=digest",{
+  method:"POST",headers:{"Prefer":"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
    digest,headline:safeText(item.title,240),article_url:String(item.link||item.url),
    source:safeText(item.source,100)||"Publisher",published_at:new Date(item.date).toISOString(),status:"queued"
   })
@@ -104,6 +104,10 @@ async function run(){
    if(lock.status===409){duplicates++;continue;}
    failed++;continue;
   }
+  // Only the worker that inserted a new reservation may send a push.
+  if(!Array.isArray(lock.data)){failed++;continue;}
+  if(lock.data.length===0){duplicates++;continue;}
+  if(lock.data.length!==1||lock.data[0]?.digest!==digest){failed++;continue;}
   try{
    const providerId=await sendPush(item,digest);
    const saved=await sb("psp_hot_news_push_log?digest=eq."+encodeURIComponent(digest),{
