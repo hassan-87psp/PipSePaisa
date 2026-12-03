@@ -3,7 +3,7 @@ const SB_URL = Deno.env.get('SUPABASE_URL') || '';
 const SB_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
 const ORIGINS = new Set(['https://pipsepaisa.com','https://www.pipsepaisa.com','https://hassan-87psp.github.io']);
 function respond(body: unknown,status=200,origin='') {
-  const headers: Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info'};
+  const headers: Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info, x-retry-count, traceparent, tracestate, baggage'};
   if(ORIGINS.has(origin)){headers['Access-Control-Allow-Origin']=origin;headers.Vary='Origin';}
   return new Response(JSON.stringify(body),{status,headers});
 }
