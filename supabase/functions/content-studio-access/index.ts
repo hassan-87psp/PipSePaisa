@@ -13,7 +13,7 @@ const url=config("SUPABASE_URL");
 const roles=["viewer","creator","editor","approver"];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const escape=(v:unknown)=>String(v||"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]||c);
-function cors(req:Request){const origin=req.headers.get("origin")||"";return {"Content-Type":"application/json","Vary":"Origin","Access-Control-Allow-Origin":["https://pipsepaisa.com",SITE].includes(origin)?origin:SITE,"Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Cache-Control":"no-store"};}
+function cors(req:Request){const origin=req.headers.get("origin")||"";return {"Content-Type":"application/json","Vary":"Origin","Access-Control-Allow-Origin":["https://pipsepaisa.com",SITE].includes(origin)?origin:SITE,"Access-Control-Allow-Methods":"POST,OPTIONS","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-retry-count, traceparent, tracestate, baggage","Cache-Control":"no-store"};}
 function reply(req:Request,data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:cors(req)});}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors(req)});
