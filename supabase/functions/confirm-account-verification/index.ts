@@ -5,7 +5,7 @@ const SUPABASE_URL=Deno.env.get("SUPABASE_URL")??"";
 function firstString(value:unknown):string{if(typeof value==="string"&&value.trim())return value.trim();if(Array.isArray(value))for(const item of value){const v=firstString(item);if(v)return v;}if(value&&typeof value==="object"){const r=value as Record<string,unknown>;for(const k of ["default","api_key","key","value"]){const v=firstString(r[k]);if(v)return v;}for(const item of Object.values(r)){const v=firstString(item);if(v)return v;}}return"";}
 function readJsonEnv(name:string){const raw=Deno.env.get(name);if(!raw)return"";try{return firstString(JSON.parse(raw));}catch{return raw.trim();}}
 const SUPABASE_SECRET_KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||Deno.env.get("SUPABASE_SECRET_KEY")||readJsonEnv("SUPABASE_SECRET_KEYS");
-const corsHeaders={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const corsHeaders={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type, x-retry-count, traceparent, tracestate, baggage","Access-Control-Allow-Methods":"POST, OPTIONS"};
 function json(data:Record<string,unknown>,status=200){return new Response(JSON.stringify(data),{status,headers:{...corsHeaders,"Content-Type":"application/json"}});}
 function hex(bytes:Uint8Array){return Array.from(bytes).map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return hex(new Uint8Array(digest));}
