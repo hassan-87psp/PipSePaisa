@@ -1,0 +1,1 @@
+SET LOCAL lock_timeout = '2s'; CREATE INDEX IF NOT EXISTS psp_pending_paid_v543_enrollment_idx ON public.psp_pending_manual_paid_courses_v543 (linked_enrollment_id); CREATE INDEX IF NOT EXISTS psp_pending_paid_v543_user_idx ON public.psp_pending_manual_paid_courses_v543 (linked_user_id);
