@@ -3,7 +3,7 @@
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-psp-monitor",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-psp-monitor, x-retry-count, traceparent, tracestate, baggage",
   "Content-Type": "application/json",
 };
 
