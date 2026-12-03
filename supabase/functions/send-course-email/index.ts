@@ -112,7 +112,7 @@ const ADMIN_WHATSAPP_FALLBACK = "601156961157";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, webhook-id, webhook-timestamp, webhook-signature",
+    "authorization, x-client-info, apikey, content-type, webhook-id, webhook-timestamp, webhook-signature, x-retry-count, traceparent, tracestate, baggage",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
