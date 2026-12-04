@@ -113,3 +113,9 @@ jobs:
 
       - name: Verify separate Advanced Charts preview tab
         run: node --test tests/advanced-charts-preview.test.cjs
+
+      - name: Verify Biquote freshness across browser timezones
+        run: |
+          TZ=UTC node --test tests/advanced-charts-timezone.test.cjs
+          TZ=Asia/Kuala_Lumpur node --test tests/advanced-charts-timezone.test.cjs
+          TZ=Asia/Karachi node --test tests/advanced-charts-timezone.test.cjs
