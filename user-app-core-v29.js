@@ -365,15 +365,27 @@
     nav.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
     oldNav.insertAdjacentElement('afterend',nav);
     const page=make('div');page.className='page';page.id='page-advancedcharts';
-    const card=make('section');card.style.cssText='max-width:900px;margin:18px auto;padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--card-bg,transparent);';
+    const card=make('section');card.style.cssText='max-width:100%;margin:8px auto;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--card-bg,transparent);';
     const heading=make('h2','Advanced Charts');heading.style.margin='0 0 12px';
-    const status=make('p','Preview — chart engine is not yet available to members.');
+    const status=make('p','Live chart preview — private Pine Editor and cloud drawing tools are not yet enabled.');
     status.style.cssText='color:var(--text-muted);line-height:1.5;margin:0 0 18px;';
-    const list=make('ul');list.style.cssText='padding-left:24px;line-height:2;margin-bottom:20px;';
-    for(const feature of ['Live market data and candlestick charts','Private Pine Script editor and Add to Chart','Personal drawing tools and auto-save'])list.append(make('li',feature+' — planned'));
+    const list=make('div');list.id='pspAdvancedLiveHost';list.style.cssText='width:100%;margin-bottom:12px;';
     const back=make('button','Open Live Charts');back.type='button';back.className='btn btn-primary';back.style.cssText='cursor:pointer;padding:10px 18px;border-radius:8px;';
     back.onclick=function(){showPage('charts',oldNav);};
     card.append(heading,status,list,back);page.append(card);oldPage.insertAdjacentElement('afterend',page);
+  }
+
+  function pspSetAdvancedPreviewActive(active){
+    const host=document.getElementById('pspAdvancedLiveHost');if(!host)return;
+    if(!active){host.replaceChildren();return;}
+    if(host.querySelector('iframe'))return;
+    const frame=document.createElement('iframe');
+    frame.title='Advanced Charts live market preview';
+    frame.setAttribute('sandbox','allow-scripts');
+    frame.referrerPolicy='no-referrer';
+    frame.src='/advanced-chart-preview/?v=20261204-live';
+    frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#10151f;';
+    host.append(frame);
   }
 
   function showPage(page, el) {
@@ -382,6 +394,7 @@
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
+    pspSetAdvancedPreviewActive(page==='advancedcharts');
 
     if (window.innerWidth <= 768) {
       const side=document.getElementById('sidebar');

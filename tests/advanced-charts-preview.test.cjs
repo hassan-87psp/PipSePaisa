@@ -12,6 +12,8 @@ test('preview is separate, authenticated, idempotent and keeps existing chart id
  context.currentUser={id:'test'};context.pspInstallAdvancedChartsPreview();context.pspInstallAdvancedChartsPreview();
  assert.equal(elements.length,2);assert.equal(oldNav.adjacent.dataset.page,'advancedcharts');assert.equal(oldPage.adjacent.id,'page-advancedcharts');assert.equal(oldPage.children[0],widget);
  oldNav.adjacent.click();assert.equal(calls[0][0],'advancedcharts');
- const card=oldPage.adjacent.children[0];assert.match(card.children[1].textContent,/not yet available/);card.children.at(-1).click();assert.equal(calls[1][0],'charts');
+ const card=oldPage.adjacent.children[0];assert.match(card.children[1].textContent,/not yet enabled/);card.children.at(-1).click();assert.equal(calls[1][0],'charts');
  assert.ok(!source.slice(start,end).includes('fetch('));
 });
+
+test('live preview is isolated and not loaded outside the separate tab',()=>{assert.match(source,/frame\.setAttribute\('sandbox','allow-scripts'\)/);assert.match(source,/pspSetAdvancedPreviewActive\(page==='advancedcharts'\)/);assert.match(source,/if\(!active\)\{host\.replaceChildren\(\);return;\}/);assert.match(source,/frame\.src='\/advanced-chart-preview\//);const html=fs.readFileSync('advanced-chart-preview/index.html','utf8');assert.match(html,/connect-src https:\/\/biquote\.io wss:\/\/biquote\.io/);assert.match(html,/Pine Editor and cloud drawing storage not enabled/);});
