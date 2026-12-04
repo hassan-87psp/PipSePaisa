@@ -48,7 +48,9 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Real browser chart fixture
         working-directory: development/pine-workspace
-        run: node browser-test.mjs
+        run: |
+          node browser-test.mjs
+          node portal-tab.test.mjs
       - name: Live provider browser and Pine overlay acceptance
         working-directory: development/pine-workspace
         run: timeout 90s node biquote-browser-test.mjs
