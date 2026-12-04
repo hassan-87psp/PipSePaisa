@@ -187,7 +187,16 @@ function createPineChart(root){
   function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
   function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
   function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,layerCount:()=>active.size};
+  function zoom(factor){
+    if(disposed||lastTime===-Infinity||!Number.isFinite(factor)||factor<=0)return;
+    const scale=chart.timeScale(),range=scale.getVisibleLogicalRange();
+    if(!range||!Number.isFinite(range.from)||!Number.isFinite(range.to))return;
+    const width=Math.max(8,Math.min(1000,(range.to-range.from)*factor));
+    const center=(range.from+range.to)/2;
+    scale.setVisibleLogicalRange({from:center-width/2,to:center+width/2});
+  }
+  function fit(){if(!disposed&&lastTime!==-Infinity)chart.timeScale().fitContent();}
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,layerCount:()=>active.size};
 }
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
@@ -308,7 +317,13 @@ const feed=createBiquoteFeed({signalR:window.signalR});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
 const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:state=>{const el=document.getElementById('history-status');el.dataset.state=state;el.textContent=state==='gap'?'History delayed':'';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
-async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
+const timeframeButtons=[...document.querySelectorAll('[data-resolution]')];
+function syncTimeframeButtons(){for(const b of timeframeButtons)b.setAttribute('aria-pressed',String(b.dataset.resolution===resolution.value));}
+for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.value===b.dataset.resolution)return;resolution.value=b.dataset.resolution;void open();});
+document.getElementById('zoom-in').addEventListener('click',()=>chart.zoom(0.8));
+document.getElementById('zoom-out').addEventListener('click',()=>chart.zoom(1.25));
+document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
+async function open(){const n=++generation;syncTimeframeButtons();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
 window.addEventListener('pagehide',()=>{controller.dispose();chart.dispose();},{once:true});

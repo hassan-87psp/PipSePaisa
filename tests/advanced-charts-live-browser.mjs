@@ -44,6 +44,13 @@ try{
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
+ // Step 8: desktop toolbar, chart fit and keyboard-accessible controls.
+ assert.equal(await frame.locator('[data-resolution="1"]').getAttribute('aria-pressed'),'true');
+ assert.ok(await frame.locator('[data-resolution="240"]').isVisible());
+ for(const selector of ['#zoom-in','#zoom-out','#fit-chart'])await frame.locator(selector).click();
+ const desktopLayout=await frame.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,height:el.scrollHeight,viewportHeight:innerHeight,chart:document.getElementById('chart').getBoundingClientRect().height}));
+ assert.ok(desktopLayout.width<=desktopLayout.viewport+1&&desktopLayout.height<=desktopLayout.viewportHeight+1&&desktopLayout.chart>400,'Chart must fit desktop without scrolling');
+ console.log('PASS desktop compact chart toolbar and viewport fitting');
  const first=await frame.locator('#price').innerText();assert.notEqual(first,'—');
  let changed=false;
  for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const p=await frame.locator('#price').innerText();if(p!==first&&p!=='—'){changed=true;break;}}
@@ -108,6 +115,10 @@ try{
   assert.ok(await matrixFrame.locator('#chart canvas').count());
   console.log('PASS mobile chart symbol/timeframe switching',symbol,expected);
  }
+ assert.ok(await matrixFrame.locator('#resolution').isVisible());assert.equal(await matrixFrame.locator('[data-resolution="1"]').isVisible(),false);
+ const mobileLayout=await matrixFrame.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,height:el.scrollHeight,viewportHeight:innerHeight,chart:document.getElementById('chart').getBoundingClientRect().height}));
+ assert.ok(mobileLayout.width<=mobileLayout.viewport+1&&mobileLayout.height<=mobileLayout.viewportHeight+1&&mobileLayout.chart>300,'Chart must fit mobile without scrolling');
+ await matrixFrame.locator('#fit-chart').click();
  assert.deepEqual(matrixErrors,[]);await matrixPage.close();
  const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
  console.log('PASS Pakistan timezone actual changing REST quotes when streaming negotiation is blocked');
