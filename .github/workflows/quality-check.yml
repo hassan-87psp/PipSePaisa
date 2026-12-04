@@ -106,3 +106,8 @@ jobs:
           node --check content-studio/studio.js
           node --check content-studio/private-user-nav-v1.js
           node --test tests/content-studio.test.cjs
+
+      - name: Verify responsive Live Charts and native fullscreen
+        run: |
+          node --check user-app-core-v29.js
+          node --test tests/live-charts-workspace.test.cjs
