@@ -70,6 +70,12 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     const request=epoch,revision=bump(id);
     return write(async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.setEnabled(id,false);guard(request,id,revision);clearLayer(id);scripts.set(id,{...row,enabled:false});});
   }
+  // Invalidate pending calculations before a symbol/timeframe switch without dropping saved scripts.
+  function chartChanged(){
+    ensure();epoch++;
+    for(const id of layers.keys())clearLayer(id);
+    for(const id of scripts.keys())bump(id);
+  }
   function dispose(){if(disposed)return;disposed=true;epoch++;for(const id of layers.keys())clearLayer(id);scripts.clear();revisions.clear();owner=null;runtime?.dispose?.();}
-  return {load,save,addToChart,restore,remove,hide,dispose};
+  return {load,save,addToChart,restore,remove,hide,chartChanged,dispose};
 }
