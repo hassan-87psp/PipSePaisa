@@ -26,6 +26,7 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
   if(!res.ok)throw new Error('Biquote request failed: '+res.status);
   return res.json();
  }
+ async function latest(symbol,signal){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
  async function active(signal){
   const rows=await json('/api/active',signal);
   if(!Array.isArray(rows))throw new Error('Invalid symbol catalogue');
@@ -57,7 +58,7 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
   }catch(e){void stop();throw e;}
   return stop;
  }
- return {active,candles,subscribe};
+ return {active,candles,subscribe,latest};
 }
 // Mid-price candle aggregation, no synthetic bars across gaps.
 function applyTick(previous,tick,resolution){
@@ -71,8 +72,8 @@ function applyTick(previous,tick,resolution){
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
-  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#10151f'},textColor:'#d1d5db',attributionLogo:true},grid:{vertLines:{color:'#202838'},horzLines:{color:'#202838'}},timeScale:{timeVisible:true,secondsVisible:false}});
-  const candleSeries=chart.addSeries(CandlestickSeries);
+  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:true},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},rightPriceScale:{borderColor:'#e0e3eb'},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#e0e3eb',rightOffset:8,barSpacing:8}});
+  const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
   function normalize(row){
@@ -86,7 +87,7 @@ function createPineChart(root){
     if(disposed)throw new Error('Chart closed');
     const values=rows.map(normalize);
     if(values.some((v,i)=>i>0&&v.time<=values[i-1].time))throw new Error('Candles must be chronological');
-    candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;chart.timeScale().fitContent();
+    const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
@@ -118,20 +119,22 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
- function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearTimeout(s.retry);if(s.stop)void s.stop();}
- function tick(s,q){
+ function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();}
+ function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(q.time<s.lastTick||q.time>now()+10000||now()-q.time>staleMs)return;
-  s.lastTick=q.time;s.received=now();
-  if(!s.ready){s.pending.push(q);if(s.pending.length>5000)s.pending.shift();return;}
+  if(source==='stream')s.streamReceived=now();
+  if(q.time===s.lastTick&&q.mid===s.lastMid)return;
+  s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
+  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
    else{s.rows.push(next);if(s.rows.length>1000)s.rows.shift();}
    chart.updateCandle(next);
   }
-  onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true});
-  status(s,'live');
+  onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
+  status(s,source==='stream'?'live':'polling');
  }
  async function refresh(s){
   if(!current(s)||s.refreshing)return;
@@ -146,9 +149,16 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
    onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});
    status(s,'snapshot');
    const pending=s.pending.splice(0);s.lastTick=-Infinity;
-   for(const q of pending)tick(s,q);
+   for(const q of pending)tick(s,q,q.transport);
   }catch(e){if(current(s)&&!s.ready)status(s,'history-error');}
   finally{s.refreshing=false;}
+ }
+ async function poll(s){
+  if(!current(s)||s.polling||document.hidden)return;
+  if(s.streamReceived&&now()-s.streamReceived<3500)return;
+  s.polling=true;
+  try{const q=await feed.latest(s.symbol,s.abort.signal);if(current(s)&&(!s.streamReceived||now()-s.streamReceived>=3500))tick(s,q,'rest');}
+  catch(e){}finally{s.polling=false;}
  }
  function schedule(s){if(!current(s)||s.retry)return;s.retry=setTimeout(()=>{s.retry=null;void connect(s);},5000);}
  async function connect(s){
@@ -167,12 +177,13 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
   close(session);
-  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,stop:null,retry:null,watch:null};
+  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,streamReceived:0,lastMid:null,polling:false,poll:null,stop:null,retry:null,watch:null};
   session=s;chart.setCandles([]);status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
-  const history=refresh(s);void connect(s);
+  const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
    if(!current(s))return;
+   if(!s.connecting&&!s.retry&&(!s.streamReceived||now()-s.streamReceived>20000))schedule(s);
    if(!s.ready||!s.received||now()-s.received>staleMs){if(s.ready)status(s,'snapshot');void refresh(s);}
   },5000);
   await history;
@@ -184,9 +195,9 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
 
 const chart=createPineChart(document.getElementById('chart'));
 const feed=createBiquoteFeed({signalR:window.signalR});
-const states={loading:'Loading…',connecting:'Connecting…',live:'Live',snapshot:'Snapshot · retrying','connection-error':'Offline','history-error':'Data unavailable'};
+const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?'Live indicative quote':'Latest candle close (not live)';}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):'Latest candle close (not live)';}});
 async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
