@@ -17,6 +17,7 @@ let browser;
 try{
  browser=await chromium.launch({headless:true});
  const page=await browser.newPage({timezoneId:'Asia/Kuala_Lumpur',viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('Browser:',m.text());});
+ const sockets=[];await page.routeWebSocket('wss://biquote.io/hubs/tick**',ws=>{const upstream=ws.connectToServer();sockets.push({ws,upstream});});
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
@@ -27,6 +28,11 @@ try{
  assert.ok(await frame.locator('#chart canvas').count());
  assert.deepEqual(errors,[]);
  console.log('PASS Malaysia timezone sandboxed Biquote live chart; changing prices and canvas verified');
+ assert.ok(sockets.length>0,'Actual WebSocket must connect');
+ const old=sockets.at(-1),before=sockets.length;old.ws.close({code:1011,reason:'Acceptance forced disconnect'});old.upstream.close({code:1000});
+ let reconnected=false;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,500));if(sockets.length>before&&(await frame.locator('#status').innerText())==='Live'){reconnected=true;break;}}
+ assert.ok(reconnected,'Actual socket replacement must restore live streaming');
+ const recovered=await frame.locator('#price').innerText();let moved=false;for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));if((await frame.locator('#status').innerText())==='Live'&&(await frame.locator('#price').innerText())!==recovered){moved=true;break;}}assert.ok(moved,'Price must move after reconnect');console.log('PASS actual forced WebSocket disconnect and live price recovery');
  await page.close();
  const fallback=await browser.newPage({timezoneId:'Asia/Karachi',viewport:{width:1440,height:900}});
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
