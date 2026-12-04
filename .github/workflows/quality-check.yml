@@ -119,3 +119,6 @@ jobs:
           TZ=UTC node --test tests/advanced-charts-timezone.test.cjs
           TZ=Asia/Kuala_Lumpur node --test tests/advanced-charts-timezone.test.cjs
           TZ=Asia/Karachi node --test tests/advanced-charts-timezone.test.cjs
+
+      - name: Verify Biquote historical candle integrity
+        run: node --test tests/advanced-charts-history.test.cjs
