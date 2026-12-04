@@ -16,7 +16,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser;
 try{
  browser=await chromium.launch({headless:true});
- const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('Browser:',m.text());});
+ const page=await browser.newPage({timezoneId:'Asia/Kuala_Lumpur',viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('Browser:',m.text());});
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
@@ -26,9 +26,9 @@ try{
  assert.ok(changed,'Live price must change');
  assert.ok(await frame.locator('#chart canvas').count());
  assert.deepEqual(errors,[]);
- console.log('PASS sandboxed Biquote live chart; changing prices and canvas verified');
+ console.log('PASS Malaysia timezone sandboxed Biquote live chart; changing prices and canvas verified');
  await page.close();
- const fallback=await browser.newPage({viewport:{width:1440,height:900}});
+ const fallback=await browser.newPage({timezoneId:'Asia/Karachi',viewport:{width:1440,height:900}});
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
  await fallback.goto('http://127.0.0.1:'+server.address().port);
  const stalled=fallback.frameLocator('iframe');
@@ -39,6 +39,6 @@ try{
  assert.equal(await stalled.locator('#price').getAttribute('title'),'Latest indicative quote (1s polling)');
  assert.ok(await stalled.locator('#chart canvas').count());
  await fallback.close();
- const offline=await browser.newPage();await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
- console.log('PASS actual changing REST quotes when streaming negotiation is blocked');
+ const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
+ console.log('PASS Pakistan timezone actual changing REST quotes when streaming negotiation is blocked');
 }finally{if(browser)await browser.close();server.close();}
