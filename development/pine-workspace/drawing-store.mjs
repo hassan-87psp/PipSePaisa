@@ -27,29 +27,33 @@ export function createDrawingStore(client){
  return {identity,load,save};
 }
 export function createDrawingWorkspace({store,render,onStatus=()=>{}}){
- let active=null,closed=false,epoch=0;
+ let active=null,closed=false,epoch=0,transitioning=false;
  async function open(symbol,resolution){
-  const request=++epoch;active=null;render([]);onStatus('loading');
+  const request=++epoch;transitioning=true;const previous=active;
+  // Do not silently discard queued saves when the same owner changes timeframe.
+  if(previous){await previous.queue;if(closed||request!==epoch)return;if(previous.failed){transitioning=false;onStatus('unsaved');throw new Error('Previous chart has unsaved drawings');}}
+  active=null;render([]);onStatus('loading');
   const owner=await store.identity(),rows=await store.load(symbol,resolution);
   if(closed||request!==epoch)return;
   if(await store.identity()!==owner)throw new Error('Account changed');
   if(closed||request!==epoch)return;
-  active={symbol,resolution,owner,rows,queue:Promise.resolve()};render(rows);onStatus('saved');
+  active={symbol,resolution,owner,rows,queue:Promise.resolve(),failed:false};transitioning=false;render(rows);onStatus('saved');
  }
  async function replace(rows){
-  if(closed||!active)throw new Error('Drawing workspace not ready');
+  if(closed||!active||transitioning)throw new Error('Drawing workspace not ready');
   const s=active;const next=validateDrawings(rows);s.rows=next;render(next);onStatus('saving');
   const job=s.queue.then(async()=>{
    if(closed||active!==s)throw new Error('Workspace changed before save');
    if(await store.identity()!==s.owner)throw new Error('Account changed');
    if(closed||active!==s)throw new Error('Workspace changed before save');
-   await store.save(s.symbol,s.resolution,next,s.owner);
+   await store.save(s.symbol,s.resolution,next,s.owner);s.failed=false;
    if(!closed&&active===s)onStatus('saved');
   });
-  s.queue=job.catch(()=>{if(!closed&&active===s)onStatus('unsaved');});
+  s.queue=job.catch(()=>{s.failed=true;if(!closed&&active===s)onStatus('unsaved');});
   return job;
  }
+ async function flush(){const s=active;if(!s)return;await s.queue;if(s.failed)throw new Error('Drawing save failed');}
  function rows(){return validateDrawings(active?.rows||[]);}
  function dispose(){closed=true;epoch++;active=null;render([]);}
- return {open,replace,rows,dispose};
+ return {open,replace,rows,flush,dispose};
 }
