@@ -110,3 +110,6 @@ jobs:
         run: |
           node --check user-app-core-v29.js
           node --test tests/live-charts-fit.test.cjs
+
+      - name: Verify separate Advanced Charts preview tab
+        run: node --test tests/advanced-charts-preview.test.cjs
