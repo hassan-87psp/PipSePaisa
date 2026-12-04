@@ -73,6 +73,42 @@ try{
  assert.equal(await stalled.locator('#price').getAttribute('title'),'Latest indicative quote (1s polling)');
  assert.ok(await stalled.locator('#chart canvas').count());
  await fallback.close();
+ // Step 7: test every supported resolution across the six default instruments.
+ const matrixSymbols=['XAUUSD','EURUSD','GBPUSD','USDJPY','XAGUSD','BTCUSD'];
+ const matrixIntervals={'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'};
+ const matrixFeed=createBiquoteFeed({});
+ let checked=0;
+ const matrixFailures=[];
+ for(const symbol of matrixSymbols){
+  for(const resolution of Object.keys(matrixIntervals)){
+   try{
+    const bars=await matrixFeed.candles(symbol,resolution,20);
+    assert.ok(bars.length>0,'No history');
+    assert.ok(bars.every((b,i)=>Number.isFinite(b.openTime)&&b.low>0&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close)&&(i===0||b.openTime>bars[i-1].openTime)),'Invalid or unordered history');
+    checked++;console.log('PASS provider history',symbol,matrixIntervals[resolution],bars.length);
+   }catch(error){matrixFailures.push(symbol+'/'+matrixIntervals[resolution]+': '+error.message);}
+  }
+ }
+ console.log('Core history matrix',checked,'/ 42',JSON.stringify(matrixFailures));
+ assert.deepEqual(matrixFailures,[],'Every default symbol/timeframe must have valid history');
+ const matrixPage=await browser.newPage({timezoneId:'Asia/Kuala_Lumpur',viewport:{width:390,height:844}});
+ const matrixErrors=[];matrixPage.on('pageerror',e=>matrixErrors.push(e.message));
+ await matrixPage.goto('http://127.0.0.1:'+server.address().port);
+ const matrixFrame=matrixPage.frameLocator('iframe');
+ const cases=[['XAUUSD','1'],['EURUSD','5'],['GBPUSD','15'],['USDJPY','30'],['XAGUSD','60'],['BTCUSD','240'],['BTCUSD','D']];
+ for(const [symbol,resolution] of cases){
+  const expected=matrixIntervals[resolution];
+  const response=matrixPage.waitForResponse(r=>{const u=new URL(r.url());return u.hostname==='biquote.io'&&u.pathname==='/api/'+symbol+'/ohlc'&&u.searchParams.get('interval')===expected&&r.ok();},{timeout:45000});
+  // Set both values before firing a single change event to avoid obsolete intermediate requests.
+  await matrixFrame.locator('#symbol').evaluate((el,values)=>{el.value=values[0];document.getElementById('resolution').value=values[1];el.dispatchEvent(new Event('change'));},[symbol,resolution]);
+  await response;
+  await matrixFrame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
+  assert.equal(await matrixFrame.locator('#symbol').inputValue(),symbol);
+  assert.equal(await matrixFrame.locator('#resolution').inputValue(),resolution);
+  assert.ok(await matrixFrame.locator('#chart canvas').count());
+  console.log('PASS mobile chart symbol/timeframe switching',symbol,expected);
+ }
+ assert.deepEqual(matrixErrors,[]);await matrixPage.close();
  const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
  console.log('PASS Pakistan timezone actual changing REST quotes when streaming negotiation is blocked');
 }finally{if(browser)await browser.close();server.close();}
