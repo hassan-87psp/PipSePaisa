@@ -20,3 +20,17 @@ test('identity switch blocks queued write; rejects invalid anchors and duplicate
  assert.throws(()=>validateDrawings([row,row]),/Invalid drawing/);
  assert.throws(()=>validateDrawings([{...row,points:[{time:1,price:NaN},row.points[1]]}]),/Invalid drawing point/);w.dispose();
 });
+
+test('timeframe switch waits for queued drawing save and never silently drops it',async()=>{
+ let release,started;const entered=new Promise(r=>started=r),stored=new Map();
+ const store={identity:async()=>'A',load:async(s,r)=>stored.get(s+'|'+r)||[],save:async(s,r,rows)=>{started();await new Promise(r=>release=r);stored.set(s+'|'+r,rows);}};
+ const w=createDrawingWorkspace({store,render:()=>{}});await w.open('XAUUSD','1');
+ const save=w.replace([row]);await entered;const next=w.open('XAUUSD','5');release();await save;await next;
+ assert.deepEqual(w.rows(),[]);await w.open('XAUUSD','1');assert.deepEqual(w.rows(),[row]);w.dispose();
+});
+test('failed autosave prevents silently losing the current chart',async()=>{
+ const store={identity:async()=>'A',load:async()=>[],save:async()=>{throw new Error('Network failure');}};
+ const w=createDrawingWorkspace({store,render:()=>{}});await w.open('XAUUSD','1');
+ await assert.rejects(w.replace([row]),/Network failure/);await assert.rejects(w.open('XAUUSD','5'),/unsaved drawings/);
+ assert.deepEqual(w.rows(),[row]);w.dispose();
+});
