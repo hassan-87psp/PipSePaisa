@@ -1,0 +1,60 @@
+// Internal integration controller. Price display is indicative; history may use mixed provider sources.
+// Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
+import {applyTick} from './biquote-feed.mjs';
+export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
+ let session=null,disposed=false;
+ function current(s){return !disposed&&session===s&&!s.abort.signal.aborted;}
+ function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
+ async function close(s){
+  if(!s)return;s.abort.abort();clearInterval(s.watch);
+  if(s.stop)await s.stop().catch(()=>{});
+ }
+ function tick(s,q){
+  if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
+  if(q.time<s.lastTick||q.time>now()+10000||now()-q.time>staleMs)return;
+  if(s.loading){if(s.pending.length>=5000){s.overflow=true;s.pending.shift();}s.pending.push(q);return;}
+  s.lastTick=q.time;s.received=now();const prior=s.rows.at(-1);
+  // Do not mutate provider history with ticks older than the current bar.
+  const next=applyTick(prior,q,s.resolution);
+  if(next!==prior){
+   if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
+   else{s.rows.push(next);if(s.rows.length>1000)s.rows.shift();}
+   chart.updateCandle(next);
+  }
+  onQuote({symbol:s.symbol,mid:q.mid,bid:q.bid,ask:q.ask,providerTime:q.time,ageMs:now()-q.time});
+  status(s,'live');
+ }
+ async function refresh(s){
+  if(!current(s))return;
+  s.loading=true;s.pending=[];s.overflow=false;
+  status(s,'syncing');
+  const started=now();
+  try{
+   const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
+   if(!current(s))return;
+   if(!rows.length||s.overflow)throw new Error('Incomplete history window');
+   s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
+   const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
+   s.pending=[];s.loading=false;
+   status(s,'awaiting-tick');
+   for(const q of pending)tick(s,q);
+  }catch(e){if(!current(s))return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
+ }
+ async function open(symbol,resolution){
+  if(disposed)throw new Error('Controller closed');
+  const old=session;const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
+  session=s;await close(old);
+  if(!current(s))return;
+  chart.setCandles([]);status(s,'connecting');
+  try{
+   const stop=await feed.subscribe(symbol,{onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
+   if(!current(s)){await stop();return;}s.stop=stop;
+   await refresh(s);
+   if(!current(s))return;
+   s.watch=setInterval(()=>{if(!s.loading&&(!s.received||now()-s.received>staleMs))status(s,'stale-or-market-closed');},1000);
+  }catch(e){if(current(s)){status(s,'error');await close(s);throw e;}}
+ }
+ function candles(){return session?.rows.map(c=>({...c}))||[];}
+ async function dispose(){if(disposed)return;disposed=true;const old=session;session=null;await close(old);}
+ return {open,candles,dispose};
+}
