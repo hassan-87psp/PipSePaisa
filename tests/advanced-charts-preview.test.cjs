@@ -1,0 +1,17 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('user-app-core-v29.js','utf8');
+test('preview is separate, authenticated, idempotent and keeps existing chart identity',()=>{
+ const elements=[];
+ function node(tag){const x={tag,children:[],style:{},dataset:{},attrs:{},textContent:'',append(...kids){this.children.push(...kids);},setAttribute(k,v){this.attrs[k]=v;},insertAdjacentElement(where,el){this.adjacent=el;elements.push(el);},click(){this.onclick?.();}};return x;}
+ const oldNav=node('div'),oldPage=node('div'),widget=node('iframe');oldPage.append(widget);
+ const calls=[],document={createElement:node,querySelector:()=>oldNav,getElementById:id=>id==='page-charts'?oldPage:elements.find(e=>e.id===id)||null};
+ const context={document,currentUser:null,showPage:(...a)=>calls.push(a)};vm.createContext(context);
+ const start=source.indexOf('  function pspInstallAdvancedChartsPreview(){'),end=source.indexOf('  function showPage(page, el) {',start);
+ assert.ok(start>=0&&end>start);vm.runInContext(source.slice(start,end),context);
+ context.pspInstallAdvancedChartsPreview();assert.equal(elements.length,0);
+ context.currentUser={id:'test'};context.pspInstallAdvancedChartsPreview();context.pspInstallAdvancedChartsPreview();
+ assert.equal(elements.length,2);assert.equal(oldNav.adjacent.dataset.page,'advancedcharts');assert.equal(oldPage.adjacent.id,'page-advancedcharts');assert.equal(oldPage.children[0],widget);
+ oldNav.adjacent.click();assert.equal(calls[0][0],'advancedcharts');
+ const card=oldPage.adjacent.children[0];assert.match(card.children[1].textContent,/not yet available/);card.children.at(-1).click();assert.equal(calls[1][0],'charts');
+ assert.ok(!source.slice(start,end).includes('fetch('));
+});
