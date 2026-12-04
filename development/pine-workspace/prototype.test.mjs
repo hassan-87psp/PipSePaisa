@@ -51,3 +51,18 @@ test('only enabled saved indicators restore on a new workspace',async()=>{
  const {workspace,records,store,runtime,chart,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);assert.equal(records[0].enabled,true);workspace.dispose();
  const fresh=createPrivatePineWorkspace({store,runtime,chart});await fresh.load();assert.deepEqual(await fresh.restore(candles),[]);assert.equal(layers.size,1);await fresh.hide('owned');assert.equal(records[0].enabled,false);fresh.dispose();
 });
+
+test('chart switch discards late Pine results but restores enabled indicators',async()=>{
+ const {workspace,layers,records,runtime}=harness();await workspace.load();await workspace.addToChart('owned',candles);
+ let finish,started;const entered=new Promise(r=>started=r);const original=runtime.run;
+ runtime.run=()=>new Promise(r=>{finish=r;started();});
+ const pending=workspace.addToChart('owned',candles);await entered;workspace.chartChanged();
+ assert.equal(layers.size,0);finish([{title:'SMA',points:[{time:candles[0].openTime/1000,value:101}]}]);
+ await assert.rejects(pending,/Workspace changed/);assert.equal(layers.size,0);assert.equal(records[0].enabled,true);
+ runtime.run=original;assert.deepEqual(await workspace.restore(candles),[]);assert.equal(layers.size,1);workspace.dispose();
+});
+test('combined chart session rejects incomplete release approvals before touching any dependency',async()=>{
+ const {mountPrivateChartSession}=await import('./private-chart-session.mjs');
+ await assert.rejects(mountPrivateChartSession({approval:{license:true,runtimeIsolation:false,databaseIsolation:true,dataPermission:true}}),/release gates/);
+ await assert.rejects(mountPrivateChartSession({approval:{license:true,runtimeIsolation:true,databaseIsolation:true,dataPermission:true}}),/Isolated runtime/);
+});
