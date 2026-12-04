@@ -1,0 +1,29 @@
+name: Pine workspace internal prototype
+on:
+  pull_request:
+    paths:
+      - 'development/pine-workspace/**'
+      - 'supabase/sql/520_private_pine_scripts.sql'
+      - '.github/workflows/pine-workspace-prototype.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Test-only PineTS dependency (no customer scripts or credentials)
+        working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-audit --no-fund --no-save pinets@0.13.1
+      - name: Verify fixture execution and account lifecycle
+        working-directory: development/pine-workspace
+        run: |
+          node --check editor.mjs
+          node --test prototype.test.mjs
