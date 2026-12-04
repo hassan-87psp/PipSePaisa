@@ -125,3 +125,6 @@ jobs:
 
       - name: Verify Advanced Charts stream recovery lifecycle
         run: node --test tests/advanced-charts-stream-recovery.test.cjs
+
+      - name: Verify REST provider rate limit and recovery
+        run: node --test tests/advanced-charts-rest-recovery.test.cjs
