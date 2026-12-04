@@ -22,4 +22,5 @@ jobs:
       - run: node --check advanced-chart-preview/preview.js
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
       - run: npx playwright install --with-deps chromium
+      - run: node tests/advanced-charts-production-probe.mjs
       - run: node tests/advanced-charts-live-browser.mjs
