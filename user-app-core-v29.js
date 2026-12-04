@@ -348,7 +348,33 @@
     }catch(_){ }
   }
 
+  // Advanced Charts is independently gated until production acceptance.
+  const PSP_ADVANCED_CHARTS_RELEASE = false;
+  let pspAdvancedTab = null;
+  let pspAdvancedInit = null;
+  async function pspSetupAdvancedTab(){
+    if(!PSP_ADVANCED_CHARTS_RELEASE || !currentUser || !sb)return;
+    if(pspAdvancedTab){await pspAdvancedTab.accountChanged();return;}
+    if(pspAdvancedInit)return pspAdvancedInit;
+    pspAdvancedInit=import('/development/pine-workspace/portal-tab.mjs').then(function(mod){
+      if(!currentUser || !sb)return;
+      pspAdvancedTab=mod.createAdvancedChartTab({
+        enabled:true,showPage:showPage,
+        getOwner:async function(){const result=await sb.auth.getUser();return !result.error&&!result.data?.user?.is_anonymous?result.data?.user?.id||null:null;},
+        mount:async function(root,owner){
+          if(typeof window.PSPAdvancedChartsMount!=='function')throw new Error('Advanced chart runtime not released');
+          return window.PSPAdvancedChartsMount({root,owner,client:sb});
+        },
+        onError:function(){console.warn('Advanced Charts unavailable');}
+      });
+      pspAdvancedTab.install();
+    }).catch(function(){console.warn('Advanced Charts unavailable');}).finally(function(){pspAdvancedInit=null;});
+    return pspAdvancedInit;
+  }
+
   function showPage(page, el) {
+    if(page==='advancedcharts'&&!pspAdvancedTab){page='charts';el=document.querySelector('.menu-item[data-page="charts"]');}
+    if(page!=='advancedcharts'&&pspAdvancedTab)pspAdvancedTab.leave();
     if(_disabledTabs[page] && !PSP_ALWAYS_VISIBLE_TABS[page] && page!=='dashboard'){ page='dashboard'; el=document.querySelector('.menu-item[data-page="dashboard"]'); }
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById('page-' + page);
@@ -368,7 +394,7 @@
     const titles = {
       dashboard: 'Dashboard', journal: 'Journal', performance: 'Performance', trades: 'My Trades',
       analysis: 'Trades Analysis', aireport: 'AI Report', news: 'Economic News', newshub: 'World News Hub', strength: 'Currency Strength',
-      market: 'Live Market', charts: 'Live Charts', tools: 'Tools', learn: 'Learn Forex', mycourses: 'My Courses',
+      market: 'Live Market', charts: 'Live Charts', advancedcharts: 'Advanced Charts', tools: 'Tools', learn: 'Learn Forex', mycourses: 'My Courses',
       signals: 'Signals', eaindicator: 'EA & Indicator', articles: 'Charts & Articles', vipplans: 'Get Access',
       support: 'Support', announce: 'Announcements', aitools: 'AI Tools',
       settings: 'Profile', about: 'About'
@@ -411,6 +437,7 @@
       if (page === 'newshub' && window.nhInitLoad) window.nhInitLoad();
       if (page === 'strength') loadStrength();
       if (page === 'charts') loadChart();
+      if (page === 'advancedcharts' && pspAdvancedTab) pspAdvancedTab.enter().catch(function(){console.warn('Advanced Charts unavailable');});
       if (page === 'vipplans') loadVipPlans();
       if (page === 'support') loadSupport();
       if (page === 'chats') uTabSwitch(_uTab||'comm');
@@ -5539,6 +5566,7 @@
 
   // ============ UPDATE UI BASED ON AUTH STATE ============
   function updateAuthUI() {
+    if(pspAdvancedTab){if(!currentUser){pspAdvancedTab.destroy();pspAdvancedTab=null;}else pspAdvancedTab.accountChanged().catch(function(){pspAdvancedTab?.leave();});}
     const userCard = document.getElementById('userCard');
     const userAvatar = document.getElementById('userAvatar');
     const userName = document.getElementById('userName');
@@ -6165,6 +6193,7 @@
   // ============ INIT ============
   // ============ LANDING PAGE LOGIC ============
   function showLandingPage() {
+    if(pspAdvancedTab){pspAdvancedTab.destroy();pspAdvancedTab=null;}
     const landing = document.getElementById('landingPage');
     const app = document.getElementById('mainApp');
     if (landing) landing.style.display = 'block';
@@ -6192,6 +6221,7 @@
   }
 
   function enterApp() {
+    if(PSP_ADVANCED_CHARTS_RELEASE)pspSetupAdvancedTab();
     const landing = document.getElementById('landingPage');
     const app = document.getElementById('mainApp');
     const appWasVisible = !!(app && getComputedStyle(app).display !== 'none');

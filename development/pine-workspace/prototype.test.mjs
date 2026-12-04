@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPrivatePineWorkspace} from './workspace.mjs';
+import {createPrivatePineStore} from './private-store.mjs';
+import {PineTS} from 'pinets';
+const sample='//@version=6\nindicator("SMA", overlay=true)\nplot(ta.sma(close, 3), "SMA")';
+const candles=Array.from({length:24},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}));
+function harness(){
+  const records=[{id:'owned',source:sample,name:'SMA'}], layers=new Map();
+  const runtime={async run({source,candles}) {
+    const {plots}=await new PineTS(candles).run(source);
+    return Object.entries(plots).filter(([,p])=>Array.isArray(p.data)&&p.data.some(x=>Number.isFinite(x.value))).map(([title,p])=>({
+      title,points:p.data.filter(x=>Number.isFinite(x.value)).map(x=>({time:Math.floor(x.time/1000),value:x.value}))
+    }));
+  }};
+  const chart={add(id,plots){const layer={id,plots};layers.set(layer,true);return layer;},remove(layer){layers.delete(layer);}};
+  const store={identity:async()=> 'owner',list:async()=>records,save:async x=>x,remove:async()=>{},setEnabled:async(id,enabled)=>{records.find(r=>r.id===id).enabled=enabled;}};
+  return {workspace:createPrivatePineWorkspace({store,runtime,chart}),layers,records,store,runtime,chart};
+}
+test('original Pine v6 executes and Add to Chart publishes calculated SMA plot',async()=>{
+  const {workspace,layers}=harness();
+  await workspace.load();
+  const plots=await workspace.addToChart('owned',candles);
+  assert.equal(plots.find(x=>x.title==='SMA').points.at(-1).value,123);
+  assert.equal(layers.size,1);
+  await workspace.hide('owned');assert.equal(layers.size,0);
+  await assert.rejects(workspace.addToChart('other-user',candles),/not found/);
+  workspace.dispose();
+});
+test('account disposal prevents pending execution from publishing a layer',async()=>{
+  let resolve,started;const entered=new Promise(r=>started=r);
+  const workspace=createPrivatePineWorkspace({
+    store:{identity:async()=> 'owner',list:async()=>[{id:'owned',source:sample}]},
+    runtime:{run:()=>new Promise(r=>{resolve=r;started();})},
+    chart:{add(){assert.fail('stale chart update');},remove(){}}
+  });
+  await workspace.load();
+  const pending=workspace.addToChart('owned',candles);
+  await entered;workspace.dispose();
+  resolve([{title:'SMA',points:[{time:1,value:5}]}]);
+  await assert.rejects(pending,/Workspace changed/);
+});
+test('native Pine version validation and unauthenticated request rejection',async()=>{
+  const store=createPrivatePineStore({auth:{getUser:async()=>({data:{user:null}})}});
+  assert.equal(store.validate('Example',sample).pine_version,6);
+  assert.throws(()=>store.validate('Example','alert(1)'),/version/);
+  await assert.rejects(store.list(),/Sign in/);
+});
+
+test('only enabled saved indicators restore on a new workspace',async()=>{
+ const {workspace,records,store,runtime,chart,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);assert.equal(records[0].enabled,true);workspace.dispose();
+ const fresh=createPrivatePineWorkspace({store,runtime,chart});await fresh.load();assert.deepEqual(await fresh.restore(candles),[]);assert.equal(layers.size,1);await fresh.hide('owned');assert.equal(records[0].enabled,false);fresh.dispose();
+});
