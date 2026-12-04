@@ -185,7 +185,7 @@ function createPineChart(root){
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
   function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
   function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
-  function onAnchor(fn){const cb=p=>{if(!p.point)return;const scale=chart.timeScale(),logical=scale.coordinateToLogical(p.point.x);const nearest=Number.isFinite(logical)?candleSeries.dataByIndex(Math.round(logical),-1):null;const time=typeof p.time==='number'?p.time:nearest?.time;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isSafeInteger(time)&&Number.isFinite(price)&&price>0)fn({time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
+  function onAnchor(fn){const cb=e=>{const rect=root.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;const bounds=paneBounds();if(x<0||y<0||x>=bounds.width||y>=bounds.height)return;const scale=chart.timeScale(),logical=scale.coordinateToLogical(x);if(!Number.isFinite(logical))return;const i=Math.round(logical),nearest=candleSeries.dataByIndex(i,-1)||candleSeries.dataByIndex(i,1);const time=nearest?.time,price=candleSeries.coordinateToPrice(y);if(Number.isSafeInteger(time)&&Number.isFinite(price)&&price>0)fn({time,price});};root.addEventListener('click',cb,true);return ()=>root.removeEventListener('click',cb,true);}
   function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
   function zoom(factor){
     if(disposed||lastTime===-Infinity||!Number.isFinite(factor)||factor<=0)return;
