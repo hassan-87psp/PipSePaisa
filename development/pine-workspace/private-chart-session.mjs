@@ -1,0 +1,52 @@
+// Staged integration, deliberately fail-closed. Do not activate in the production portal.
+// Storage stays in the authenticated parent; the chart/runtime receive no account credentials.
+import {createPrivatePineStore} from './private-store.mjs';
+import {createDrawingStore,createDrawingWorkspace} from './drawing-store.mjs';
+import {createPrivatePineWorkspace} from './workspace.mjs';
+import {mountPineEditor} from './editor.mjs';
+import {mountDrawingTools} from './drawing-tools.mjs';
+export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,onStatus=()=>{}}){
+ if(approval?.license!==true||approval?.runtimeIsolation!==true||approval?.databaseIsolation!==true||approval?.dataPermission!==true)throw new Error('Private chart release gates not satisfied');
+ if(!runtime||typeof runtime.run!=='function'||typeof runtime.dispose!=='function')throw new Error('Isolated runtime required');
+ const store=createPrivatePineStore(client),drawingStore=createDrawingStore(client);
+ const owner=await store.identity();let closed=false,sequence=0,chartReady=false;
+ const pine=createPrivatePineWorkspace({store,runtime,chart});
+ const drawing=createDrawingWorkspace({store:drawingStore,render:()=>{},onStatus:s=>onStatus('drawings',s)});
+ let unmountDrawing,unmountEditor,queue=Promise.resolve();
+ function assertOpen(){if(closed)throw new Error('Session closed');}
+ async function checkOwner(){assertOpen();if(await store.identity()!==owner){dispose();throw new Error('Account changed');}assertOpen();}
+ async function getCandles(){await checkOwner();if(!chartReady)throw new Error('Chart loading');const rows=controller.candles();if(!rows.length)throw new Error('No valid chart history');return rows;}
+ function open(symbol,resolution){
+  const request=++sequence;chartReady=false;pine.chartChanged();
+  const work=queue.then(async()=>{
+   await checkOwner();if(request!==sequence)return;
+   await drawing.flush();
+   await drawing.open(symbol,resolution);
+   if(request!==sequence||closed)return;
+   await controller.open(symbol,resolution);
+   await checkOwner();if(request!==sequence)return;
+   chartReady=true;
+   const rows=await getCandles();
+   if(request!==sequence)return;
+   const errors=await pine.restore(rows);
+   if(request===sequence&&!closed)onStatus('indicators',errors.length?'restore-incomplete':'restored');
+  });
+  queue=work.catch(e=>{if(!closed&&request===sequence)onStatus('session',e.message);});return work;
+ }
+ let computing=false;
+ async function refreshIndicators(){
+  if(computing||closed||!chartReady)return;
+  const request=sequence;computing=true;
+  try{const rows=await getCandles();if(request!==sequence)return;const errors=await pine.restore(rows);if(!closed&&request===sequence&&errors.length)onStatus('indicators','calculation-incomplete');}finally{computing=false;}
+ }
+ function dispose(){
+  if(closed)return;closed=true;sequence++;chartReady=false;
+  unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
+ }
+ try{
+  await pine.load();await checkOwner();
+  unmountDrawing=mountDrawingTools({root:chartRoot,toolbar:drawingToolbar,chart,workspace:drawing,onError:e=>onStatus('drawings',e)});
+  unmountEditor=mountPineEditor(editorRoot,{workspace:pine,getCandles,restoreOnMount:false});
+ }catch(e){dispose();throw e;}
+ return {open,refreshIndicators,flushDrawings:()=>drawing.flush(),dispose,checkOwner};
+}
