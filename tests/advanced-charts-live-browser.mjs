@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+const server=createServer(async(req,res)=>{
+ try{
+  const path=new URL(req.url,'http://localhost').pathname;
+  if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<iframe title="Advanced" sandbox="allow-scripts" src="/advanced-chart-preview/" style="width:100%;height:700px"></iframe>');}
+  if(path==='/advanced-chart-preview/'||path==='/advanced-chart-preview/preview.js'){
+   res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':'text/html');
+   return res.end(await readFile(path.endsWith('.js')?'advanced-chart-preview/preview.js':'advanced-chart-preview/index.html'));
+  }res.statusCode=404;res.end();
+ }catch(e){res.statusCode=500;res.end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+let browser;
+try{
+ browser=await chromium.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('Browser:',m.text());});
+ await page.goto('http://127.0.0.1:'+server.address().port);
+ const frame=page.frameLocator('iframe');
+ await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
+ const first=await frame.locator('#price').innerText();assert.notEqual(first,'—');
+ await page.waitForFunction(()=>true);
+ const f=page.frames().find(x=>x.url().includes('advanced-chart-preview'));
+ await f.waitForFunction(p=>document.getElementById('price').textContent!==p,first,{timeout:30000});
+ assert.ok(await frame.locator('#chart canvas').count());
+ assert.deepEqual(errors,[]);
+ console.log('PASS sandboxed Biquote live chart; changing prices and canvas verified');
+}finally{if(browser)await browser.close();server.close();}
