@@ -50,7 +50,7 @@ html.psp-v20-booting body::after{content:"";position:fixed;left:50%;top:50%;z-in
   window.PSP_PORTAL_MODE = (new URLSearchParams(location.search).get('portal') === 'mentor') ? 'mentor' : 'user';
 </script>
 <!-- Warm app core download early; same morning UI and runtime order. -->
-<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit">
+<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261204-preview">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#f59e0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3083,7 +3083,7 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
   </div>
 </div>
 
-<script src="user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit"></script>
+<script src="user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261204-preview"></script>
 
 <script id="mentorPortalAiJs">
 (function(){

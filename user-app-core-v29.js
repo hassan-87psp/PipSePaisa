@@ -348,7 +348,36 @@
     }catch(_){ }
   }
 
+  // Independent public UI preview only; no data feed, script collection or runtime is activated.
+  function pspInstallAdvancedChartsPreview(){
+    if(!currentUser || currentUser.is_anonymous)return;
+    const oldNav=document.querySelector('#sidebar .menu-item[data-page="charts"]');
+    const oldPage=document.getElementById('page-charts');
+    if(!oldNav||!oldPage||document.getElementById('page-advancedcharts'))return;
+    const make=function(tag,txt){const el=document.createElement(tag);if(txt)el.textContent=txt;return el;};
+    const nav=make('div');nav.className='menu-item';nav.dataset.page='advancedcharts';
+    nav.style.order='7';nav.tabIndex=0;nav.setAttribute('role','button');
+    const icon=make('span','📈');icon.className='menu-icon';
+    const label=make('span','Advanced Charts');
+    const preview=make('span','PREVIEW');preview.style.cssText='margin-left:auto;font-size:8px;font-weight:700;padding:2px 5px;border-radius:8px;background:var(--border);color:var(--text-muted);';
+    nav.append(icon,label,preview);
+    nav.onclick=function(){showPage('advancedcharts',nav);};
+    nav.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
+    oldNav.insertAdjacentElement('afterend',nav);
+    const page=make('div');page.className='page';page.id='page-advancedcharts';
+    const card=make('section');card.style.cssText='max-width:900px;margin:18px auto;padding:24px;border:1px solid var(--border);border-radius:16px;background:var(--card-bg,transparent);';
+    const heading=make('h2','Advanced Charts');heading.style.margin='0 0 12px';
+    const status=make('p','Preview — chart engine is not yet available to members.');
+    status.style.cssText='color:var(--text-muted);line-height:1.5;margin:0 0 18px;';
+    const list=make('ul');list.style.cssText='padding-left:24px;line-height:2;margin-bottom:20px;';
+    for(const feature of ['Live market data and candlestick charts','Private Pine Script editor and Add to Chart','Personal drawing tools and auto-save'])list.append(make('li',feature+' — planned'));
+    const back=make('button','Open Live Charts');back.type='button';back.className='btn btn-primary';back.style.cssText='cursor:pointer;padding:10px 18px;border-radius:8px;';
+    back.onclick=function(){showPage('charts',oldNav);};
+    card.append(heading,status,list,back);page.append(card);oldPage.insertAdjacentElement('afterend',page);
+  }
+
   function showPage(page, el) {
+    if(page==='advancedcharts'&&(!currentUser||!document.getElementById('page-advancedcharts'))){page='charts';el=document.querySelector('.menu-item[data-page="charts"]');}
     if(_disabledTabs[page] && !PSP_ALWAYS_VISIBLE_TABS[page] && page!=='dashboard'){ page='dashboard'; el=document.querySelector('.menu-item[data-page="dashboard"]'); }
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById('page-' + page);
@@ -368,7 +397,7 @@
     const titles = {
       dashboard: 'Dashboard', journal: 'Journal', performance: 'Performance', trades: 'My Trades',
       analysis: 'Trades Analysis', aireport: 'AI Report', news: 'Economic News', newshub: 'World News Hub', strength: 'Currency Strength',
-      market: 'Live Market', charts: 'Live Charts', tools: 'Tools', learn: 'Learn Forex', mycourses: 'My Courses',
+      market: 'Live Market', charts: 'Live Charts', advancedcharts: 'Advanced Charts', tools: 'Tools', learn: 'Learn Forex', mycourses: 'My Courses',
       signals: 'Signals', eaindicator: 'EA & Indicator', articles: 'Charts & Articles', vipplans: 'Get Access',
       support: 'Support', announce: 'Announcements', aitools: 'AI Tools',
       settings: 'Profile', about: 'About'
@@ -6165,6 +6194,8 @@
   // ============ INIT ============
   // ============ LANDING PAGE LOGIC ============
   function showLandingPage() {
+    document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')?.remove();
+    document.getElementById('page-advancedcharts')?.remove();
     const landing = document.getElementById('landingPage');
     const app = document.getElementById('mainApp');
     if (landing) landing.style.display = 'block';
@@ -6192,6 +6223,7 @@
   }
 
   function enterApp() {
+    pspInstallAdvancedChartsPreview();
     const landing = document.getElementById('landingPage');
     const app = document.getElementById('mainApp');
     const appWasVisible = !!(app && getComputedStyle(app).display !== 'none');
