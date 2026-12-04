@@ -138,3 +138,38 @@ html.psp-app-page #userBottomNav{
     transition-duration:.001ms!important;
   }
 }
+
+/* Live Charts only: a single viewport-fitted workspace, not a scrolling analysis page. */
+#page-charts > .card:has(#chartSymbol),
+#page-charts #analysisResultSection,
+#page-charts #analyzePromptSection{display:none!important}
+#page-charts.active > .card:has(#tradingview-chart){
+  margin:0!important;
+  padding:0!important;
+  content-visibility:visible!important;
+  contain:none!important;
+  overflow:hidden;
+  width:100%;
+}
+#page-charts #tradingview-chart{
+  width:100%;
+  height:calc(100vh - 120px)!important;
+  height:var(--psp-chart-height,calc(100dvh - 120px))!important;
+  min-height:0!important;
+}
+#page-charts #tradingview-chart iframe{display:block;width:100%;height:100%;border:0}
+#page-charts .psp-chart-tools{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 10px;border-bottom:1px solid var(--border);
+  background:var(--bg-card);font-size:11px;color:var(--text-secondary);
+}
+#page-charts .psp-chart-tools-actions{display:flex;align-items:center;gap:8px}
+#page-charts .psp-chart-tools button,#page-charts .psp-chart-tools a{
+  font:inherit;color:var(--text-primary);background:var(--bg-elevated);
+  border:1px solid var(--border);border-radius:6px;padding:5px 8px;
+  text-decoration:none;cursor:pointer;white-space:nowrap;
+}
+@media(max-width:768px){
+  #page-charts #tradingview-chart{height:var(--psp-chart-height,calc(100dvh - 160px))!important}
+  #page-charts .psp-chart-tools{padding:5px 6px;font-size:10px}
+}

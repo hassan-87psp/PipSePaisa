@@ -2285,61 +2285,131 @@
   // =============================================
 
   // ============ TRADINGVIEW CHART ============
-  let tradingViewLibraryPromise=null;
+  let tradingViewLibraryPromise=null, pspChartGeneration=0, pspChartKey='', pspChartSequence=0;
+  let pspChartResizeObserver=null, pspChartResizeFrame=0;
   function ensureTradingViewLibrary(){
     if(window.TradingView&&typeof window.TradingView.widget==='function')return Promise.resolve();
     if(tradingViewLibraryPromise)return tradingViewLibraryPromise;
     tradingViewLibraryPromise=new Promise((resolve,reject)=>{
-      const existing=document.querySelector('script[data-psp-tradingview-lib="1"]');
-      if(existing){
-        existing.addEventListener('load',()=>resolve(),{once:true});
-        existing.addEventListener('error',()=>reject(new Error('TradingView failed to load')),{once:true});
-        return;
-      }
-      const script=document.createElement('script');
+      let script=document.querySelector('script[data-psp-tradingview-lib="1"]');
+      if(script)script.remove();
+      script=document.createElement('script');
       script.src='https://s3.tradingview.com/tv.js';
       script.async=true;
       script.dataset.pspTradingviewLib='1';
-      script.onload=()=>resolve();
-      script.onerror=()=>{tradingViewLibraryPromise=null;reject(new Error('TradingView failed to load'));};
+      const fail=()=>{
+        clearTimeout(timeout);
+        script.remove();
+        reject(new Error('TradingView library unavailable'));
+      };
+      const timeout=setTimeout(fail,20000);
+      script.onload=()=>{
+        clearTimeout(timeout);
+        if(window.TradingView&&typeof window.TradingView.widget==='function')resolve();
+        else fail();
+      };
+      script.onerror=fail;
       document.head.appendChild(script);
-    });
+    }).catch(error=>{tradingViewLibraryPromise=null;throw error;});
     return tradingViewLibraryPromise;
   }
-  function loadChart() {
-    const symbol = document.getElementById('chartSymbol').value;
-    const tfEl = document.getElementById('chartTimeframe');
-    const interval = tfEl ? tfEl.value : '60';
-    const container = document.getElementById('tradingview-chart');
-    if (!container) return;
-    container.innerHTML = '';
-    const uniqueId = 'tv_chart_' + Date.now();
-    const innerDiv = document.createElement('div');
-    innerDiv.id = uniqueId;
-    innerDiv.style.cssText = 'width: 100%; height: 100%;';
-    container.appendChild(innerDiv);
-    ensureTradingViewLibrary().then(function(){
-      try {
-        new TradingView.widget({
-          autosize: true, symbol: symbol, interval: interval, timezone: 'Asia/Karachi',
-          theme: currentTheme === 'dark' ? 'dark' : 'light', style: '1', locale: 'en',
-          toolbar_bg: '#0a0e1a', enable_publishing: false, withdateranges: true,
-          hide_side_toolbar: false, allow_symbol_change: true, container_id: uniqueId,
-          show_popup_button: true, popup_width: '1200', popup_height: '800',
-          load_last_chart: true, studies: []
-        });
-      } catch(e) {
-        container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">Chart loading failed. Please refresh.</div>';
-      }
-    }).catch(function(){
-      container.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">Could not load TradingView. Please check your internet.</div>';
-    });
-    const result = document.getElementById('analysisResultSection');
-    const prompt = document.getElementById('analyzePromptSection');
-    if (result) result.style.display = 'none';
-    if (prompt) prompt.style.display = 'block';
+  function pspFitLiveChart(){
+    const container=document.getElementById('tradingview-chart');
+    const page=document.getElementById('page-charts');
+    if(!container||!page?.classList.contains('active'))return;
+    const content=page.closest('.content');
+    const viewport=window.visualViewport;
+    let bottom=viewport?viewport.height+viewport.offsetTop:window.innerHeight;
+    const nav=document.getElementById('userBottomNav');
+    if(nav&&nav.getClientRects().length){
+      const bounds=nav.getBoundingClientRect();
+      if(bounds.height>0&&bounds.top>0)bottom=Math.min(bottom,bounds.top);
+    }
+    const padding=content?parseFloat(getComputedStyle(content).paddingBottom)||0:0;
+    const top=container.getBoundingClientRect().top;
+    if(top<0)return;
+    const height=Math.max(120,Math.floor(bottom-top-padding-3));
+    container.style.setProperty('--psp-chart-height',height+'px');
   }
-  
+  function pspScheduleChartFit(){
+    if(pspChartResizeFrame)return;
+    pspChartResizeFrame=requestAnimationFrame(()=>{pspChartResizeFrame=0;pspFitLiveChart();});
+  }
+  function pspInitChartWorkspace(container){
+    const host=container.parentElement;
+    if(!host||host.querySelector('.psp-chart-tools'))return;
+    const controls=document.createElement('div');
+    controls.className='psp-chart-tools';
+    const status=document.createElement('span');
+    status.textContent='TradingView · Provider prices';
+    status.setAttribute('role','status');
+    const actions=document.createElement('div');actions.className='psp-chart-tools-actions';
+    const refresh=document.createElement('button');refresh.type='button';refresh.textContent='Reconnect';
+    refresh.title='Reload chart if prices appear stale; unsaved drawings may be lost';
+    refresh.addEventListener('click',()=>loadChart(true));
+    const direct=document.createElement('a');direct.textContent='Open TradingView';
+    direct.href='https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD';
+    direct.target='_blank';direct.rel='noopener noreferrer';
+    actions.append(refresh,direct);controls.append(status,actions);host.insertBefore(controls,container);
+    window.addEventListener('resize',pspScheduleChartFit);
+    window.visualViewport?.addEventListener('resize',pspScheduleChartFit);
+    if(typeof ResizeObserver==='function'){
+      pspChartResizeObserver=new ResizeObserver(pspScheduleChartFit);
+      const bar=document.querySelector('.topbar');
+      const nav=document.getElementById('userBottomNav');
+      if(bar)pspChartResizeObserver.observe(bar);
+      if(nav)pspChartResizeObserver.observe(nav);
+      pspChartResizeObserver.observe(controls);
+    }
+  }
+  function loadChart(force=false) {
+    const container=document.getElementById('tradingview-chart');
+    if(!container)return;
+    pspInitChartWorkspace(container);
+    const symbol=document.getElementById('chartSymbol')?.value||'OANDA:XAUUSD';
+    const interval='1';
+    const theme=currentTheme==='dark'?'dark':'light';
+    const key=symbol+'|'+interval+'|'+theme;
+    pspScheduleChartFit();
+    // Avoid recreating the iframe on repeated page entry; preserve chart drawings and connection.
+    if(force!==true&&pspChartKey===key&&container.querySelector('iframe'))return;
+    const generation=++pspChartGeneration;
+    pspChartKey=key;
+    const status=container.parentElement?.querySelector('.psp-chart-tools [role="status"]');
+    if(status)status.textContent='Connecting to TradingView…';
+    const uniqueId='tv_chart_'+Date.now()+'_'+(++pspChartSequence);
+    const innerDiv=document.createElement('div');
+    innerDiv.id=uniqueId;innerDiv.style.cssText='width:100%;height:100%;';
+    container.replaceChildren(innerDiv);
+    const fail=()=>{
+      if(generation!==pspChartGeneration)return;
+      pspChartKey='';
+      if(status)status.textContent='Connection failed · Reconnect';
+      const message=document.createElement('div');message.style.cssText='padding:24px;text-align:center;color:var(--text-muted)';
+      message.textContent='TradingView could not load. Use Reconnect to retry.';
+      container.replaceChildren(message);
+    };
+    ensureTradingViewLibrary().then(()=>{
+      if(generation!==pspChartGeneration||!innerDiv.isConnected)return;
+      try{
+        new TradingView.widget({
+          autosize:true,symbol,interval,timezone:'Asia/Karachi',
+          theme,style:'1',locale:'en',toolbar_bg:'#0a0e1a',
+          enable_publishing:false,withdateranges:true,hide_side_toolbar:false,
+          allow_symbol_change:true,container_id:uniqueId,
+          show_popup_button:true,popup_width:'1200',popup_height:'800',
+          studies:[]
+        });
+        if(status)status.textContent='TradingView · Provider prices';
+        pspScheduleChartFit();
+      }catch(e){fail();}
+    }).catch(fail);
+    const result=document.getElementById('analysisResultSection');
+    const prompt=document.getElementById('analyzePromptSection');
+    if(result)result.style.display='none';
+    if(prompt)prompt.style.display='none';
+  }
+
   // ============ SMART ZONE ANALYSIS (Demand & Supply Detection) ============
   
   // Symbol metadata for analysis
