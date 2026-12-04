@@ -138,3 +138,51 @@ html.psp-app-page #userBottomNav{
     transition-duration:.001ms!important;
   }
 }
+
+/* Live Charts: viewport-sized workspace; keep all other chart cards untouched. */
+#page-charts #tradingview-chart{
+  width:100%;
+  height:calc(100vh - 180px)!important;
+  height:calc(100dvh - 180px)!important;
+  min-height:620px;
+}
+@media (max-width:768px){
+  #page-charts #tradingview-chart{
+    height:68vh!important;
+    height:68dvh!important;
+    min-height:420px;
+  }
+}
+#page-charts .psp-chart-fullscreen-control{
+  display:flex;
+  justify-content:flex-end;
+  padding:8px 10px;
+  background:var(--bg-card);
+  border-bottom:1px solid var(--border);
+}
+#page-charts .psp-chart-fullscreen-control button{
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:6px 12px;
+  background:var(--bg-elevated);
+  color:var(--text-primary);
+  font:inherit;
+  cursor:pointer;
+}
+#page-charts .psp-chart-fullscreen-control button:focus-visible{
+  outline:2px solid var(--gold);
+  outline-offset:2px;
+}
+#page-charts .psp-chart-fullscreen-host:fullscreen{
+  display:flex;
+  flex-direction:column;
+  width:100%;
+  height:100%;
+  background:var(--bg-card);
+  overflow:hidden;
+}
+#page-charts .psp-chart-fullscreen-host:fullscreen #tradingview-chart{
+  flex:1 1 0%;
+  height:auto!important;
+  min-height:0;
+}
