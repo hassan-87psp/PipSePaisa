@@ -245,7 +245,7 @@ test('Inline admin scripts parse without requiring Supabase before deferred core
   const html=source('admin/index.html'),scripts=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
   for(const [,attrs,text] of scripts){if(!/\bsrc=/.test(attrs)&&text.trim())assert.doesNotThrow(()=>vm.runInContext(text,h.c));}
   assert.match(html,/id="pspAdminChartLazyV447"/);
-  assert.match(html,/<script defer src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2"/);
+  assert.match(html,/<script defer src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2\.120\.0"/);
   assert.doesNotMatch(html,/pipBoot|hideBoot/);
 });
 for(const file of ['ad-link-admin-v307.js','ad2-admin-v307.js','team-performance-admin-v56.js']) {
@@ -262,3 +262,12 @@ for(const file of ['ad-link-admin-v307.js','ad2-admin-v307.js','team-performance
     for(const req of h.requests.slice(count))req.resolve({data:[]});await fresh;
   });
 }
+
+
+test('Main portal entry points use the same pinned Supabase browser SDK',()=>{
+  for(const filename of ['index.html','dashboard/index.html','team/index.html','admin/index.html']){
+    const html=source(filename);
+    const urls=[...html.matchAll(/<script\b[^>]*src="(https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@[^"]+)"[^>]*>/g)].map(m=>m[1]);
+    assert.deepEqual(urls,['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0'],filename+' SDK version drift');
+  }
+});
