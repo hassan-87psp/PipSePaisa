@@ -1,5 +1,5 @@
 // Not wired into production until licensing, data and security acceptance.
-export function mountPineEditor(root,{workspace,getCandles}){
+export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,initialRecords=null}){
   let selected=null,busy=false,disposed=false;
   const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
   const title=node('h2','My Private Indicators'), privacy=node('p','Only your account can access your saved scripts.');
@@ -14,7 +14,7 @@ export function mountPineEditor(root,{workspace,getCandles}){
   function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';list.value=selected||'';}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
   async function task(fn){if(busy||disposed)return;busy=true;for(const el of [list,name,source,newButton,save,add,hide,remove])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;if(!disposed)for(const el of [list,name,source,newButton,save,add,hide,remove])el.disabled=false;}}
-  async function refresh(){records=await workspace.load();if(disposed)return;render();if(records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
+  async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
   async function persist(){const row=await workspace.save({id:selected,name:name.value,source:source.value});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
   list.onchange=()=>display(records.find(x=>x.id===list.value));
   newButton.onclick=()=>display(null);
