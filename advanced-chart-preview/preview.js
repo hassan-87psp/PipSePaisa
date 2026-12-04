@@ -67,7 +67,7 @@ function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
   if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
   return normalizeHistory(data.bars,interval,Date.now());
  }
- async function subscribe(symbol,{onTick,onStatus=()=>{},onResync=()=>{},signal}){
+ async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
   const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).build();
   let closed=false,last=-Infinity,timer,stopPromise;
@@ -76,12 +76,19 @@ function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
   function abort(){void stop();}
   connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
   
+  const interval=resolution==null?null:timeframe(resolution);
+  connection.on('ReceiveCandle',raw=>{
+   if(closed||!interval||raw?.symbol!==symbol||raw.interval!==interval)return;
+   try{const c=bar(raw,interval);if(c.closeTime>clock()+10000)return;onCandle({...c,isOpen:false,providerClosed:true});}catch(e){/* Malformed provider events are ignored. */}
+  });
   connection.onclose(()=>{if(!closed)onStatus('disconnected');});
   signal?.addEventListener('abort',abort,{once:true});
   try{
    if(signal?.aborted)throw new Error('Cancelled');
    await Promise.race([(async()=>{await connection.start();if(closed)throw new Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Streaming timeout')),9000);})]);
    clearTimeout(timer);if(closed)throw new Error('Cancelled');onStatus('connected');
+   // A failed optional candle subscription must not disable genuine tick streaming.
+   if(interval)void connection.invoke('SubscribeCandles',[symbol],interval).catch(()=>{if(!closed)onStatus('candle-unavailable');});
   }catch(e){await stop();throw e;}
   return stop;
  }
@@ -106,12 +113,21 @@ function reconcileHistory(previous,incoming,resolution){
  const byTime=new Map(previous.map(c=>[c.openTime,c]));
  for(const row of incoming){
   const local=byTime.get(row.openTime);
+  if(local?.providerClosed)continue;
   if(!local||!row.isOpen){byTime.set(row.openTime,row);continue;}
   if(!local.isOpen){continue;}
   if(local.partial){
    byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:Math.max(row.volume,local.volume),partial:true});
   }else{byTime.set(row.openTime,row);}
  }
+ return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
+}
+// Apply completed provider bars without erasing newer live ticks or fabricating missing windows.
+function reconcileClosedCandle(previous,row,resolution){
+ const width=durations[timeframe(resolution)];
+ if(!row.providerClosed||row.isOpen||row.closeTime!==row.openTime+width-1)return previous;
+ const byTime=new Map(previous.map(c=>[c.openTime,c]));
+ byTime.set(row.openTime,row);
  return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
 }
 function historyHasGap(rows,resolution,quoteTime){
@@ -199,6 +215,15 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
   status(s,source==='stream'?'live':'polling');
  }
+ function closedCandle(s,row){
+  if(!current(s)||!row.providerClosed||row.closeTime>now()+10000)return;
+  if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
+  const merged=reconcileClosedCandle(s.rows,row,s.resolution);
+  if(merged===s.rows)return;
+  chart.setCandles(merged);s.rows=merged;
+  s.historyGap=Number.isFinite(s.lastTick)&&historyHasGap(s.rows,s.resolution,s.lastTick);
+  onHistory(s.historyGap?'gap':'available');
+ }
  async function refresh(s){
   if(!current(s)||s.refreshing||now()<Math.max(s.nextHistoryAt,feed.restBlockedUntil?.()||0))return;
   s.refreshing=true;s.lastHistoryAttempt=now();
@@ -212,7 +237,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);onHistory(s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
-   if(!wasReady){const pending=s.pending.splice(0);s.lastTick=-Infinity;s.lastMid=null;for(const q of pending)tick(s,q,q.transport);}
+   if(!wasReady){const pending=s.pending.splice(0);s.lastTick=-Infinity;s.lastMid=null;for(const q of pending)tick(s,q,q.transport);for(const row of s.pendingClosed.values())closedCandle(s,row);s.pendingClosed.clear();}
   }catch(e){if(current(s)){s.nextHistoryAt=Math.max(e.retryAt||0,now()+Math.min(60000,5000*2**Math.min(s.historyFailures++,4)));onDiagnostic('History',e.message);if(!s.ready&&!s.marketClosed)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}
   finally{s.refreshing=false;}
  }
@@ -244,8 +269,9 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   try{
    if(s.stop){const stop=s.stop;s.stop=null;await stop();}
    if(!valid())return;
-   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,onTick:q=>{if(valid())tick(s,q);},onStatus:v=>{
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onStatus:v=>{
     if(!valid())return;
+    if(v==='candle-unavailable'){onDiagnostic('Candle stream','Provider candle subscription unavailable; using tick aggregation and REST history');return;}
     if(v==='disconnected'||v==='error'){
      s.streamFault=true;
      if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');
@@ -260,7 +286,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
   close(session);
-  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
+  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
   session=s;chart.setCandles([]);onHistory('loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);

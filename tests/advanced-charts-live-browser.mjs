@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import vm from 'node:vm';
+// Deterministic provider candle acceptance uses the actual production functions.
+const source=await readFile('advanced-chart-preview/preview.js','utf8');
+const context=vm.createContext({fetch,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
+const core=source.slice(source.indexOf('const intervals='),source.indexOf('// Controllable chart adapter'));
+const {createBiquoteFeed,reconcileClosedCandle,reconcileHistory}=vm.runInContext(core+'\n;({createBiquoteFeed,reconcileClosedCandle,reconcileHistory})',context);
+const clock=Date.parse('2026-12-04T15:31:15Z'), calls=[], handlers=new Map();
+const connection={on:(name,fn)=>handlers.set(name,fn),onclose:()=>{},start:async()=>{},invoke:async(...args)=>{calls.push(args);},stop:async()=>{}};
+class HubConnectionBuilder{withUrl(){return this;}build(){return connection;}}
+const feed=createBiquoteFeed({signalR:{HubConnectionBuilder},clock:()=>clock});
+const events=[];const stop=await feed.subscribe('XAUUSD',{resolution:'1',onTick:()=>{},onCandle:c=>events.push(c)});
+assert.equal(calls[1][0],'SubscribeCandles');assert.equal(calls[1][1][0],'XAUUSD');assert.equal(calls[1][2],'1m');
+const raw={symbol:'XAUUSD',interval:'1m',openTime:'2026-12-04T15:30:00Z',open:2000,high:2010,low:1990,close:2005,tickVolume:10};
+const receive=handlers.get('ReceiveCandle');
+receive({...raw,symbol:'EURUSD'});receive({...raw,interval:'5m'});receive({...raw,openTime:'2026-12-04T15:32:00Z'});receive({...raw,high:1980});assert.equal(events.length,0);
+receive(raw);assert.equal(events.length,1);assert.equal(events[0].providerClosed,true);assert.equal(events[0].isOpen,false);
+const next={...events[0],openTime:events[0].openTime+60000,closeTime:events[0].closeTime+60000,close:2008,isOpen:true,providerClosed:false,partial:true};
+const rows=reconcileClosedCandle([{...events[0],close:2001,providerClosed:false,partial:true},next],events[0],'1');
+assert.equal(rows.length,2);assert.equal(rows[0].close,2005);assert.equal(rows[1].close,2008);
+const restored=reconcileHistory(rows,[{...events[0],close:2001,providerClosed:false}], '1');assert.equal(restored[0].close,2005);
+await stop();receive(raw);assert.equal(events.length,1);
+const stop2=await feed.subscribe('XAUUSD',{resolution:'1',onTick:()=>{},onCandle:c=>events.push(c)});assert.equal(calls.filter(c=>c[0]==='SubscribeCandles').length,2);await stop2();
+console.log('PASS completed provider candle validation, reconciliation, stale history protection and resubscription');
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -17,7 +40,7 @@ let browser;
 try{
  browser=await chromium.launch({headless:true});
  const page=await browser.newPage({timezoneId:'Asia/Kuala_Lumpur',viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')console.log('Browser:',m.text());});
- const sockets=[];await page.routeWebSocket('wss://biquote.io/hubs/tick**',ws=>{const upstream=ws.connectToServer();sockets.push({ws,upstream});});
+ const sockets=[], providerCandles=[];await page.routeWebSocket('wss://biquote.io/hubs/tick**',ws=>{const upstream=ws.connectToServer();sockets.push({ws,upstream});upstream.onMessage(message=>{for(const part of String(message).split('\x1e')){try{const event=JSON.parse(part);if(event.target?.toLowerCase()==='receivecandle')providerCandles.push(event.arguments?.[0]);}catch{}}ws.send(message);});});
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
@@ -33,6 +56,9 @@ try{
  let reconnected=false;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,500));if(sockets.length>before&&(await frame.locator('#status').innerText())==='Live'){reconnected=true;break;}}
  assert.ok(reconnected,'Actual socket replacement must restore live streaming');
  const recovered=await frame.locator('#price').innerText();let moved=false;for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));if((await frame.locator('#status').innerText())==='Live'&&(await frame.locator('#price').innerText())!==recovered){moved=true;break;}}assert.ok(moved,'Price must move after reconnect');console.log('PASS actual forced WebSocket disconnect and live price recovery');
+ // A genuine closed M1 event may arrive only after the first tick of the next minute.
+ let actualCandle=false;for(let i=0;i<190;i++){if(providerCandles.some(c=>c?.symbol==='XAUUSD'&&c.interval==='1m'&&Number.isFinite(c.close))){actualCandle=true;break;}await new Promise(r=>setTimeout(r,500));}
+ assert.ok(actualCandle,'Provider must deliver a real closed M1 candle');console.log('PASS actual provider ReceiveCandle event');
  await page.close();
  const fallback=await browser.newPage({timezoneId:'Asia/Karachi',viewport:{width:1440,height:900}});
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
