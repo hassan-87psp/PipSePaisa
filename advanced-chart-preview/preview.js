@@ -312,7 +312,58 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  return {open,candles,dispose};
 }
 
+// Session-only drawings: deliberately no persistence or user data inside the sandbox.
+function createDrawingSession(){
+ const books=new Map();let key=null,kind=null,points=[];
+ function open(symbol,resolution){key=JSON.stringify([symbol,resolution]);kind=null;points=[];}
+ function select(next){if(!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];}
+ function cancel(){kind=null;points=[];}
+ function rows(){return (books.get(key)||[]).map(r=>({...r,points:r.points.map(p=>({...p}))}));}
+ function add(point){
+  if(!kind||key===null||!Number.isSafeInteger(point.time)||point.time<=0||!Number.isFinite(point.price)||point.price<=0)return false;
+  points.push({time:point.time,price:point.price});
+  if(points.length<(kind==='horizontal'?1:2))return false;
+  const list=rows();if(list.length>=200){cancel();return false;}
+  list.push({kind,points});books.set(key,list);cancel();return true;
+ }
+ function undo(){if(key!==null)books.set(key,rows().slice(0,-1));cancel();}
+ return {open,select,cancel,rows,add,undo,selected:()=>kind};
+}
+function mountSessionDrawings(root,chart,session){
+ const canvas=document.createElement('canvas');canvas.setAttribute('aria-hidden','true');
+ Object.assign(canvas.style,{position:'absolute',left:'0',top:'0',pointerEvents:'none',zIndex:'2'});
+ root.style.position='relative';root.append(canvas);
+ const buttons=[...document.querySelectorAll('[data-drawing]')],ctx=canvas.getContext('2d');
+ function sync(){for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.drawing===session.selected()));}
+ for(const b of buttons)b.addEventListener('click',()=>{session.selected()===b.dataset.drawing?session.cancel():session.select(b.dataset.drawing);sync();});
+ document.getElementById('draw-undo').addEventListener('click',()=>{session.undo();sync();});
+ document.getElementById('draw-cancel').addEventListener('click',()=>{session.cancel();sync();});
+ const off=chart.onAnchor(p=>{session.add(p);sync();});
+ let frame=0,closed=false;
+ function render(){
+  if(closed)return;
+  const {width,height}=chart.paneBounds(),ratio=window.devicePixelRatio||1;
+  if(width>0&&height>0&&ctx){
+   const w=Math.round(width*ratio),h=Math.round(height*ratio);
+   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;canvas.style.width=width+'px';canvas.style.height=height+'px';}
+   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';
+   function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+   for(const row of session.rows()){
+    const [a,b]=row.points.map(p=>chart.project(p));if(!a||(!b&&row.kind!=='horizontal'))continue;
+    if(row.kind==='horizontal')line(0,a.y,width,a.y);
+    else if(row.kind==='trendline')line(a.x,a.y,b.x,b.y);
+    else if(row.kind==='rectangle'){ctx.globalAlpha=.12;ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.globalAlpha=1;ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);}
+    else if(row.kind==='fibonacci'){for(const n of [0,.236,.382,.5,.618,.786,1]){const p=row.points[0],q=chart.project({time:p.time,price:p.price+(row.points[1].price-p.price)*n});if(q){line(Math.min(a.x,b.x),q.y,Math.max(a.x,b.x),q.y);ctx.font='11px sans-serif';ctx.fillText(n.toFixed(3),Math.min(a.x,b.x)+4,q.y-3);}}}
+   }
+  }
+  frame=requestAnimationFrame(render);
+ }
+ frame=requestAnimationFrame(render);
+ return {sync,dispose(){closed=true;cancelAnimationFrame(frame);off();canvas.remove();}};
+}
 const chart=createPineChart(document.getElementById('chart'));
+const drawingSession=createDrawingSession();
+const drawingUI=mountSessionDrawings(document.getElementById('chart'),chart,drawingSession);
 const feed=createBiquoteFeed({signalR:window.signalR});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
@@ -323,10 +374,10 @@ for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.va
 document.getElementById('zoom-in').addEventListener('click',()=>chart.zoom(0.8));
 document.getElementById('zoom-out').addEventListener('click',()=>chart.zoom(1.25));
 document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
-async function open(){const n=++generation;syncTimeframeButtons();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
+async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
-window.addEventListener('pagehide',()=>{controller.dispose();chart.dispose();},{once:true});
+window.addEventListener('pagehide',()=>{drawingUI.dispose();controller.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();
