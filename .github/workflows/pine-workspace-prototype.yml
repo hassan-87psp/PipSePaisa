@@ -4,6 +4,7 @@ on:
     paths:
       - 'development/pine-workspace/**'
       - 'supabase/sql/520_private_pine_scripts.sql'
+      - 'supabase/sql/521_private_chart_drawings.sql'
       - '.github/workflows/pine-workspace-prototype.yml'
   workflow_dispatch:
 permissions:
@@ -26,7 +27,8 @@ jobs:
         working-directory: development/pine-workspace
         run: |
           node --check editor.mjs
-          node --test prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs
+          node --test prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs
+          node --check drawing-tools.mjs
 
   chart-browser:
     runs-on: ubuntu-24.04
