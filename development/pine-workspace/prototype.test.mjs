@@ -14,8 +14,8 @@ function harness(){
     }));
   }};
   const chart={add(id,plots){const layer={id,plots};layers.set(layer,true);return layer;},remove(layer){layers.delete(layer);}};
-  const store={list:async()=>records,save:async x=>x,remove:async()=>{}};
-  return {workspace:createPrivatePineWorkspace({store,runtime,chart}),layers};
+  const store={identity:async()=> 'owner',list:async()=>records,save:async x=>x,remove:async()=>{},setEnabled:async(id,enabled)=>{records.find(r=>r.id===id).enabled=enabled;}};
+  return {workspace:createPrivatePineWorkspace({store,runtime,chart}),layers,records,store,runtime,chart};
 }
 test('original Pine v6 executes and Add to Chart publishes calculated SMA plot',async()=>{
   const {workspace,layers}=harness();
@@ -23,20 +23,20 @@ test('original Pine v6 executes and Add to Chart publishes calculated SMA plot',
   const plots=await workspace.addToChart('owned',candles);
   assert.equal(plots.find(x=>x.title==='SMA').points.at(-1).value,123);
   assert.equal(layers.size,1);
-  workspace.hide('owned');assert.equal(layers.size,0);
+  await workspace.hide('owned');assert.equal(layers.size,0);
   await assert.rejects(workspace.addToChart('other-user',candles),/not found/);
   workspace.dispose();
 });
 test('account disposal prevents pending execution from publishing a layer',async()=>{
-  let resolve;
+  let resolve,started;const entered=new Promise(r=>started=r);
   const workspace=createPrivatePineWorkspace({
-    store:{list:async()=>[{id:'owned',source:sample}]},
-    runtime:{run:()=>new Promise(r=>{resolve=r;})},
+    store:{identity:async()=> 'owner',list:async()=>[{id:'owned',source:sample}]},
+    runtime:{run:()=>new Promise(r=>{resolve=r;started();})},
     chart:{add(){assert.fail('stale chart update');},remove(){}}
   });
   await workspace.load();
   const pending=workspace.addToChart('owned',candles);
-  workspace.dispose();
+  await entered;workspace.dispose();
   resolve([{title:'SMA',points:[{time:1,value:5}]}]);
   await assert.rejects(pending,/Workspace changed/);
 });
@@ -45,4 +45,9 @@ test('native Pine version validation and unauthenticated request rejection',asyn
   assert.equal(store.validate('Example',sample).pine_version,6);
   assert.throws(()=>store.validate('Example','alert(1)'),/version/);
   await assert.rejects(store.list(),/Sign in/);
+});
+
+test('only enabled saved indicators restore on a new workspace',async()=>{
+ const {workspace,records,store,runtime,chart,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);assert.equal(records[0].enabled,true);workspace.dispose();
+ const fresh=createPrivatePineWorkspace({store,runtime,chart});await fresh.load();assert.deepEqual(await fresh.restore(candles),[]);assert.equal(layers.size,1);await fresh.hide('owned');assert.equal(records[0].enabled,false);fresh.dispose();
 });
