@@ -27,4 +27,15 @@ try{
  assert.ok(await frame.locator('#chart canvas').count());
  assert.deepEqual(errors,[]);
  console.log('PASS sandboxed Biquote live chart; changing prices and canvas verified');
+ await page.close();
+ const fallback=await browser.newPage({viewport:{width:1440,height:900}});
+ await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
+ await fallback.goto('http://127.0.0.1:'+server.address().port);
+ const stalled=fallback.frameLocator('iframe');
+ await stalled.locator('#status').filter({hasText:/Snapshot/}).waitFor({timeout:20000});
+ assert.notEqual(await stalled.locator('#price').innerText(),'—');
+ assert.equal(await stalled.locator('#price').getAttribute('title'),'Latest candle close (not live)');
+ assert.ok(await stalled.locator('#chart canvas').count());
+ await fallback.close();
+ console.log('PASS historical candles remain available when streaming negotiation is blocked');
 }finally{if(browser)await browser.close();server.close();}

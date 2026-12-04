@@ -21,7 +21,8 @@ function normalizeTick(row,symbol){
 }
 function createBiquoteFeed({fetcher=fetch,signalR}={}){
  async function json(path,signal){
-  const res=await fetcher(base+path,{signal,credentials:'omit',cache:'no-store',redirect:'error'});
+  const deadline=AbortSignal.timeout(10000);
+  const res=await fetcher(base+path,{signal:signal?AbortSignal.any([signal,deadline]):deadline,credentials:'omit',cache:'no-store',redirect:'error'});
   if(!res.ok)throw new Error('Biquote request failed: '+res.status);
   return res.json();
  }
@@ -38,17 +39,23 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
   const unique=new Map();for(const row of data.bars){const c=bar(row,interval);if(unique.has(c.openTime))throw new Error('Duplicate provider candle');unique.set(c.openTime,c);}
   return [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
  }
- async function subscribe(symbol,{onTick,onStatus=()=>{},onResync=()=>{}}){
+ async function subscribe(symbol,{onTick,onStatus=()=>{},onResync=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
-  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false}).withAutomaticReconnect([0,2000,10000,30000]).build();
-  let closed=false,last=-Infinity;
+  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).withAutomaticReconnect([0,2000,10000,30000]).build();
+  let closed=false,last=-Infinity,timer;
+  function stop(){if(closed)return Promise.resolve();closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);return connection.stop().catch(()=>{});}
+  function abort(){void stop();}
   connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
   connection.onreconnecting(()=>{if(!closed)onStatus('reconnecting');});
-  connection.onreconnected(async()=>{if(closed)return;try{await connection.invoke('Subscribe',[symbol]);await onResync();if(!closed)onStatus('connected');}catch{if(!closed)onStatus('error');}});
+  connection.onreconnected(async()=>{if(closed)return;try{await connection.invoke('Subscribe',[symbol]);if(!closed)await onResync();}catch{if(!closed)onStatus('error');}});
   connection.onclose(()=>{if(!closed)onStatus('disconnected');});
-  try{await connection.start();await connection.invoke('Subscribe',[symbol]);onStatus('connected');}
-  catch(e){closed=true;await connection.stop().catch(()=>{});throw e;}
-  return async()=>{if(closed)return;closed=true;await connection.stop();};
+  signal?.addEventListener('abort',abort,{once:true});
+  try{
+   if(signal?.aborted)throw new Error('Cancelled');
+   await Promise.race([(async()=>{await connection.start();if(closed)throw new Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Streaming timeout')),9000);})]);
+   clearTimeout(timer);if(closed)throw new Error('Cancelled');onStatus('connected');
+  }catch(e){void stop();throw e;}
+  return stop;
  }
  return {active,candles,subscribe};
 }
@@ -109,67 +116,77 @@ function createPineChart(root){
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
 function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
  let session=null,disposed=false;
- function current(s){return !disposed&&session===s&&!s.abort.signal.aborted;}
+ const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
- async function close(s){
-  if(!s)return;s.abort.abort();clearInterval(s.watch);
-  if(s.stop)await s.stop().catch(()=>{});
- }
+ function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearTimeout(s.retry);if(s.stop)void s.stop();}
  function tick(s,q){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(q.time<s.lastTick||q.time>now()+10000||now()-q.time>staleMs)return;
-  if(s.loading){if(s.pending.length>=5000){s.overflow=true;s.pending.shift();}s.pending.push(q);return;}
-  s.lastTick=q.time;s.received=now();const prior=s.rows.at(-1);
-  // Do not mutate provider history with ticks older than the current bar.
-  const next=applyTick(prior,q,s.resolution);
+  s.lastTick=q.time;s.received=now();
+  if(!s.ready){s.pending.push(q);if(s.pending.length>5000)s.pending.shift();return;}
+  const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
    else{s.rows.push(next);if(s.rows.length>1000)s.rows.shift();}
    chart.updateCandle(next);
   }
-  onQuote({symbol:s.symbol,mid:q.mid,bid:q.bid,ask:q.ask,providerTime:q.time,ageMs:now()-q.time});
+  onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true});
   status(s,'live');
  }
  async function refresh(s){
-  if(!current(s))return;
-  s.loading=true;s.pending=[];s.overflow=false;
-  status(s,'syncing');
-  const started=now();
+  if(!current(s)||s.refreshing)return;
+  s.refreshing=true;
   try{
    const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
    if(!current(s))return;
-   if(!rows.length||s.overflow)throw new Error('Incomplete history window');
-   s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
-   const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
-   s.pending=[];s.loading=false;
-   status(s,'awaiting-tick');
+   if(!rows.length)throw new Error('No history');
+   if(s.ready&&s.received&&now()-s.received<=staleMs)return;
+   s.rows=rows.slice(-1000);chart.setCandles(s.rows);s.ready=true;
+   const last=s.rows.at(-1);
+   onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});
+   status(s,'snapshot');
+   const pending=s.pending.splice(0);s.lastTick=-Infinity;
    for(const q of pending)tick(s,q);
-  }catch(e){if(!current(s))return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
+  }catch(e){if(current(s)&&!s.ready)status(s,'history-error');}
+  finally{s.refreshing=false;}
+ }
+ function schedule(s){if(!current(s)||s.retry)return;s.retry=setTimeout(()=>{s.retry=null;void connect(s);},5000);}
+ async function connect(s){
+  if(!current(s)||s.connecting)return;s.connecting=true;
+  if(s.stop){void s.stop();s.stop=null;}
+  try{
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,onTick:q=>tick(s,q),onStatus:v=>{
+    if(!current(s))return;
+    if(v==='reconnecting')status(s,s.ready?'snapshot':'connecting');
+    if(v==='disconnected'||v==='error'){status(s,s.ready?'snapshot':'connection-error');schedule(s);}
+   },onResync:()=>refresh(s)});
+   if(!current(s)){void stop();return;}s.stop=stop;
+  }catch(e){if(current(s)){status(s,s.ready?'snapshot':'connection-error');schedule(s);}}
+  finally{s.connecting=false;}
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
-  const old=session;const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
-  session=s;await close(old);
-  if(!current(s))return;
-  chart.setCandles([]);status(s,'connecting');
-  try{
-   const stop=await feed.subscribe(symbol,{onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
-   if(!current(s)){await stop();return;}s.stop=stop;
-   await refresh(s);
+  close(session);
+  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,stop:null,retry:null,watch:null};
+  session=s;chart.setCandles([]);status(s,'loading');
+  // REST history and streaming are independent. A blocked WebSocket must never block candle display.
+  const history=refresh(s);void connect(s);
+  s.watch=setInterval(()=>{
    if(!current(s))return;
-   s.watch=setInterval(()=>{if(!s.loading&&(!s.received||now()-s.received>staleMs))status(s,'stale-or-market-closed');},1000);
-  }catch(e){if(current(s)){status(s,'error');await close(s);throw e;}}
+   if(!s.ready||!s.received||now()-s.received>staleMs){if(s.ready)status(s,'snapshot');void refresh(s);}
+  },5000);
+  await history;
  }
  function candles(){return session?.rows.map(c=>({...c}))||[];}
- async function dispose(){if(disposed)return;disposed=true;const old=session;session=null;await close(old);}
+ async function dispose(){if(disposed)return;disposed=true;close(session);session=null;}
  return {open,candles,dispose};
 }
 
 const chart=createPineChart(document.getElementById('chart'));
 const feed=createBiquoteFeed({signalR:window.signalR});
-const states={connecting:'Connecting…',syncing:'Loading history…','awaiting-tick':'Awaiting live tick',live:'Live',reconnecting:'Reconnecting…',disconnected:'Disconnected',error:'Connection error','history-error':'History unavailable','stale-or-market-closed':'No recent ticks / market closed'};
+const states={loading:'Loading…',connecting:'Connecting…',live:'Live',snapshot:'Snapshot · retrying','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?'Live indicative quote':'Latest candle close (not live)';}});
 async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
