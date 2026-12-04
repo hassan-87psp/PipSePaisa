@@ -37,5 +37,8 @@ export function createPineChart(root){
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
   function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
-  return {setCandles,updateCandle,add,remove,dispose,layerCount:()=>active.size};
+  function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
+  function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
+  function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,layerCount:()=>active.size};
 }
