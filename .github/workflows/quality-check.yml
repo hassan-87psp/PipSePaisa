@@ -122,3 +122,6 @@ jobs:
 
       - name: Verify Biquote historical candle integrity
         run: node --test tests/advanced-charts-history.test.cjs
+
+      - name: Verify Advanced Charts stream recovery lifecycle
+        run: node --test tests/advanced-charts-stream-recovery.test.cjs
