@@ -2,7 +2,7 @@
 import {createChart,CandlestickSeries,LineSeries} from 'lightweight-charts';
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 export function createPineChart(root){
-  const chart=createChart(root,{autoSize:true,layout:{background:{color:'#10151f'},textColor:'#d1d5db',attributionLogo:true},grid:{vertLines:{color:'#202838'},horzLines:{color:'#202838'}},timeScale:{timeVisible:true,secondsVisible:false}});
+  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#10151f'},textColor:'#d1d5db',attributionLogo:true},grid:{vertLines:{color:'#202838'},horzLines:{color:'#202838'}},timeScale:{timeVisible:true,secondsVisible:false}});
   const candleSeries=chart.addSeries(CandlestickSeries);
   const active=new Set();
   let disposed=false;
