@@ -49,3 +49,27 @@ do $$ begin
 end $$;
 reset role;
 select 'PASS: SQL ownership boundaries (emulated claims)' as result;
+
+\ir ../../supabase/sql/521_private_chart_drawings.sql
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+insert into public.psp_private_chart_drawings(symbol,resolution,drawings) values('XAUUSD','1','[{"id":"owner-a"}]');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',false);
+do $$ begin
+ if exists(select 1 from public.psp_private_chart_drawings) then raise exception 'cross-account drawing read'; end if;
+ update public.psp_private_chart_drawings set drawings='[]';
+ if found then raise exception 'cross-account drawing update'; end if;
+ delete from public.psp_private_chart_drawings;
+ if found then raise exception 'cross-account drawing delete'; end if;
+ begin
+ insert into public.psp_private_chart_drawings(user_id,symbol,resolution) values('00000000-0000-0000-0000-000000000001','EURUSD','1');
+ raise exception 'drawing spoof accepted'; exception when insufficient_privilege then null; end;
+end $$;
+insert into public.psp_private_chart_drawings(symbol,resolution) values('XAUUSD','1');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+do $$ begin if (select drawings->0->>'id' from public.psp_private_chart_drawings where symbol='XAUUSD' and resolution='1') is distinct from 'owner-a' then raise exception 'drawing owner restore failed'; end if; end $$;
+reset role;
+set role anon;
+do $$ begin begin perform * from public.psp_private_chart_drawings; raise exception 'anon drawing read accepted'; exception when insufficient_privilege then null; end; end $$;
+reset role;
+select 'PASS: private drawing RLS boundaries' as result;
