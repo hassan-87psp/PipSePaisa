@@ -53,20 +53,20 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
  }
  async function subscribe(symbol,{onTick,onStatus=()=>{},onResync=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
-  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).withAutomaticReconnect([0,2000,10000,30000]).build();
-  let closed=false,last=-Infinity,timer;
-  function stop(){if(closed)return Promise.resolve();closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);return connection.stop().catch(()=>{});}
+  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).build();
+  let closed=false,last=-Infinity,timer,stopPromise;
+  connection.serverTimeoutInMilliseconds=30000;
+  function stop(){if(stopPromise)return stopPromise;closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);stopPromise=Promise.resolve().then(()=>connection.stop()).catch(()=>{});return stopPromise;}
   function abort(){void stop();}
   connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
-  connection.onreconnecting(()=>{if(!closed)onStatus('reconnecting');});
-  connection.onreconnected(async()=>{if(closed)return;try{await connection.invoke('Subscribe',[symbol]);if(!closed)await onResync();}catch{if(!closed)onStatus('error');}});
+  
   connection.onclose(()=>{if(!closed)onStatus('disconnected');});
   signal?.addEventListener('abort',abort,{once:true});
   try{
    if(signal?.aborted)throw new Error('Cancelled');
    await Promise.race([(async()=>{await connection.start();if(closed)throw new Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Streaming timeout')),9000);})]);
    clearTimeout(timer);if(closed)throw new Error('Cancelled');onStatus('connected');
-  }catch(e){void stop();throw e;}
+  }catch(e){await stop();throw e;}
   return stop;
  }
  return {active,candles,subscribe,latest};
@@ -160,7 +160,7 @@ function createPineChart(root){
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
-function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000}){
+function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000}){
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
@@ -169,7 +169,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
   if(q.time<s.lastTick)return;
-  if(source==='stream')s.streamReceived=now();
+  if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
   if(q.time===s.lastTick&&q.mid===s.lastMid)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
   if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
@@ -206,30 +206,42 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   try{const q=await feed.latest(s.symbol,s.abort.signal);if(current(s)&&(!s.streamReceived||now()-s.streamReceived>=3500))tick(s,q,'rest');}
   catch(e){if(current(s))onDiagnostic('Quote',e.message);}finally{s.polling=false;}
  }
- function schedule(s){if(!current(s)||s.retry)return;s.retry=setTimeout(()=>{s.retry=null;void connect(s);},5000);}
+ function schedule(s){
+  if(!current(s)||s.retry||s.connecting)return;
+  const delay=Math.min(30000,retryBaseMs*2**Math.min(s.failures++,5));
+  s.retry=setTimeout(()=>{s.retry=null;void connect(s);},delay);
+ }
  async function connect(s){
   if(!current(s)||s.connecting)return;s.connecting=true;
-  if(s.stop){void s.stop();s.stop=null;}
+  if(s.retry){clearTimeout(s.retry);s.retry=null;}
+  const attempt=++s.attempt;s.streamFault=false;s.streamStarted=now();s.streamReceived=0;
+  const valid=()=>current(s)&&s.attempt===attempt;
   try{
-   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,onTick:q=>tick(s,q),onStatus:v=>{
-    if(!current(s))return;
-    if(v==='reconnecting')status(s,s.ready?'snapshot':'connecting');
-    if(v==='disconnected'||v==='error'){status(s,s.ready?'snapshot':'connection-error');schedule(s);}
-   },onResync:()=>refresh(s)});
-   if(!current(s)){void stop();return;}s.stop=stop;
-  }catch(e){if(current(s)){onDiagnostic('Stream',e.message);if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');schedule(s);}}
-  finally{s.connecting=false;}
+   if(s.stop){const stop=s.stop;s.stop=null;await stop();}
+   if(!valid())return;
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,onTick:q=>{if(valid())tick(s,q);},onStatus:v=>{
+    if(!valid())return;
+    if(v==='disconnected'||v==='error'){
+     s.streamFault=true;
+     if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');
+     schedule(s);
+    }
+   }});
+   if(!valid()){await stop();return;}s.stop=stop;
+   if(attempt>1)void refresh(s);
+  }catch(e){if(valid()){s.streamFault=true;onDiagnostic('Stream',e.message);if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');}}
+  finally{if(valid()){s.connecting=false;if(s.streamFault)schedule(s);}}
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
   close(session);
-  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,lastMid:null,polling:false,poll:null,stop:null,retry:null,watch:null};
+  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,polling:false,poll:null,stop:null,retry:null,watch:null};
   session=s;chart.setCandles([]);onHistory('loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
    if(!current(s))return;
-   if(!s.connecting&&!s.retry&&(!s.streamReceived||now()-s.streamReceived>20000))schedule(s);
+   if(!s.connecting&&!s.retry&&(s.streamFault||now()-(s.streamReceived||s.streamStarted)>silentMs))schedule(s);
    if(!s.ready||!s.received||now()-s.received>staleMs){if(s.ready)status(s,'snapshot');void refresh(s);}
    else if(s.historyGap&&now()-s.lastHistoryAttempt>=30000){void refresh(s);}
   },5000);
