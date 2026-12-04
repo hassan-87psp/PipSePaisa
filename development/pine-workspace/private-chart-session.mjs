@@ -44,9 +44,9 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
   unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
  }
  try{
-  await pine.load();await checkOwner();
+  const initialRecords=await pine.load();await checkOwner();
   unmountDrawing=mountDrawingTools({root:chartRoot,toolbar:drawingToolbar,chart,workspace:drawing,onError:e=>onStatus('drawings',e)});
-  unmountEditor=mountPineEditor(editorRoot,{workspace:pine,getCandles,restoreOnMount:false});
+  unmountEditor=mountPineEditor(editorRoot,{workspace:pine,getCandles,restoreOnMount:false,initialRecords});
  }catch(e){dispose();throw e;}
  return {open,refreshIndicators,flushDrawings:()=>drawing.flush(),dispose,checkOwner};
 }
