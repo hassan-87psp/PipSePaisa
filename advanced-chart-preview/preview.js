@@ -31,11 +31,27 @@ function normalizeTick(row,symbol){
 function isFreshQuote(q,now,maxAgeMs=15000){
  return Number.isFinite(q.time)&&q.time<=now+10000&&now-q.time<=maxAgeMs&&!q.stale&&(q.marketState===null||q.marketState==='open')&&(q.quoteAgeSeconds===null||q.quoteAgeSeconds*1000<=maxAgeMs);
 }
-function createBiquoteFeed({fetcher=fetch,signalR}={}){
+function retryDelayMs(header,status,now){
+ const fallback=status===429?60000:10000;
+ if(header==null||String(header).trim()==='')return fallback;
+ const raw=String(header).trim();
+ const delay=/^\d+(?:\.\d+)?$/.test(raw)?Number(raw)*1000:Date.parse(raw)-now;
+ return Number.isFinite(delay)?Math.max(1000,delay):fallback;
+}
+function restError(status,retryAt,message){
+ const e=new Error(message||'Biquote request failed: '+status);e.status=status;e.retryAt=retryAt;return e;
+}
+function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
+ let blockedUntil=0,blockedStatus=0;
  async function json(path,signal){
+  if(signal?.aborted)throw new Error('Cancelled');
+  if(clock()<blockedUntil)throw restError(blockedStatus,blockedUntil,'Provider REST cooldown');
   const deadline=AbortSignal.timeout(10000);
   const res=await fetcher(base+path,{signal:signal?AbortSignal.any([signal,deadline]):deadline,credentials:'omit',cache:'no-store',redirect:'error'});
-  if(!res.ok)throw new Error('Biquote request failed: '+res.status);
+  if(!res.ok){
+   if(res.status===429||res.status===503){blockedStatus=res.status;blockedUntil=Math.max(blockedUntil,clock()+retryDelayMs(res.headers?.get('Retry-After'),res.status,clock()));throw restError(res.status,blockedUntil);}
+   throw restError(res.status,0);
+  }
   return res.json();
  }
  async function latest(symbol,signal){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
@@ -69,7 +85,7 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
   }catch(e){await stop();throw e;}
   return stop;
  }
- return {active,candles,subscribe,latest};
+ return {active,candles,subscribe,latest,restBlockedUntil:()=>blockedUntil};
 }
 // Provider history is a rolling window. Closed bars take precedence over open duplicates.
 function normalizeHistory(raw,interval,now){
@@ -169,7 +185,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
   if(q.time<s.lastTick)return;
-  if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
+  if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
   if(q.time===s.lastTick&&q.mid===s.lastMid)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
   if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
@@ -184,27 +200,36 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   status(s,source==='stream'?'live':'polling');
  }
  async function refresh(s){
-  if(!current(s)||s.refreshing)return;
+  if(!current(s)||s.refreshing||now()<Math.max(s.nextHistoryAt,feed.restBlockedUntil?.()||0))return;
   s.refreshing=true;s.lastHistoryAttempt=now();
   try{
-   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
+   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if(e.status===429||e.status===503||e.status===400||e.status===404)throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
    if(!current(s))return;
    if(!rows.length)throw new Error('No history');
+   s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
    const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);onHistory(s.historyGap?'gap':'available');
-   if(!fresh){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
+   if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
    if(!wasReady){const pending=s.pending.splice(0);s.lastTick=-Infinity;s.lastMid=null;for(const q of pending)tick(s,q,q.transport);}
-  }catch(e){if(current(s)){onDiagnostic('History',e.message);if(!s.ready)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}
+  }catch(e){if(current(s)){s.nextHistoryAt=Math.max(e.retryAt||0,now()+Math.min(60000,5000*2**Math.min(s.historyFailures++,4)));onDiagnostic('History',e.message);if(!s.ready&&!s.marketClosed)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}
   finally{s.refreshing=false;}
  }
  async function poll(s){
-  if(!current(s)||s.polling||document.hidden)return;
+  if(!current(s)||s.polling||document.hidden||now()<Math.max(s.nextPollAt,feed.restBlockedUntil?.()||0))return;
   if(s.streamReceived&&now()-s.streamReceived<3500)return;
   s.polling=true;
-  try{const q=await feed.latest(s.symbol,s.abort.signal);if(current(s)&&(!s.streamReceived||now()-s.streamReceived>=3500))tick(s,q,'rest');}
-  catch(e){if(current(s))onDiagnostic('Quote',e.message);}finally{s.polling=false;}
+  try{
+   const q=await feed.latest(s.symbol,s.abort.signal);
+   if(!current(s)||(s.streamReceived&&now()-s.streamReceived<3500))return;
+   s.pollFailures=0;s.marketClosed=q.marketState==='closed';
+   s.nextPollAt=now()+(s.marketClosed?30000:isFreshQuote(q,now(),staleMs)?1000:5000);
+   if(s.marketClosed){onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:false,marketClosed:true});status(s,'market-closed');return;}
+   tick(s,q,'rest');
+  }catch(e){
+   if(current(s)){s.nextPollAt=Math.max(e.retryAt||0,now()+Math.min(30000,1000*2**Math.min(++s.pollFailures,5)));onDiagnostic('Quote',e.message);}
+  }finally{s.polling=false;}
  }
  function schedule(s){
   if(!current(s)||s.retry||s.connecting)return;
@@ -235,14 +260,14 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
   close(session);
-  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,polling:false,poll:null,stop:null,retry:null,watch:null};
+  const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
   session=s;chart.setCandles([]);onHistory('loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
    if(!current(s))return;
    if(!s.connecting&&!s.retry&&(s.streamFault||now()-(s.streamReceived||s.streamStarted)>silentMs))schedule(s);
-   if(!s.ready||!s.received||now()-s.received>staleMs){if(s.ready)status(s,'snapshot');void refresh(s);}
+   if(!s.ready||!s.received||now()-s.received>staleMs){if(s.ready&&!s.marketClosed)status(s,'snapshot');if(!s.marketClosed||!s.ready)void refresh(s);}
    else if(s.historyGap&&now()-s.lastHistoryAttempt>=30000){void refresh(s);}
   },5000);
   await history;
@@ -256,7 +281,7 @@ const chart=createPineChart(document.getElementById('chart'));
 const feed=createBiquoteFeed({signalR:window.signalR});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onHistory:state=>{const el=document.getElementById('history-status');el.dataset.state=state;el.textContent=state==='gap'?'History delayed':'';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):'Latest candle close (not live)';}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:state=>{const el=document.getElementById('history-status');el.dataset.state=state;el.textContent=state==='gap'?'History delayed':'';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
 async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});

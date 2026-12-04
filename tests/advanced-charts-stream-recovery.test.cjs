@@ -31,3 +31,14 @@ test('switching symbols cancels old retry and ignores late ticks',async()=>{
  const f=fixture();await f.controller.open('XAUUSD','1');await f.settle();const first=f.attempts[0];first.handlers.onStatus('disconnected');await f.controller.open('EURUSD','5');await f.settle();await f.advance(100);
  assert.equal(f.attempts.length,2);assert.equal(first.stopped,true);const n=f.quotes.length;f.emit(first,9999);assert.equal(f.quotes.length,n);f.emit(f.attempts[1],1.08);assert.equal(f.quotes.at(-1).symbol,'EURUSD');await f.controller.dispose();
 });
+
+test('REST network errors back off and closed market is not presented as live',async()=>{
+ const f=fixture();let calls=0;f.feed.latest=async()=>{calls++;if(calls<=2)throw Error('network outage');return {symbol:'XAUUSD',time:Date.parse('2026-12-04T11:00:00Z'),mid:3699,marketState:'closed',stale:true,quoteAgeSeconds:3600};};
+ await f.controller.open('XAUUSD','1');await f.settle();assert.equal(calls,1);
+ await f.advance(1000);assert.equal(calls,1);
+ await f.advance(1000);assert.equal(calls,2);
+ await f.advance(3999);assert.equal(calls,2);
+ await f.advance(1);assert.equal(calls,3);assert.equal(f.states.at(-1),'market-closed');assert.equal(f.quotes.at(-1).live,false);
+ await f.advance(20000);assert.equal(calls,3);assert.equal(f.states.at(-1),'market-closed');
+ await f.controller.dispose();
+});

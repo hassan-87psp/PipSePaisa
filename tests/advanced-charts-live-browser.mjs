@@ -36,9 +36,11 @@ try{
  await page.close();
  const fallback=await browser.newPage({timezoneId:'Asia/Karachi',viewport:{width:1440,height:900}});
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
+ const requestTimes=[];await fallback.route('https://biquote.io/api/XAUUSD',async route=>{requestTimes.push(Date.now());if(requestTimes.length===1){await route.fulfill({status:429,headers:{'access-control-allow-origin':'*','access-control-expose-headers':'Retry-After','Retry-After':'3','content-type':'application/json'},body:JSON.stringify({error:'rate_limited'})});}else await route.continue();});
  await fallback.goto('http://127.0.0.1:'+server.address().port);
  const stalled=fallback.frameLocator('iframe');
  await stalled.locator('#status').filter({hasText:/Live · 1s/}).waitFor({timeout:30000});
+ assert.ok(requestTimes.length>=2,'Rate-limited quote request must recover');assert.ok(requestTimes[1]-requestTimes[0]>=2900,'Must honor Retry-After before retrying');console.log('PASS HTTP 429 cooldown and genuine REST recovery');
  const firstFallback=await stalled.locator('#price').innerText();assert.notEqual(firstFallback,'—');
  let fallbackChanged=false;for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const next=await stalled.locator('#price').innerText();if(next!==firstFallback&&next!=='—'){fallbackChanged=true;break;}}
  assert.ok(fallbackChanged,'Actual latest quote must change with streaming blocked');
