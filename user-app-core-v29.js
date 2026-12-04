@@ -378,8 +378,8 @@
     frame.title='Advanced Charts live market preview';
     frame.setAttribute('sandbox','allow-scripts');
     frame.referrerPolicy='no-referrer';
-    frame.src='/advanced-chart-preview/?v=20261204-recovery';
-    frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#10151f;';
+    frame.src='/advanced-chart-preview/?v=20261204-light-quote';
+    frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#fff;';
     host.append(frame);
   }
 
