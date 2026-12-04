@@ -35,5 +35,11 @@ export function createPrivatePineStore(client) {
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
-  return {list,save,remove,validate};
+  async function setEnabled(id,enabled){
+    const uid=await owner();
+    const result=unwrap(await client.from('psp_private_pine_scripts').update({enabled:enabled===true,updated_at:new Date().toISOString()}).eq('id',id).eq('user_id',uid).select('id,enabled').single());
+    if(await owner()!==uid)throw new Error('Account changed.');
+    return result;
+  }
+  return {list,save,remove,validate,setEnabled,identity:owner};
 }
