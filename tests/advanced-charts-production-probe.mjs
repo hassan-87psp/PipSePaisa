@@ -1,13 +1,27 @@
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:900}});
- page.on('requestfailed',r=>{if(r.url().includes('biquote.io'))console.log('REQUEST FAILED',r.url(),r.failure()?.errorText);});
- page.on('response',r=>{if(r.url().includes('biquote.io'))console.log('RESPONSE',r.status(),r.url());});
- page.on('pageerror',e=>console.log('PAGE ERROR',e.message));
- page.on('console',m=>{if(['warning','error'].includes(m.type()))console.log('BROWSER',m.text().slice(0,400));});
- await page.goto('https://www.pipsepaisa.com/advanced-chart-preview/',{waitUntil:'domcontentloaded',timeout:30000});
- for(let i=0;i<12;i++){await page.waitForTimeout(2500);console.log('DEPLOYED',await page.locator('#status').innerText().catch(()=>''),await page.locator('#price').innerText().catch(()=>''));}
- const direct=await page.evaluate(async()=>{const result={};for(const path of ['/health','/api/XAUUSD','/api/XAUUSD/ohlc?interval=1m&limit=50']){try{const r=await fetch('https://biquote.io'+path,{signal:AbortSignal.timeout(8000),credentials:'omit'});const j=await r.json();result[path]={status:r.status,keys:Object.keys(j),bars:j.bars?.length,last:j.bars?.at(-1),time:j.time};}catch(e){result[path]={error:e.message};}}return result;});
- console.log('DIRECT PROBE',JSON.stringify(direct));
+ for(const [timezoneId,viewport] of [['Asia/Kuala_Lumpur',{width:1440,height:900}],['Asia/Karachi',{width:390,height:844}]]){
+  const page=await browser.newPage({timezoneId,viewport});const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('https://www.pipsepaisa.com/advanced-chart-preview/',{waitUntil:'domcontentloaded',timeout:30000});
+  // Crypto avoids treating a normal weekend forex closure as a transport failure.
+  const history=page.waitForResponse(r=>r.url().startsWith('https://biquote.io/api/BTCUSD/ohlc?')&&r.ok(),{timeout:45000});
+  await page.locator('#symbol').selectOption('BTCUSD');await history;
+  await page.locator('#status').filter({hasText:/^Live(?: · 1s)?$/}).waitFor({timeout:60000});
+  await page.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
+  const first=await page.locator('#price').innerText();
+  let moved=false;for(let i=0;i<60;i++){await page.waitForTimeout(500);if((await page.locator('#price').innerText())!==first){moved=true;break;}}
+  assert.ok(moved,'Deployed live quote must change');assert.ok(await page.locator('#chart canvas').count(),'Deployed canvas absent');
+  assert.deepEqual(errors,[]);console.log('PASS deployed public chart',timezoneId,viewport.width);
+  await page.close();
+ }
+ const guest=await browser.newPage();
+ const response=await guest.goto('https://www.pipsepaisa.com/advancedcharts',{waitUntil:'domcontentloaded',timeout:30000});
+ assert.ok(response&&response.ok(),'Production dashboard route unavailable');
+ await guest.waitForTimeout(3000);
+ assert.equal(await guest.locator('#pspAdvancedLiveHost iframe').count(),0,'Unauthenticated dashboard must not mount private workspace');
+ console.log('PASS production guest route isolation; authenticated acceptance remains separate');
+ await guest.close();
 }finally{await browser.close();}
