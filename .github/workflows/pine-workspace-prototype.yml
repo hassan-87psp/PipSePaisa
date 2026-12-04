@@ -40,13 +40,16 @@ jobs:
           node-version: '22'
       - name: Install test-only dependencies
         working-directory: development/pine-workspace
-        run: npm install --ignore-scripts --no-save --no-audit --no-fund pinets@0.13.1 lightweight-charts@5.0.8 playwright@1.51.1 esbuild@0.25.0
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund pinets@0.13.1 lightweight-charts@5.0.8 playwright@1.51.1 esbuild@0.25.0 @microsoft/signalr@8.0.7
       - name: Install Chromium
         working-directory: development/pine-workspace
         run: npx playwright install --with-deps chromium
       - name: Real browser chart fixture
         working-directory: development/pine-workspace
         run: node browser-test.mjs
+      - name: Live provider browser and Pine overlay acceptance
+        working-directory: development/pine-workspace
+        run: timeout 90s node biquote-browser-test.mjs
   database-isolation:
     runs-on: ubuntu-latest
     timeout-minutes: 5
