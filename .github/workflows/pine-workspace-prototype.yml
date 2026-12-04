@@ -26,7 +26,7 @@ jobs:
         working-directory: development/pine-workspace
         run: |
           node --check editor.mjs
-          node --test prototype.test.mjs oanda-feed.test.mjs
+          node --test prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs
 
   chart-browser:
     runs-on: ubuntu-24.04
@@ -86,3 +86,20 @@ jobs:
           node -e 'console.log(JSON.stringify({source:"//@version=6\nindicator(\"SMA\", overlay=true)\nplot(ta.sma(close, 3), \"SMA\")",candles:Array.from({length:24},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}))}))' > /tmp/pine-fixture.json
           timeout 30s docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 64 psp-pine-fixture < /tmp/pine-fixture.json > /tmp/pine-result.json
           node -e 'const r=require("/tmp/pine-result.json");require("node:assert/strict").equal(r.find(x=>x.title==="SMA").points.at(-1).value,123)'
+
+  biquote-live-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install pinned SignalR test client
+        working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund @microsoft/signalr@8.0.7
+      - name: Probe public Biquote live history and Gold tick movement
+        working-directory: development/pine-workspace
+        run: timeout 90s node biquote-live-probe.mjs
