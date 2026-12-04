@@ -4,6 +4,7 @@ on:
     paths:
       - 'advanced-chart-preview/**'
       - 'tests/advanced-charts-live-browser.mjs'
+      - 'tests/advanced-charts-production-probe.mjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
   workflow_dispatch:
 permissions:
