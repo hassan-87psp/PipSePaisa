@@ -21,9 +21,9 @@ try{
  const frame=page.frameLocator('iframe');
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
  const first=await frame.locator('#price').innerText();assert.notEqual(first,'—');
- await page.waitForFunction(()=>true);
- const f=page.frames().find(x=>x.url().includes('advanced-chart-preview'));
- await f.waitForFunction(p=>document.getElementById('price').textContent!==p,first,{timeout:30000});
+ let changed=false;
+ for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const p=await frame.locator('#price').innerText();if(p!==first&&p!=='—'){changed=true;break;}}
+ assert.ok(changed,'Live price must change');
  assert.ok(await frame.locator('#chart canvas').count());
  assert.deepEqual(errors,[]);
  console.log('PASS sandboxed Biquote live chart; changing prices and canvas verified');
