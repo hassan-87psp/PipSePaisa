@@ -32,10 +32,13 @@ try{
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
  await fallback.goto('http://127.0.0.1:'+server.address().port);
  const stalled=fallback.frameLocator('iframe');
- await stalled.locator('#status').filter({hasText:/Snapshot/}).waitFor({timeout:20000});
- assert.notEqual(await stalled.locator('#price').innerText(),'—');
- assert.equal(await stalled.locator('#price').getAttribute('title'),'Latest candle close (not live)');
+ await stalled.locator('#status').filter({hasText:/Live · 1s/}).waitFor({timeout:30000});
+ const firstFallback=await stalled.locator('#price').innerText();assert.notEqual(firstFallback,'—');
+ let fallbackChanged=false;for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const next=await stalled.locator('#price').innerText();if(next!==firstFallback&&next!=='—'){fallbackChanged=true;break;}}
+ assert.ok(fallbackChanged,'Actual latest quote must change with streaming blocked');
+ assert.equal(await stalled.locator('#price').getAttribute('title'),'Latest indicative quote (1s polling)');
  assert.ok(await stalled.locator('#chart canvas').count());
  await fallback.close();
- console.log('PASS historical candles remain available when streaming negotiation is blocked');
+ const offline=await browser.newPage();await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
+ console.log('PASS actual changing REST quotes when streaming negotiation is blocked');
 }finally{if(browser)await browser.close();server.close();}
