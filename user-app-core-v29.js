@@ -2312,34 +2312,6 @@
     const interval = tfEl ? tfEl.value : '60';
     const container = document.getElementById('tradingview-chart');
     if (!container) return;
-    // Keep the existing TradingView iframe intact when entering/exiting fullscreen.
-    const host = container.parentElement;
-    if (host && document.fullscreenEnabled && typeof host.requestFullscreen === 'function' &&
-        !host.querySelector('.psp-chart-fullscreen-control')) {
-      host.classList.add('psp-chart-fullscreen-host');
-      const controls = document.createElement('div');
-      controls.className = 'psp-chart-fullscreen-control';
-      const button = document.createElement('button');
-      button.type = 'button';
-      const sync = () => {
-        const active = document.fullscreenElement === host;
-        button.textContent = active ? 'Exit full screen' : 'Full screen';
-        button.setAttribute('aria-pressed', String(active));
-      };
-      button.addEventListener('click', async () => {
-        try {
-          if (document.fullscreenElement === host) await document.exitFullscreen();
-          else await host.requestFullscreen();
-        } catch (_) {
-          button.title = 'Full screen unavailable. Try the TradingView popup control.';
-        }
-        sync();
-      });
-      document.addEventListener('fullscreenchange', sync);
-      sync();
-      controls.appendChild(button);
-      host.insertBefore(controls, container);
-    }
     container.innerHTML = '';
     const uniqueId = 'tv_chart_' + Date.now();
     const innerDiv = document.createElement('div');
