@@ -9,8 +9,8 @@ function symbolName(symbol){if(typeof symbol!=='string'||! /^[A-Z0-9._-]{1,32}$/
 function timeframe(resolution){if(!Object.hasOwn(intervals,resolution))throw new Error('Unsupported timeframe');return intervals[resolution];}
 function bar(row,interval){
  const openTime=Date.parse(row.openTime),{open,high,low,close}=row;
- const volume=row.tickVolume;
- if(!Number.isSafeInteger(openTime)||![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close)||high<Math.max(open,close)||volume<0)throw new Error('Invalid provider candle');
+ const volume=row.tickVolume??row.volume;
+ if(!Number.isSafeInteger(openTime)||![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close,high)||high<Math.max(open,close,low)||volume<0)throw new Error('Invalid provider candle');
  return {openTime,closeTime:openTime+durations[interval]-1,open,high,low,close,volume,isOpen:row.isOpen===true};
 }
 function normalizeTick(row,symbol){
@@ -37,7 +37,8 @@ function createBiquoteFeed({fetcher=fetch,signalR}={}){
   if(!Number.isInteger(count)||count<1||count>1000)throw new Error('Invalid candle count');
   const data=await json('/api/'+encodeURIComponent(symbol)+'/ohlc?'+new URLSearchParams({interval,limit:String(count)}),signal);
   if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
-  const unique=new Map();for(const row of data.bars){const c=bar(row,interval);if(unique.has(c.openTime))throw new Error('Duplicate provider candle');unique.set(c.openTime,c);}
+  const unique=new Map();let rejected=0;for(const row of data.bars){try{const c=bar(row,interval);unique.set(c.openTime,c);}catch{rejected++;}}
+  if(!unique.size||rejected>Math.max(2,data.bars.length*0.05))throw new Error('Invalid provider OHLC response');
   return [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
  }
  async function subscribe(symbol,{onTick,onStatus=()=>{},onResync=()=>{},signal}){
@@ -87,7 +88,7 @@ function createPineChart(root){
     if(disposed)throw new Error('Chart closed');
     const values=rows.map(normalize);
     if(values.some((v,i)=>i>0&&v.time<=values[i-1].time))throw new Error('Candles must be chronological');
-    const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}
+    const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
@@ -115,7 +116,7 @@ function createPineChart(root){
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
-function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
+function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},now=Date.now,staleMs=15000}){
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
@@ -126,7 +127,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
   if(source==='stream')s.streamReceived=now();
   if(q.time===s.lastTick&&q.mid===s.lastMid)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
-  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();return;}
+  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
@@ -140,7 +141,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
   if(!current(s)||s.refreshing)return;
   s.refreshing=true;
   try{
-   const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
+   let rows;try{rows=await feed.candles(s.symbol,s.resolution,200,s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
    if(!current(s))return;
    if(!rows.length)throw new Error('No history');
    if(s.ready&&s.received&&now()-s.received<=staleMs)return;
@@ -150,7 +151,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
    status(s,'snapshot');
    const pending=s.pending.splice(0);s.lastTick=-Infinity;
    for(const q of pending)tick(s,q,q.transport);
-  }catch(e){if(current(s)&&!s.ready)status(s,'history-error');}
+  }catch(e){if(current(s)){onDiagnostic('History',e.message);if(!s.ready)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}
   finally{s.refreshing=false;}
  }
  async function poll(s){
@@ -158,7 +159,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
   if(s.streamReceived&&now()-s.streamReceived<3500)return;
   s.polling=true;
   try{const q=await feed.latest(s.symbol,s.abort.signal);if(current(s)&&(!s.streamReceived||now()-s.streamReceived>=3500))tick(s,q,'rest');}
-  catch(e){}finally{s.polling=false;}
+  catch(e){if(current(s))onDiagnostic('Quote',e.message);}finally{s.polling=false;}
  }
  function schedule(s){if(!current(s)||s.retry)return;s.retry=setTimeout(()=>{s.retry=null;void connect(s);},5000);}
  async function connect(s){
@@ -171,7 +172,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
     if(v==='disconnected'||v==='error'){status(s,s.ready?'snapshot':'connection-error');schedule(s);}
    },onResync:()=>refresh(s)});
    if(!current(s)){void stop();return;}s.stop=stop;
-  }catch(e){if(current(s)){status(s,s.ready?'snapshot':'connection-error');schedule(s);}}
+  }catch(e){if(current(s)){onDiagnostic('Stream',e.message);if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');schedule(s);}}
   finally{s.connecting=false;}
  }
  async function open(symbol,resolution){
@@ -195,9 +196,9 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},no
 
 const chart=createPineChart(document.getElementById('chart'));
 const feed=createBiquoteFeed({signalR:window.signalR});
-const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','connection-error':'Offline','history-error':'Data unavailable'};
+const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):'Latest candle close (not live)';}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):'Latest candle close (not live)';}});
 async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
