@@ -8,16 +8,27 @@ const base='https://biquote.io';
 function symbolName(symbol){if(typeof symbol!=='string'||! /^[A-Z0-9._-]{1,32}$/.test(symbol))throw new Error('Invalid symbol');return symbol;}
 function timeframe(resolution){if(!Object.hasOwn(intervals,resolution))throw new Error('Unsupported timeframe');return intervals[resolution];}
 function bar(row,interval){
- const openTime=Date.parse(row.openTime),{open,high,low,close}=row;
+ const openTime=parseProviderTime(row.openTime),{open,high,low,close}=row;
  const volume=row.tickVolume??row.volume;
  if(!Number.isSafeInteger(openTime)||![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close,high)||high<Math.max(open,close,low)||volume<0)throw new Error('Invalid provider candle');
  return {openTime,closeTime:openTime+durations[interval]-1,open,high,low,close,volume,isOpen:row.isOpen===true};
 }
+// Provider's timestamp is ISO 8601 UTC; MT5 display field "time" has no timezone.
+function parseProviderTime(value){
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value))return NaN;
+ return Date.parse(value);
+}
 function normalizeTick(row,symbol){
  if(!row||row.symbol!==symbol)return null;
- const {bid,ask}=row,time=Date.parse(row.time);
- if(![bid,ask,time].every(Number.isFinite)||bid<=0||ask<bid)return null;
- return {symbol,time,bid,ask,mid:(bid+ask)/2};
+ const {bid,ask}=row,timestamp=parseProviderTime(row.timestamp);
+ const time=row.lastQuoteAt==null?timestamp:parseProviderTime(row.lastQuoteAt);
+ if(![bid,ask,timestamp,time].every(Number.isFinite)||bid<=0||ask<bid)return null;
+ const quoteAgeSeconds=typeof row.quoteAgeSeconds==='number'&&Number.isFinite(row.quoteAgeSeconds)&&row.quoteAgeSeconds>=0?row.quoteAgeSeconds:null;
+ const marketState=typeof row.marketState==='string'?row.marketState.toLowerCase():null;
+ return {symbol,time,bid,ask,mid:(bid+ask)/2,stale:row.stale===true,marketState,quoteAgeSeconds};
+}
+function isFreshQuote(q,now,maxAgeMs=15000){
+ return Number.isFinite(q.time)&&q.time<=now+10000&&now-q.time<=maxAgeMs&&!q.stale&&(q.marketState===null||q.marketState==='open')&&(q.quoteAgeSeconds===null||q.quoteAgeSeconds*1000<=maxAgeMs);
 }
 function createBiquoteFeed({fetcher=fetch,signalR}={}){
  async function json(path,signal){
@@ -123,7 +134,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();}
  function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
-  if(q.time<s.lastTick||q.time>now()+10000||now()-q.time>staleMs)return;
+  if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
+  if(q.time<s.lastTick)return;
   if(source==='stream')s.streamReceived=now();
   if(q.time===s.lastTick&&q.mid===s.lastMid)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
@@ -196,7 +208,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
 
 const chart=createPineChart(document.getElementById('chart'));
 const feed=createBiquoteFeed({signalR:window.signalR});
-const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
+const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
 const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):'Latest candle close (not live)';}});
 async function open(){const n=++generation;price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
