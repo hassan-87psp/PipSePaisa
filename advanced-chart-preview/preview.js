@@ -234,7 +234,7 @@ function createDrawingSession(){
   else{if(list.length>=200){cancel();return false;}list.push({id:globalThis.crypto?.randomUUID?.()||('draw-'+Date.now()+'-'+(++id)),kind,points,color:'#2962ff'});}
   commit(list);cancel();return true;
  }
- function undo(){if(ready&&!pending&&key!==null){const h=history();if(h.undo.length){h.redo.push(rows());books.set(key,h.undo.pop());revision++;save();}}cancel();}
+ function undo(){if(ready&&!pending&&key!==null){const h=history(),current=rows();if(h.undo.length){h.redo.push(current);books.set(key,h.undo.pop());revision++;save();}else if(current.length){h.redo.push(current);books.set(key,current.slice(0,-1));revision++;save();}}cancel();}
  function edit(id){if(!ready||pending)return false;const row=rows().find(r=>r.id===id);if(!row)return false;kind=row.kind;points=[];editId=id;return true;}
  function erase(id){if(!ready||pending||!rows().some(r=>r.id===id))return false;cancel();commit(rows().filter(r=>r.id!==id));return true;}
  function recolor(id,color){if(!ready||!/^#[0-9a-fA-F]{6}$/.test(color)||!rows().some(r=>r.id===id))return false;return patch(id,{color});}
