@@ -585,7 +585,7 @@ function score(observation,eligible,configuration={},at=Date.now()){
 function sameContract(a,b){return !!a&&!!b&&['instrument','assetClass','marketType','contractType','currency','quoteBasis','historyBasis','precision','session'].every(k=>a[k]!=null&&a[k]===b[k]);}
 function createSelector({configuration={},clock=Date.now,mono=monoDefault,authorize=()=>false}={}){
  const c=config(configuration),routes=new Map(),log=ring(c.maxDecisions);
- function eligible(candidate,contract){try{return authorize(candidate)===true&&sameContract(candidate.contract,contract);}catch{return false;}}
+ function eligible(candidate,contract){try{return typeof candidate.provider==='string'&&typeof candidate.instrument==='string'&&typeof candidate.alias==='string'&&authorize(candidate)===true&&sameContract(candidate.contract,contract)&&(!candidate.observation||candidate.observation.provider===candidate.provider&&candidate.observation.instrument===candidate.instrument);}catch{return false;}}
  function evaluate(contract,candidates){
   if(!contract||typeof contract.instrument!=='string')throw fail('INVALID_CONTRACT');
   const key=JSON.stringify(['instrument','assetClass','marketType','contractType','currency','quoteBasis','historyBasis','precision','session'].map(k=>contract[k])),now=mono();let route=routes.get(key);if(!route){if(routes.size>=c.maxRoutes)routes.delete(routes.keys().next().value);route={provider:null,selectedAt:now,challenger:null,since:now,lastSwitch:null};routes.set(key,route);}
@@ -593,7 +593,7 @@ function createSelector({configuration={},clock=Date.now,mono=monoDefault,author
   const ranked=suitable.map(x=>({candidate:x,result:score(x.observation,true,c,clock())})).sort((a,b)=>(b.result.composite??-1)-(a.result.composite??-1)||a.candidate.provider.localeCompare(b.candidate.provider));
   const incumbent=ranked.find(x=>x.candidate.provider===route.provider),best=ranked.find(x=>x.result.composite!==null);
   let target=route.provider,reason='retain',proposed=false;
-  if(!incumbent){target=suitable.length===1?suitable[0].provider:best?.candidate.provider??suitable.find(x=>x.incumbent===true)?.provider??null;reason=target?'initial-selection':'unavailable';}
+  if(!incumbent){target=route.provider!==null?null:suitable.length===1?suitable[0].provider:best?.candidate.provider??suitable.find(x=>x.incumbent===true)?.provider??null;reason=target?'initial-selection':'unavailable';}
   else if(suitable.length===1){reason='only-eligible-source';}
   else if(best&&best.candidate.provider!==route.provider&&incumbent.result.composite!==null&&best.result.composite>=incumbent.result.composite+c.minImprovement){
    if(route.challenger!==best.candidate.provider){route.challenger=best.candidate.provider;route.since=now;}
@@ -617,10 +617,10 @@ function createRouter({manager,candidatesFor,authorize,configuration={},clock=Da
  function source(symbol){return choose(symbol).selected;}
  function assertQuote(q,x){if(q.provider!==x.provider||q.instrument!==x.instrument||q.priceBasis!==x.contract.quoteBasis)throw fail('SOURCE_MISMATCH');return q;}
  function assertHistory(rows,x){if(!Array.isArray(rows)||!rows.length||rows.some(y=>y.provider!==x.provider||y.instrument!==x.instrument||y.priceBasis!==x.contract.historyBasis))throw fail('HISTORY_SOURCE_MISMATCH');return rows;}
- async function latest(symbol,signal,options){const x=source(symbol),q=assertQuote(await view(x.provider).latest(x.alias,signal,options),x);if(signal?.aborted||source(symbol).provider!==x.provider)throw fail('OBSOLETE_QUOTE');return q;}
+ async function latest(symbol,signal,options){const x=source(symbol),q=assertQuote(await view(x.provider).latest(x.alias,signal,options),x);if(signal?.aborted||source(symbol).provider!==x.provider)throw fail('OBSOLETE_QUOTE');return q.symbol===symbol?q:{...q,symbol};}
  async function candles(symbol,resolution,count,signal){const x=source(symbol),rows=assertHistory(await view(x.provider).candles(x.alias,resolution,count,signal),x);if(signal?.aborted||source(symbol).provider!==x.provider)throw fail('OBSOLETE_HISTORY');return rows;}
  async function subscribe(symbol,opts={}){
-  const initial=choose(symbol);if(opts.signal?.aborted)throw fail('CANCELLED');if(initial.rows.length>1&&transitionOwners.has(symbol))throw fail('ROUTE_ALREADY_OWNED');if(initial.rows.length>1)transitionOwners.add(symbol);let selected=initial.selected,closed=false,lastEval=-Infinity,busy=false,stopPromise;
+  const initial=choose(symbol);if(opts.signal?.aborted)throw fail('CANCELLED');if(initial.rows.length>1&&transitionOwners.has(symbol))throw fail('ROUTE_ALREADY_OWNED');if(initial.rows.length>1)transitionOwners.add(symbol);let selected=initial.selected,closed=false,lastEval=-Infinity,busy=false,evaluationQueued=false,stopPromise;
   const abort=new AbortController(),handles=new Map(),signal=AbortSignal.any([abort.signal,...(opts.signal?[opts.signal]:[])]);
   async function stop(){if(stopPromise)return stopPromise;closed=true;abort.abort();opts.signal?.removeEventListener('abort',cancel);active.delete(stop);transitionOwners.delete(symbol);stopPromise=Promise.allSettled([...handles.values()].map(fn=>fn())).then(()=>{});return stopPromise;}
   function cancel(){void stop();}opts.signal?.addEventListener('abort',cancel,{once:true});active.add(stop);
@@ -628,15 +628,16 @@ function createRouter({manager,candidatesFor,authorize,configuration={},clock=Da
    if(closed||signal.aborted||busy||!opts.onTransition||mono()-lastEval<c.evaluateMs)return;lastEval=mono();busy=true;
    try{const d=choose(symbol).decision;if(!d.proposed||d.candidate===null)return;const next=candidates(symbol).find(x=>x.provider===d.candidate);
     if(!next||!handles.has(next.provider)||!selector.eligible(next,initial.contract)||!opts.resolution)return;
-    const rows=assertHistory(await view(next.provider).candles(next.alias,opts.resolution,opts.historyCount??50,signal),next);
+    const rows=assertHistory(await view(next.provider).candles(next.alias,opts.resolution,opts.historyCount??50,signal),next);if(rows.quality?.rejected>0||rows.quality?.duplicates>0)return;
     if(closed||signal.aborted||!selector.eligible(next,initial.contract))return;const latestDecision=choose(symbol).decision;if(!latestDecision.proposed||latestDecision.candidate!==next.provider)return;
     // Synchronous acceptance is required: caller atomically resets history/indicator generation before source commit.
-    if(opts.onTransition({previous:selected.provider,provider:next.provider,instrument:symbol,resolution:opts.resolution,rows,decision:d})!==true)return;
+    if(opts.onTransition({previous:selected.provider,provider:next.provider,instrument:symbol,resolution:opts.resolution,rows,decision:latestDecision})!==true)return;
     selector.commit(initial.contract,latestDecision);const old=selected;selected=next;
     const release=handles.get(old.provider);handles.delete(old.provider);if(release)await release();
    }catch{/* retain old source when transition prerequisites fail */}finally{busy=false;}
   }
-  async function start(x){const off=await view(x.provider).subscribe(x.alias,{...opts,signal,onTick:q=>{if(closed||signal.aborted)return;if(!selector.eligible(x,initial.contract)){if(x.provider===selected.provider)opts.onStatus?.('unavailable');return;}try{assertQuote(q,x);}catch{return;}if(initial.rows.length>1)void evaluate();if(x.provider===selected.provider)return opts.onTick?.(q);},onCandle:row=>{if(!closed&&!signal.aborted&&x.provider===selected.provider&&selector.eligible(x,initial.contract)&&row.provider===x.provider&&row.instrument===x.instrument&&row.priceBasis===x.contract.historyBasis)return opts.onCandle?.(row);},onStatus:v=>{if(!closed&&x.provider===selected.provider)opts.onStatus?.(v);},onResync:()=>x.provider===selected.provider?opts.onResync?.():undefined,onOverflow:e=>{if(x.provider===selected.provider)opts.onOverflow?.(e);}});if(closed||signal.aborted){await off();throw fail('CANCELLED');}handles.set(x.provider,off);}
+  function scheduleEvaluation(){if(evaluationQueued||closed||busy||mono()-lastEval<c.evaluateMs)return;evaluationQueued=true;void Promise.resolve().then(()=>{evaluationQueued=false;return evaluate();});}
+  async function start(x){const off=await view(x.provider).subscribe(x.alias,{...opts,signal,onTick:q=>{if(closed||signal.aborted)return;if(!selector.eligible(x,initial.contract)){if(x.provider===selected.provider)opts.onStatus?.('unavailable');return;}try{assertQuote(q,x);}catch{return;}if(initial.rows.length>1)scheduleEvaluation();if(x.provider===selected.provider)return opts.onTick?.(q.symbol===symbol?q:{...q,symbol});},onCandle:row=>{if(!closed&&!signal.aborted&&x.provider===selected.provider&&selector.eligible(x,initial.contract)&&row.provider===x.provider&&row.instrument===x.instrument&&row.priceBasis===x.contract.historyBasis)return opts.onCandle?.(row.symbol===symbol?row:{...row,symbol});},onStatus:v=>{if(!closed&&x.provider===selected.provider)opts.onStatus?.(v);},onResync:()=>x.provider===selected.provider?opts.onResync?.():undefined,onOverflow:e=>{if(x.provider===selected.provider)opts.onOverflow?.(e);}});if(closed||signal.aborted){await off();throw fail('CANCELLED');}handles.set(x.provider,off);}
   try{
    const selectedStart=start(selected);
    const others=opts.onTransition?initial.rows.filter(x=>x.provider!==selected.provider&&selector.eligible(x,initial.contract)).map(x=>start(x).catch(()=>{})):[];
