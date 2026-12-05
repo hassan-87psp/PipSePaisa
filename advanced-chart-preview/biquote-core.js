@@ -263,7 +263,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  async function marketStatus(symbol,signal){support('marketStatus');return (await latest(symbol,signal)).marketState;}
  function connect(){alive();if(state==='authentication-required')return Promise.reject(fail('AUTHENTICATION_REQUIRED'));if(state==='disconnected'||state==='unavailable'||state==='degraded'||state==='rate-limited')set('connecting');return Promise.resolve();}
  async function stopRecord(rec){if(rec.stopPromise)return rec.stopPromise;rec.abort.abort();rec.window.clear();rec.stopPromise=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{subscriptions.delete(rec.key);if(rec.external)rec.external.removeEventListener('abort',rec.externalAbort);if(!disposed&&!subscriptions.size&&state!=='authentication-required'&&state!=='rate-limited'&&state!=='unavailable')set('disconnected');});return rec.stopPromise;}
- async function subscribe(symbol,{resolution,onTick=()=>{},onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}={}){
+ async function subscribe(symbol,{resolution,onTick=()=>{},onCandle=()=>{},onStatus=()=>{},onResync=()=>{},onDiagnostic=()=>{},signal}={}){
   support('stream');const ctx=context(symbol,resolution);if(signal?.aborted)throw fail('CANCELLED','Cancelled');
   if(state==='authentication-required')throw fail('AUTHENTICATION_REQUIRED');
   // Wait for prior cancellation cleanup before reusing the connection slot.
@@ -277,7 +277,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
   const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&['disconnected','unavailable'].includes(state))set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
-   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{lastRawAt=clock();const start=globalThis.performance?.now?.()??Date.now();const tick=normalizeEvent(raw,ctx,{receivedAt:lastRawAt});const result=rec.window.accept(tick);normalizationMs=(globalThis.performance?.now?.()??Date.now())-start;dedupPeak=Math.max(dedupPeak,rec.window.size());if(result!=='accepted'){dropped++;if(result==='duplicate')duplicates++;else if(result==='out-of-order')outOfOrder++;else invalid++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;invalid++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
+   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{lastRawAt=clock();const start=globalThis.performance?.now?.()??Date.now();const tick=normalizeEvent(raw,ctx,{receivedAt:lastRawAt});const result=rec.window.accept(tick);normalizationMs=(globalThis.performance?.now?.()??Date.now())-start;dedupPeak=Math.max(dedupPeak,rec.window.size());if(result!=='accepted'){dropped++;if(result==='duplicate')duplicates++;else if(result==='out-of-order')outOfOrder++;else invalid++;onDiagnostic(result==='duplicate'?'duplicate':result==='out-of-order'?'outOfOrder':'invalid');return;}received=tick.receivedAt;onTick(tick,{normalizationMs});}catch{dropped++;invalid++;onDiagnostic('invalid');}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;
    if(typeof off.setResolutions==='function')stop.setResolutions=values=>off.setResolutions(values);
   })();
@@ -311,7 +311,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  if(!Array.isArray(definitions)||typeof create!=='function'||typeof authorize!=='function')throw err('INVALID_MANAGER');
  const L=Object.freeze({...defaultLimits,...limits});for(const k of Object.keys(defaultLimits))integer(L[k],1,k==='startupMs'?30000:k==='requestsPerMinute'?15000:k==='queue'?2048:k==='maxRetries'?8:32);
  const defs=new Map(),slots=new Map();for(const d of definitions){if(!d||typeof d.id!=='string'||typeof d.resolve!=='function'||defs.has(d.id))throw err('INVALID_PROVIDER');defs.set(d.id,Object.freeze({...d}));}
- let disposed=false,total=0,requests=0;const metrics={peakConnections:0,peakSubscriptions:0,peakQueue:0,peakRequests:0,listenerCount:0,overflow:0,rejected:0,processed:0};
+ const monitor=globalThis.PSPProviderSelection.createMonitor({clock,mono});let disposed=false,total=0,requests=0;const metrics={peakConnections:0,peakSubscriptions:0,peakQueue:0,peakRequests:0,listenerCount:0,overflow:0,rejected:0,processed:0};
  function alive(){if(disposed)throw err('DISPOSED');}
  function resolve(id,symbol,use){alive();const def=defs.get(id);if(!def)throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);const mapped=def.resolve(symbol,use);if(!mapped||typeof mapped.instrument!=='string'||typeof mapped.providerSymbol!=='string')throw err('UNSUPPORTED_INSTRUMENT');return mapped;}
  function slot(id,use,symbol){
@@ -323,7 +323,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  const keyOf=(mapped)=>mapped.instrument+'|'+mapped.providerSymbol;
  function safe(fn,...args){try{return fn?.(...args);}catch{return undefined;}}
  function clearConsumer(c){if(c.removed)return;c.removed=true;c.queue.length=0;if(c.signal){c.signal.removeEventListener('abort',c.abort);metrics.listenerCount--;}c.rec.consumers.delete(c.key);}
- function recordState(s,rec,state){rec.state=state;s.state=state;}
+ function recordState(s,rec,state){rec.state=state;s.state=state;monitor.state(s.id,rec.mapped.instrument,rec.session,state);}
  function connectionCount(){let n=0;for(const s of slots.values())n+=s.records.size;return n;}
  function notePeaks(){metrics.peakConnections=Math.max(metrics.peakConnections,connectionCount());metrics.peakSubscriptions=Math.max(metrics.peakSubscriptions,total);}
  function beginRecovery(c){
@@ -331,7 +331,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   c.recovering=true;Promise.resolve().then(()=>c.removed?false:c.onResync()).then(ok=>{if(ok===true&&!c.removed){c.degraded=false;safe(c.onStatus,'connected');}},()=>{}).finally(()=>{c.recovering=false;});
  }
  function recover(c,reason){
-  if(c.removed||c.degraded)return;c.degraded=true;c.queue.length=0;const {rec}=c;rec.s.metrics.overflow++;metrics.overflow++;
+  if(c.removed||c.degraded)return;c.degraded=true;c.queue.length=0;const {rec}=c;rec.s.metrics.overflow++;metrics.overflow++;monitor.issue(rec.s.id,rec.mapped.instrument,rec.session,reason==='consumer-error'?'consumerErrors':'overflow');
   safe(c.onStatus,'degraded');safe(c.onOverflow,{provider:rec.s.id,instrument:rec.mapped.instrument,reason,historyReconciliationRequired:true});
   // No silent resume after loss: consumer must explicitly confirm successful history reconciliation.
   beginRecovery(c);
@@ -340,18 +340,18 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   if(c.removed||c.degraded)return;
   if(c.busy){if(c.queue.length>=L.queue){recover(c,'queue-overflow');return;}c.queue.push(item);c.rec.s.metrics.queuePeak=Math.max(c.rec.s.metrics.queuePeak,c.queue.length);metrics.peakQueue=Math.max(metrics.peakQueue,c.queue.length);return;}
   const {rec}=c,sm=rec.s.metrics;let result;
-  try{const start=mono();sm.lastQueueMs=Math.max(0,start-item.queued);result=item.kind==='tick'?c.onTick?.(item.value):c.onCandle?.(item.value);sm.lastDeliveryMs=Math.max(0,mono()-start);sm.lastDeliveryAt=clock();sm.delivered++;}
+  try{const start=mono();sm.lastQueueMs=Math.max(0,start-item.queued);result=item.kind==='tick'?c.onTick?.(item.value):c.onCandle?.(item.value);sm.lastDeliveryMs=Math.max(0,mono()-start);sm.lastDeliveryAt=clock();sm.delivered++;monitor.delivery(rec.s.id,rec.mapped.instrument,rec.session,sm.lastQueueMs,sm.lastDeliveryMs);}
   catch{sm.consumerErrors++;recover(c,'consumer-error');return;}
   if(result&&typeof result.then==='function'){c.busy=true;Promise.resolve(result).catch(()=>{sm.consumerErrors++;recover(c,'consumer-error');}).finally(()=>{c.busy=false;if(c.degraded)beginRecovery(c);while(!c.removed&&!c.degraded&&!c.busy&&c.queue.length)deliver(c,c.queue.shift());});}
  }
- function ingest(rec,kind,value){
+ function ingest(rec,kind,value,timing){
   if(rec.closing||rec.abort.signal.aborted)return;
   const s=rec.s,sm=s.metrics;sm.lastMessageAt=clock();
   // Adapter is responsible for normalization; validate identity and required numerical fields without re-normalizing.
   const identity=value&&value.provider===s.id&&value.instrument===rec.mapped.instrument&&value.providerSymbol===rec.mapped.providerSymbol;
   const valid=kind==='tick'?identity&&Number.isSafeInteger(value.time)&&Number.isSafeInteger(value.receivedAt)&&value.time<=value.receivedAt+10000&&(value.bid==null||value.ask==null||value.bid<=value.ask)&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].every(v=>v==null||Number.isFinite(v))&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].some(Number.isFinite):identity&&Number.isSafeInteger(value.openTime)&&Number.isSafeInteger(value.closeTime)&&value.closeTime>=value.openTime&&[value.open,value.high,value.low,value.close].every(Number.isFinite)&&value.low<=Math.min(value.open,value.close)&&value.high>=Math.max(value.open,value.close);
-  if(!valid){sm.rejected++;metrics.rejected++;return;}
-  if(kind==='tick'){sm.events++;sm.lastEventAt=value.receivedAt;metrics.processed++;}
+  if(!valid){sm.rejected++;metrics.rejected++;monitor.issue(s.id,rec.mapped.instrument,rec.session,'invalid');return;}
+  if(kind==='tick'){sm.events++;sm.lastEventAt=value.receivedAt;metrics.processed++;monitor.tick(s.id,rec.mapped.instrument,rec.session,value,timing);}
   if(Array.isArray(value.qualityFlags))Object.freeze(value.qualityFlags);Object.freeze(value);
   const item={kind,value,queued:mono()};
   for(const c of rec.consumers.values()){if(kind==='candle'&&c.resolution!==value.resolution)continue;deliver(c,item);}
@@ -375,7 +375,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  }
  function closeRecord(rec){
   if(rec.closing)return rec.closing;rec.abort.abort();for(const c of [...rec.consumers.values()])clearConsumer(c);rec.holds=0;rec.state='stopping';
-  rec.closing=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{rec.s.records.delete(rec.key);total--;if(!rec.s.records.size)rec.s.state='disconnected';});
+  rec.closing=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{monitor.close(rec.s.id,rec.mapped.instrument,rec.session);rec.s.records.delete(rec.key);total--;if(!rec.s.records.size)rec.s.state='disconnected';});
   return rec.closing;
  }
  function release(c){
@@ -388,9 +388,9 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   const started=mono(),s=rec.s;recordState(s,rec,'connecting');
   // The accepted adapter owns physical timeout and cancellation. Manager deadline aborts independently.
   const timer=setTimeout(()=>rec.abort.abort(),L.startupMs);
-  rec.start=Promise.resolve(s.adapter.subscribe(rec.mapped.providerSymbol,{resolution,signal:rec.abort.signal,onTick:v=>ingest(rec,'tick',v),onCandle:v=>ingest(rec,'candle',v),onStatus:v=>stateEvent(rec,v),onResync:async()=>{if(rec.closing)return;await Promise.allSettled([...rec.consumers.values()].filter(c=>!c.removed&&c.onResync).map(c=>Promise.resolve().then(()=>c.onResync())));}})).then(stop=>{
+  rec.start=Promise.resolve(s.adapter.subscribe(rec.mapped.providerSymbol,{resolution,signal:rec.abort.signal,onTick:(v,t)=>ingest(rec,'tick',v,t),onDiagnostic:k=>monitor.issue(s.id,rec.mapped.instrument,rec.session,k),onCandle:v=>ingest(rec,'candle',v),onStatus:v=>stateEvent(rec,v),onResync:async()=>{if(rec.closing)return;await Promise.allSettled([...rec.consumers.values()].filter(c=>!c.removed&&c.onResync).map(c=>Promise.resolve().then(()=>c.onResync())));}})).then(stop=>{
    rec.stop=stop;if(rec.abort.signal.aborted||rec.closing)throw err('CANCELLED','Cancelled');
-   rec.signature=resolution==null?'':String(resolution);s.metrics.startupMs=mono()-started;recordState(s,rec,'subscribed');return syncResolution(rec);
+   rec.signature=resolution==null?'':String(resolution);s.metrics.startupMs=mono()-started;monitor.startup(s.id,rec.mapped.instrument,rec.session,s.metrics.startupMs);recordState(s,rec,'subscribed');return syncResolution(rec);
   }).catch(e=>{recordState(s,rec,m.classify(e));throw e;}).finally(()=>clearTimeout(timer));
  }
  async function subscribe(id,symbol,{resolution,signal,consumerId,onTick,onCandle,onStatus,onResync,onOverflow}={}){
@@ -402,7 +402,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   const closing=[...s.records.values()].filter(x=>x.closing);if(!rec&&closing.length){await Promise.all(closing.map(x=>x.closing));alive();if(signal?.aborted)throw err('CANCELLED','Cancelled');rec=s.records.get(key);}
   let created=false;
   if(!rec){const cap=Math.min(L.connectionsPerProvider,defs.get(id).maxConnections??L.connectionsPerProvider);if(s.records.size>=cap||total>=L.subscriptions)throw err('SUBSCRIPTION_LIMIT');
-   rec={s,key,mapped,abort:new AbortController(),consumers:new Map(),holds:0,start:null,stop:null,closing:null,signature:null,change:Promise.resolve(),state:'connecting',reconnectAt:null};s.records.set(key,rec);total++;notePeaks();created=true;
+   rec={s,key,mapped,session:Symbol(),abort:new AbortController(),consumers:new Map(),holds:0,start:null,stop:null,closing:null,signature:null,change:Promise.resolve(),state:'connecting',reconnectAt:null};monitor.open(s.id,mapped.instrument,rec.session);s.records.set(key,rec);total++;notePeaks();created=true;
   }
   const ckey=consumerId??Symbol();if(rec.consumers.has(ckey))throw err('DUPLICATE_CONSUMER');if(rec.consumers.size>=L.consumersPerSubscription)throw err('CONSUMER_LIMIT');
   const c={rec,key:ckey,resolution,signal,onTick,onCandle,onStatus,onResync,onOverflow,removed:false,busy:false,degraded:false,recovering:false,queue:[],releasePromise:null};rec.consumers.set(ckey,c);
@@ -419,8 +419,8 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   const mapped=resolve(id,symbol,'stream'),rec=s.records.get(keyOf(mapped));if(!rec||rec.closing||!rec.stop||rec.state!=='subscribed')return ()=>{};
   if(rec.holds>=L.consumersPerSubscription)throw err('CONSUMER_LIMIT');rec.holds++;let done=false;return ()=>{if(done)return;done=true;if(rec.closing)return;rec.holds--;if(!rec.holds&&!rec.consumers.size)void closeRecord(rec);else void syncResolution(rec).catch(()=>{});};
  }
- function request(id,use,symbol,signal,fn){
-  if(symbol!=null)resolve(id,symbol,use);const s=slot(id,use,symbol);if(signal?.aborted)return Promise.reject(err('CANCELLED','Cancelled'));
+ function request(id,use,symbol,signal,fn,requested,resolution){
+  const mapped=symbol!=null?resolve(id,symbol,use):null;const s=slot(id,use,symbol);if(signal?.aborted)return Promise.reject(err('CANCELLED','Cancelled'));
   const now=clock();if(now<s.cooldown)return Promise.reject(Object.assign(err('RATE_LIMITED'),{status:s.cooldownStatus??429,retryAt:s.cooldown}));
   while(s.requestTimes.length&&s.requestTimes[0]<=now-60000)s.requestTimes.shift();
   const quota=Math.min(L.requestsPerMinute,defs.get(id).requestsPerMinute??L.requestsPerMinute);
@@ -428,14 +428,14 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   if(requests>=L.pendingRequests||s.requests>=L.pendingRequests)return Promise.reject(err('REQUEST_BUDGET'));
   requests++;s.requests++;s.requestTimes.push(now);s.metrics.requests++;metrics.peakRequests=Math.max(metrics.peakRequests,requests);
   const combined=AbortSignal.any([s.scope.signal,...(signal?[signal]:[])]);
-  return Promise.resolve().then(()=>fn(s.adapter,combined)).catch(e=>{if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldownStatus=e.status;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
+  const started=mono();return Promise.resolve().then(()=>fn(s.adapter,combined)).then(value=>{if(mapped&&!combined.aborted)monitor.request(id,mapped.instrument,use,mono()-started,value,null,requested,resolution);return value;}).catch(e=>{if(mapped&&!combined.aborted)monitor.request(id,mapped.instrument,use,mono()-started,null,e,requested,resolution);if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldownStatus=e.status;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
  }
  function view(id){if(!defs.has(id))throw err('UNKNOWN_PROVIDER');let closed=false,closing;
   function check(){if(closed)throw err('DISPOSED');alive();}
   return Object.freeze({
   id,subscribe:async(symbol,opts)=>{check();return subscribe(id,symbol,opts);},retain:symbol=>{check();return retain(id,symbol);},
   latest:async(symbol,signal,options)=>{check();return request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options));},
-  candles:async(symbol,resolution,count,signal)=>{check();return request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s));},
+  candles:async(symbol,resolution,count,signal)=>{check();return request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s),count,resolution);},
   active:async signal=>{check();return request(id,'catalogue',null,signal,(a,s)=>a.active(s));},
   restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
   dispose:()=>{if(closing)return closing;closed=true;closing=disconnect(id);return closing;},health:()=>health()
@@ -443,9 +443,9 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  function health(){return {limits:L,activeProviders:[...slots.values()].filter(s=>s.records.size).length,connections:connectionCount(),subscriptions:total,pendingRequests:requests,...metrics,providers:[...slots.values()].map(s=>({id:s.id,state:s.state,connections:s.records.size,subscribed:[...s.records.values()].filter(r=>r.state==='subscribed').length,instruments:[...s.records.values()].map(r=>({instrument:r.mapped.instrument,providerSymbol:r.mapped.providerSymbol,state:r.state,consumers:r.consumers.size,resolutions:resolutions(r)})),consumers:[...s.records.values()].reduce((n,r)=>n+r.consumers.size,0),queue:[...s.records.values()].reduce((n,r)=>n+[...r.consumers.values()].reduce((a,c)=>a+c.queue.length,0),0),...s.metrics,adapter:s.adapter.health()}))};}
  async function disconnect(id){const s=slots.get(id);if(!s)return;if(s.stopping)return s.stopping;s.scope.abort();s.stopping=Promise.all([...s.records.values()].map(closeRecord)).then(()=>s.adapter.dispose()).finally(()=>{s.requestTimes.length=0;slots.delete(id);});return s.stopping;}
  let disposal;
- function dispose(){if(disposal)return disposal;disposed=true;disposal=Promise.all([...slots.keys()].map(disconnect)).then(()=>{});return disposal;}
+ function dispose(){if(disposal)return disposal;disposed=true;disposal=Promise.all([...slots.keys()].map(disconnect)).then(()=>{monitor.dispose();});return disposal;}
  async function startMany(specs){alive();if(!Array.isArray(specs)||specs.length>L.subscriptions)throw err('SUBSCRIPTION_LIMIT');return Promise.allSettled(specs.map(x=>subscribe(x.id,x.symbol,x.options)));}
- return Object.freeze({subscribe,view,retain,startMany,disconnect,dispose,health});
+ return Object.freeze({subscribe,view,retain,startMany,disconnect,dispose,health,observation:monitor.snapshot,observations:monitor.all});
 }
 function createExistingBiquoteManager(options={}){
  // Only the existing read-only Biquote scope. No fixture registrations in this factory.
@@ -453,4 +453,203 @@ function createExistingBiquoteManager(options={}){
  return createManager({clock:options.clock??Date.now,definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:(symbol,use)=>{core.symbolName(symbol);if(use==='stream'&&!known.has(symbol))throw err('UNSUPPORTED_INSTRUMENT','Unverified Biquote symbol');return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>{const a=m.createExistingBiquoteAdapter(options);return Object.freeze({...a,async active(signal){const rows=await a.active(signal);known.clear();for(const s of ['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','BTCUSD','ETHUSD'])known.add(s);for(const row of rows.slice(0,4096))known.add(row.symbol);return rows;}});}});
 }
 Object.defineProperty(globalThis,'PSPParallelMarket',{value:Object.freeze({createManager,createExistingBiquoteManager,defaultLimits}),configurable:false,writable:false});
+})();
+
+
+/* Step 05. Bounded observed quality, explicit unknown metrics and symbol-specific selection.
+ * No provider endpoints, credentials, fixture definitions, or permission grants.
+ */
+(()=>{'use strict';
+const M=globalThis.PSPMarketData;
+const fail=(code)=>Object.assign(Error(code),{code});
+const monoDefault=()=>globalThis.performance?.now?.()??Date.now();
+const weights=Object.freeze({freshness:.35,integrity:.25,stability:.20,completeness:.10,history:.10});
+const defaults=Object.freeze({version:'5.0.0',weights,minSamples:20,maxSamples:512,windowMs:60000,warmupMs:10000,staleMs:15000,minCoverage:.65,minIntegrity:90,minStability:80,minImprovement:8,sustainMs:10000,minRetentionMs:30000,cooldownMs:30000,recoveryMs:10000,evaluateMs:1000,maxRecords:64,maxRoutes:16,maxDecisions:128});
+function config(input={}){
+ const c={...defaults,...input,weights:{...weights,...input.weights}};
+ if(Object.keys(c.weights).length!==5||Object.values(c.weights).some(x=>!Number.isFinite(x)||x<0||x>1)||Math.abs(Object.values(c.weights).reduce((a,b)=>a+b,0)-1)>1e-9)throw fail('INVALID_WEIGHTS');
+ for(const k of ['minSamples','maxSamples','windowMs','warmupMs','staleMs','sustainMs','minRetentionMs','cooldownMs','recoveryMs','evaluateMs','maxRecords','maxRoutes','maxDecisions'])if(!Number.isSafeInteger(c[k])||c[k]<1)throw fail('INVALID_CONFIGURATION');
+ if(c.minSamples>c.maxSamples||c.maxSamples>4096||c.maxRecords>128||c.maxRoutes>32||c.maxDecisions>256||c.warmupMs>c.windowMs||c.windowMs>3600000||c.evaluateMs<100||c.staleMs>c.windowMs||['minCoverage','minIntegrity','minStability','minImprovement'].some(k=>!Number.isFinite(c[k])||c[k]<0||c[k]>(k==='minCoverage'?1:100))||typeof c.version!=='string'||c.version.length>40)throw fail('INVALID_CONFIGURATION');
+ return Object.freeze({...c,weights:Object.freeze(c.weights)});
+}
+function ring(cap){const a=new Array(cap);let head=0,n=0;return {push(v){a[head]=v;head=(head+1)%cap;n=Math.min(n+1,cap);},values(){const out=[];for(let i=0;i<n;i++)out.push(a[(head-n+i+cap)%cap]);return out;},size:()=>n,clear(){a.fill(undefined);head=n=0;}};}
+const validDuration=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;
+function stats(values){
+ const a=values.filter(validDuration).sort((a,b)=>a-b),n=a.length;if(!n)return {count:0,min:null,median:null,mean:null,p95:null,p99:null,max:null};
+ const pct=p=>a[Math.max(0,Math.ceil(p*n)-1)];
+ return {count:n,min:a[0],median:n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2,mean:a.reduce((x,y)=>x+y,0)/n,p95:n>=20?pct(.95):null,p99:n>=100?pct(.99):null,max:a[n-1]};
+}
+function timestampQuality(q,offset=null){
+ const has=q?.originalTimestamp!=null,src=q?.time,received=q?.receivedAt;
+ if(!has)return {state:'missing',ageMs:null,estimatedDelayMs:null,confidence:'unavailable',precisionMs:null};
+ if(!Number.isSafeInteger(src)||!Number.isSafeInteger(received))return {state:'invalid',ageMs:null,estimatedDelayMs:null,confidence:'unavailable',precisionMs:null};
+ const precision=typeof q.originalTimestamp==='string'?(/\\.(\\d+)(?:Z|[+-]\\d\\d:\\d\\d)$/.exec(q.originalTimestamp)?.[1]?.length??0):null;
+ const precisionMs=precision===null?null:Math.max(.001,1000/10**precision);
+ const age=received-src;
+ if(age< -10000)return {state:'future',ageMs:null,estimatedDelayMs:null,confidence:'unavailable',precisionMs};
+ // Only a documented independently supplied clock calibration may estimate one-way delay.
+ // No production provider currently supplies this calibration.
+ const calibrated=offset?.verified===true&&offset?.method==='documented-clock-calibration'&&Number.isFinite(offset.offsetMs)&&validDuration(offset.uncertaintyMs)&&offset.uncertaintyMs<=1000&&precisionMs!==null;
+ const estimate=calibrated?age+offset.offsetMs:null;
+ return {state:age<0?'clock-skew':precisionMs!==null&&precisionMs>=1000?'coarse':'observed',ageMs:age,estimatedDelayMs:estimate!==null&&estimate>=0?estimate:null,confidence:calibrated&&estimate>=0?'estimated':'unsynchronized',precisionMs,uncertaintyMs:calibrated?offset.uncertaintyMs:null};
+}
+function createMonitor({clock=Date.now,mono=monoDefault,configuration={},offsetFor=()=>null}={}){
+ const c=config(configuration),records=new Map();let disposed=false;
+ const key=(p,i)=>JSON.stringify([p,i]);
+ function record(p,i,basis='unknown'){
+  if(disposed)throw fail('DISPOSED');
+  if(typeof p!=='string'||typeof i!=='string'||p.length>80||i.length>160)throw fail('INVALID_IDENTITY');
+  const k=key(p,i);let x=records.get(k);if(x)return x;
+  if(records.size>=c.maxRecords){const evict=[...records].find(([,v])=>!v.session);if(!evict)throw fail('MONITOR_LIMIT');records.delete(evict[0]);}
+  const now=mono();x={provider:p,instrument:i,basis,session:null,started:now,changed:now,state:'unknown',market:null,last:null,lastMono:null,quality:null,sequence:null,samples:ring(c.maxSamples),requests:ring(c.maxSamples),states:ring(c.maxSamples),errors:ring(c.maxSamples),history:ring(32),counts:{valid:0,invalid:0,duplicate:0,outOfOrder:0,stale:0,missingSequence:0,missingTicks:0,interruptions:0,reconnects:0,rateLimits:0,requestErrors:0,overflow:0,consumerErrors:0,distinctChanges:0},lastPrice:null,connectedSince:null,recoveredAt:null};records.set(k,x);return x;
+ }
+ function open(p,i,session,basis='unknown'){const x=record(p,i,basis);if(x.session===session)return;x.session=session;x.started=mono();x.changed=x.started;x.state='connecting';x.lastMono=null;x.last=null;x.market=null;x.quality=null;x.sequence=null;x.lastPrice=null;x.connectedSince=null;x.recoveredAt=null;x.samples.clear();x.states.clear();x.errors.clear();x.counts={valid:0,invalid:0,duplicate:0,outOfOrder:0,stale:0,missingSequence:0,missingTicks:0,interruptions:0,reconnects:0,rateLimits:0,requestErrors:0,overflow:0,consumerErrors:0,distinctChanges:0};}
+ function current(p,i,s){const x=records.get(key(p,i));return x&&x.session===s?x:null;}
+ function close(p,i,s){const x=current(p,i,s);if(!x)return;x.session=null;x.state='disconnected';x.changed=mono();x.samples.clear();x.errors.clear();x.states.clear();x.requests.clear();x.history.clear();x.lastMono=null;}
+ function state(p,i,s,value){const x=current(p,i,s);if(!x)return;const now=mono(),old=x.state;
+  if(old===value)return;
+  if(['connected','subscribed'].includes(old)&&!['connected','subscribed'].includes(value))x.counts.interruptions++;
+  if(value==='connected'||value==='subscribed'){if(old==='reconnecting'||old==='disconnected'||old==='degraded'){x.counts.reconnects++;x.recoveredAt=now;}x.connectedSince=now;}
+  x.states.push({at:now,prior:old,duration:Math.max(0,now-x.changed)});x.state=value;x.changed=now;
+ }
+ function issue(p,i,s,kind){const x=current(p,i,s);if(!x)return;if(!['invalid','duplicate','outOfOrder','overflow','consumerErrors'].includes(kind))return;x.counts[kind]++;x.errors.push({at:mono(),kind});}
+ function tick(p,i,s,q,timing={}){
+  const x=current(p,i,s);if(!x)return;
+  if(!q||q.provider!==p||q.instrument!==i){issue(p,i,s,'invalid');return;}
+  const now=mono(),quality=timestampQuality(q,offsetFor(p,i));if(['invalid','missing','future'].includes(quality.state)){issue(p,i,s,'invalid');return;}
+  x.market=q.marketState??null;x.quality=quality;x.basis=q.priceBasis??'unknown';
+  if(q.stale===true||quality.ageMs>c.staleMs){x.counts.stale++;}
+  const interval=x.lastMono===null?null:Math.max(0,now-x.lastMono),price=q.mid??q.lastTraded??q.reportedLast??null;
+  if(x.lastPrice!==null&&price!==x.lastPrice)x.counts.distinctChanges++;x.lastPrice=price;
+  // Sequence continuity is unknown unless provider explicitly documents contiguous integer sequence semantics.
+  let gap=null;if(timing.contiguousSequence===true&&Number.isSafeInteger(q.sequence)){gap=x.sequence===null?0:Math.max(0,q.sequence-x.sequence-1);x.sequence=q.sequence;x.counts.missingTicks+=gap;}else{x.counts.missingSequence++;}
+  x.counts.valid++;x.last=q.receivedAt;x.lastMono=now;
+  x.samples.push({at:now,interval,age:quality.ageMs,delay:quality.estimatedDelayMs,normalization:timing.normalizationMs??null,spread:q.bid!=null&&q.ask!=null?q.ask-q.bid:null,gap,stale:q.stale===true||quality.ageMs>c.staleMs,queue:null,delivery:null});
+ }
+ function delivery(p,i,s,queue,elapsed){const x=current(p,i,s);if(!x)return; // separate per-delivery ring, not additional quote samples
+  if(!x.delivery)x.delivery=ring(c.maxSamples);x.delivery.push({at:mono(),queue,elapsed});
+ }
+ function request(p,i,type,elapsed,result,error,requested,resolution){
+  if(disposed||!i)return;const x=record(p,i);const at=mono();
+  if(error){if(error.code==='CANCELLED'||error.name==='AbortError')return;x.counts.requestErrors++;if(error.status===429||error.status===503){x.counts.rateLimits++;x.rateAt=at;}if(error.status===401||error.status===403)x.authAt=at;if(type==='history')x.history.push({at,available:false,invalid:null,reason:'request-error'});}
+  else if(type==='quote'&&result){x.market=result.marketState??null;x.quality=timestampQuality(result,offsetFor(p,i));x.lastQuoteReceipt=result.receivedAt;x.lastQuoteSource=result.time;}
+  else if(type==='history'&&Array.isArray(result)){
+   const seen=new Set();let invalid=0,duplicates=0,gaps=0,prior=null;const width=M.WIDTH[M.TF[resolution]];
+   for(const row of result){if(row.provider!==p||row.instrument!==i||row.resolution!==resolution||!width||row.openTime%width!==0||row.closeTime!==row.openTime+width-1||![row.open,row.high,row.low,row.close].every(Number.isFinite)||row.low>Math.min(row.open,row.close)||row.high<Math.max(row.open,row.close))invalid++;if(seen.has(row.openTime))duplicates++;seen.add(row.openTime);if(prior!==null&&row.openTime>prior+width)gaps++;prior=row.openTime;}
+   x.history.push({at,available:result.length>0,returned:result.length,requested,invalid,duplicates,unclassifiedGaps:gaps,coverage:Number.isFinite(requested)&&requested>0?Math.min(1,result.length/requested):null,priceBasis:result[0]?.priceBasis??null});
+  }
+  x.requests.push({at,type,elapsed,ok:!error});
+ }
+ function snapshot(p,i){
+  const x=records.get(key(p,i));if(!x)return null;const now=mono(),cut=now-c.windowMs,filter=a=>a.values().filter(v=>v.at>=cut);
+  const rows=filter(x.samples),errors=filter(x.errors),req=filter(x.requests),hist=filter(x.history),deliver=x.delivery?filter(x.delivery):[];
+  const n=rows.length,span=n>1?rows.at(-1).at-rows[0].at:0,age=x.lastMono===null?null:Math.max(0,now-x.lastMono),closed=['closed','halted','preopen','postclose','non-tradeable','holiday','maintenance'].includes(x.market);
+  const hard=['authentication-required','rate-limited','unavailable','disconnected','disposed','degraded','error','reconnecting'].includes(x.state);
+  const healthy=['connected','subscribed'].includes(x.state);
+  const auth=x.authAt!=null&&x.authAt>=cut,rate=x.rateAt!=null&&x.rateAt>=cut;
+  const invalid=errors.filter(v=>v.kind==='invalid').length,out=errors.filter(v=>v.kind==='outOfOrder').length,dup=errors.filter(v=>v.kind==='duplicate').length,overflow=errors.filter(v=>v.kind==='overflow'||v.kind==='consumerErrors').length;
+  const lastHistory=hist.at(-1)??null;
+  const corrupt=!!lastHistory&&(lastHistory.invalid>0||lastHistory.duplicates>0);
+  let quality=auth?'authentication-required':rate?'rate-limited':corrupt||invalid>0?'invalid-data':closed?'closed-market':hard?x.state:age!==null&&age>c.staleMs||rows.at(-1)?.stale?'stale':overflow?'degraded':!healthy?'unknown':n<c.minSamples||span<c.warmupMs?'warming-up':'healthy';
+  const duration=Math.min(c.windowMs,Math.max(0,now-x.started));let up=healthy?Math.min(duration,now-x.changed):0;
+  for(const v of filter(x.states))if(['connected','subscribed'].includes(v.prior))up+=Math.min(v.duration,Math.max(0,v.at-cut));
+  const sequenceKnown=n>0&&rows.every(v=>v.gap!==null),gaps=sequenceKnown?rows.reduce((a,v)=>a+v.gap,0):null;
+  return {provider:p,instrument:i,priceBasis:x.basis,sessionActive:x.session!==null,marketState:x.market,state:x.state,quality,clockQuality:x.quality,lastValidAt:x.last,lastQuoteReceipt:x.lastQuoteReceipt??null,lastQuoteSource:x.lastQuoteSource??null,ageMs:age,sampleCount:n,observationMs:span,windowMs:c.windowMs,counts:{...x.counts},rolling:{invalid,outOfOrder:out,duplicate:dup,overflow,stale:rows.filter(v=>v.stale).length},uptime:duration>0?Math.min(1,up/duration):null,recoveredMs:x.recoveredAt===null?null:now-x.recoveredAt,completeness:sequenceKnown?n/(n+gaps):null,history:lastHistory,interArrival:stats(rows.map(v=>v.interval)),quoteAge:stats(rows.map(v=>v.age)),estimatedDelay:stats(rows.map(v=>v.delay)),normalization:stats(rows.map(v=>v.normalization)),spread:stats(rows.map(v=>v.spread)),queue:stats(deliver.map(v=>v.queue)),delivery:stats(deliver.map(v=>v.elapsed)),requestResponse:stats(req.filter(v=>v.type==='quote'&&v.ok).map(v=>v.elapsed)),historyDuration:stats(req.filter(v=>v.type==='history'&&v.ok).map(v=>v.elapsed)),startupMs:x.startupMs??null};
+ }
+ function startup(p,i,s,ms){const x=current(p,i,s);if(x&&validDuration(ms))x.startupMs=ms;}
+ return Object.freeze({open,close,state,issue,tick,delivery,request,startup,snapshot,all:()=>[...records.values()].map(x=>snapshot(x.provider,x.instrument)),size:()=>records.size,dispose(){disposed=true;records.clear();}});
+}
+const clamp=x=>Math.max(0,Math.min(100,x));
+function score(observation,eligible,configuration={},at=Date.now()){
+ const c=config(configuration),o=observation,reason=[];
+ if(eligible!==true)reason.push('ineligible');
+ if(!o)reason.push('no-observation');
+ else {if(o.quality!=='healthy')reason.push(o.quality);if(o.sampleCount<c.minSamples||o.observationMs<c.warmupMs)reason.push('insufficient-observation');if(o.recoveredMs!==null&&o.recoveredMs<c.recoveryMs)reason.push('recovery-qualification');}
+ const components={freshness:null,integrity:null,stability:null,completeness:null,history:null};
+ if(o){
+  // Arrival freshness is not network latency. Missing calibrated delay reduces coverage.
+  if(o.ageMs!==null&&o.clockQuality?.confidence==='estimated'&&o.estimatedDelay.median!==null)components.freshness=clamp(100*(1-Math.max(o.ageMs,o.estimatedDelay.median)/c.staleMs));
+  if(o.sampleCount>0)components.integrity=clamp(100*(1-(o.rolling.invalid+o.rolling.outOfOrder+o.rolling.overflow+o.rolling.stale)/Math.max(1,o.sampleCount+o.rolling.invalid+o.rolling.outOfOrder)));
+  if(o.uptime!==null)components.stability=clamp(100*o.uptime);
+  if(o.completeness!==null)components.completeness=clamp(o.completeness*100);
+  if(o.history?.available&&o.history.invalid===0&&o.history.duplicates===0&&o.history.coverage!==null)components.history=clamp(o.history.coverage*100);
+ }
+ if(components.integrity!==null&&components.integrity<c.minIntegrity)reason.push('integrity-threshold');
+ if(components.stability!==null&&components.stability<c.minStability)reason.push('stability-threshold');
+ const missing=Object.keys(components).filter(k=>components[k]===null),coverage=Object.keys(components).filter(k=>components[k]!==null).reduce((a,k)=>a+c.weights[k],0);
+ // Unknown components contribute no points, with no renormalization or perfect imputations.
+ const composite=o&&reason.length===0&&coverage>=c.minCoverage?Object.keys(components).reduce((a,k)=>a+(components[k]??0)*c.weights[k],0):null;
+ if(coverage+1e-9<c.minCoverage)reason.push('insufficient-coverage');
+ return {provider:o?.provider??null,instrument:o?.instrument??null,eligible:eligible===true,components,composite,coverage,confidence:composite===null?'insufficient':coverage>=.999999?'high':'partial',quality:o?.quality??'unknown',sampleCount:o?.sampleCount??0,observationMs:o?.observationMs??0,lastValidAt:o?.lastValidAt??null,missing,reasons:reason,at,version:c.version};
+}
+function sameContract(a,b){return !!a&&!!b&&['instrument','assetClass','marketType','contractType','currency','quoteBasis','historyBasis','precision','session'].every(k=>a[k]!=null&&a[k]===b[k]);}
+function createSelector({configuration={},clock=Date.now,mono=monoDefault,authorize=()=>false}={}){
+ const c=config(configuration),routes=new Map(),log=ring(c.maxDecisions);
+ function eligible(candidate,contract){try{return authorize(candidate)===true&&sameContract(candidate.contract,contract);}catch{return false;}}
+ function evaluate(contract,candidates){
+  if(!contract||typeof contract.instrument!=='string')throw fail('INVALID_CONTRACT');
+  const key=JSON.stringify(contract),now=mono();let route=routes.get(key);if(!route){if(routes.size>=c.maxRoutes)throw fail('ROUTE_LIMIT');route={provider:null,selectedAt:now,challenger:null,since:now,lastSwitch:null};routes.set(key,route);}
+  const suitable=candidates.filter(x=>eligible(x,contract));
+  const ranked=suitable.map(x=>({candidate:x,result:score(x.observation,true,c,clock())})).sort((a,b)=>(b.result.composite??-1)-(a.result.composite??-1)||a.candidate.provider.localeCompare(b.candidate.provider));
+  const incumbent=ranked.find(x=>x.candidate.provider===route.provider),best=ranked.find(x=>x.result.composite!==null);
+  let target=route.provider,reason='retain',proposed=false;
+  if(!incumbent){target=suitable.length===1?suitable[0].provider:best?.candidate.provider??null;reason=target?'initial-selection':'unavailable';}
+  else if(suitable.length===1){reason='only-eligible-source';}
+  else if(best&&best.candidate.provider!==route.provider&&best.result.composite>=(incumbent.result.composite??100)+c.minImprovement){
+   if(route.challenger!==best.candidate.provider){route.challenger=best.candidate.provider;route.since=now;}
+   if(now-route.since>=c.sustainMs&&now-route.selectedAt>=c.minRetentionMs&&(route.lastSwitch===null||now-route.lastSwitch>=c.cooldownMs)){target=best.candidate.provider;reason='sustained-improvement';proposed=true;}else reason='hysteresis';
+  }else{route.challenger=null;}
+  // Existing source loss is not an implicit cross-provider failover. Transition requires validated snapshot and explicit commit.
+  if(route.provider!==null&&target!==route.provider)proposed=true;
+  if(route.provider===null&&target!==null){route.provider=target;route.selectedAt=now;}
+  const decision={instrument:contract.instrument,previous:route.provider,selected:route.provider,candidate:target,proposed,reason,at:clock(),version:c.version,scores:candidates.map(x=>score(x.observation,eligible(x,contract),c,clock()))};log.push(decision);return decision;
+ }
+ function commit(contract,decision){const route=routes.get(JSON.stringify(contract));if(!route||!decision.proposed||decision.previous!==route.provider||decision.candidate===null)throw fail('OBSOLETE_TRANSITION');route.provider=decision.candidate;route.selectedAt=mono();route.lastSwitch=route.selectedAt;route.challenger=null;log.push({instrument:contract.instrument,selected:route.provider,previous:decision.previous,reason:'validated-transition',at:clock(),version:c.version});}
+ return Object.freeze({evaluate,commit,eligible,decisions:()=>log.values(),dispose(){routes.clear();log.clear();}});
+}
+// The router uses actual manager views. Multi-source transitions require a consumer-owned synchronous
+// snapshot replacement boundary; no mixed candle history or automatic outage failover.
+function createRouter({manager,candidatesFor,authorize,configuration={},clock=Date.now,mono=monoDefault}){
+ const c=config(configuration),selector=createSelector({configuration:c,clock,mono,authorize});const views=new Map(),active=new Set();let disposed=false;
+ function view(id){if(!views.has(id))views.set(id,manager.view(id));return views.get(id);}
+ function candidates(symbol){if(disposed)throw fail('DISPOSED');const rows=candidatesFor(symbol);if(!Array.isArray(rows)||rows.length>3)throw fail('INVALID_CANDIDATES');return rows;}
+ function choose(symbol){const rows=candidates(symbol),contract=rows[0]?.contract;if(!contract)throw fail('NO_ELIGIBLE_PROVIDER');const inputs=rows.map(x=>({...x,observation:manager.observation(x.provider,x.instrument)}));const d=selector.evaluate(contract,inputs),selected=rows.find(x=>x.provider===d.selected&&selector.eligible(x,contract));if(!selected)throw fail('NO_ELIGIBLE_PROVIDER');return {contract,rows,selected,decision:d};}
+ function source(symbol){return choose(symbol).selected;}
+ function assertQuote(q,x){if(q.provider!==x.provider||q.instrument!==x.instrument||q.priceBasis!==x.contract.quoteBasis)throw fail('SOURCE_MISMATCH');return q;}
+ function assertHistory(rows,x){if(!Array.isArray(rows)||!rows.length||rows.some(y=>y.provider!==x.provider||y.instrument!==x.instrument||y.priceBasis!==x.contract.historyBasis))throw fail('HISTORY_SOURCE_MISMATCH');return rows;}
+ async function latest(symbol,signal,options){const x=source(symbol);return assertQuote(await view(x.provider).latest(x.alias,signal,options),x);}
+ async function candles(symbol,resolution,count,signal){const x=source(symbol),rows=assertHistory(await view(x.provider).candles(x.alias,resolution,count,signal),x);if(source(symbol).provider!==x.provider)throw fail('OBSOLETE_HISTORY');return rows;}
+ async function subscribe(symbol,opts={}){
+  const initial=choose(symbol);let selected=initial.selected,closed=false,lastEval=-Infinity,busy=false,stopPromise;
+  const abort=new AbortController(),handles=new Map(),signal=AbortSignal.any([abort.signal,...(opts.signal?[opts.signal]:[])]);
+  async function stop(){if(stopPromise)return stopPromise;closed=true;abort.abort();opts.signal?.removeEventListener('abort',cancel);active.delete(stop);stopPromise=Promise.allSettled([...handles.values()].map(fn=>fn())).then(()=>{});return stopPromise;}
+  function cancel(){void stop();}opts.signal?.addEventListener('abort',cancel,{once:true});active.add(stop);
+  async function evaluate(){
+   if(closed||signal.aborted||busy||!opts.onTransition||mono()-lastEval<c.evaluateMs)return;lastEval=mono();busy=true;
+   try{const d=choose(symbol).decision;if(!d.proposed||d.candidate===null)return;const next=candidates(symbol).find(x=>x.provider===d.candidate);
+    if(!next||!handles.has(next.provider)||!selector.eligible(next,initial.contract)||!opts.resolution)return;
+    const rows=assertHistory(await view(next.provider).candles(next.alias,opts.resolution,opts.historyCount??50,signal),next);
+    if(closed||signal.aborted||!selector.eligible(next,initial.contract)||choose(symbol).decision.candidate!==next.provider)return;
+    // Synchronous acceptance is required: caller atomically resets history/indicator generation before source commit.
+    if(opts.onTransition({previous:selected.provider,provider:next.provider,instrument:symbol,resolution:opts.resolution,rows,decision:d})!==true)return;
+    selector.commit(initial.contract,d);const old=selected;selected=next;
+    const release=handles.get(old.provider);handles.delete(old.provider);if(release)await release();
+   }catch{/* retain old source when transition prerequisites fail */}finally{busy=false;}
+  }
+  async function start(x){const off=await view(x.provider).subscribe(x.alias,{...opts,signal,onTick:q=>{if(closed||signal.aborted||!selector.eligible(x,initial.contract))return;try{assertQuote(q,x);}catch{return;}if(x.provider===selected.provider)opts.onTick?.(q);if(initial.rows.length>1)void evaluate();},onCandle:row=>{if(!closed&&!signal.aborted&&x.provider===selected.provider&&selector.eligible(x,initial.contract)&&row.provider===x.provider&&row.instrument===x.instrument&&row.priceBasis===x.contract.historyBasis)opts.onCandle?.(row);},onStatus:v=>{if(!closed&&x.provider===selected.provider)opts.onStatus?.(v);},onResync:()=>x.provider===selected.provider?opts.onResync?.():undefined,onOverflow:e=>{if(x.provider===selected.provider)opts.onOverflow?.(e);}});if(closed||signal.aborted){await off();throw fail('CANCELLED');}handles.set(x.provider,off);}
+  try{
+   const selectedStart=start(selected);
+   const others=opts.onTransition?initial.rows.filter(x=>x.provider!==selected.provider&&selector.eligible(x,initial.contract)).map(x=>start(x).catch(()=>{})):[];
+   void Promise.allSettled(others);await selectedStart;return stop;
+  }catch(e){await stop();throw e;}
+ }
+ return Object.freeze({latest,candles,subscribe,retain:symbol=>{const x=source(symbol);return view(x.provider).retain(x.alias);},active:signal=>{const x=source(null);return view(x.provider).active(signal);},restBlockedUntil:()=>Math.max(0,...[...views.values()].map(v=>v.restBlockedUntil())),selection:symbol=>choose(symbol).decision,health:()=>manager.health(),observations:()=>manager.observations(),decisions:selector.decisions,async dispose(){if(disposed)return;disposed=true;await Promise.allSettled([...active].map(fn=>fn()));selector.dispose();await manager.dispose();}});
+}
+function createExistingBiquoteRouter(options={}){
+ const manager=globalThis.PSPParallelMarket.createExistingBiquoteManager(options);
+ // Provider-specific identity only: these are not cross-provider equivalence assertions.
+ const candidatesFor=symbol=>{const alias=symbol??'XAUUSD';globalThis.PSPBiquoteCore.symbolName(alias);const instrument='BIQUOTE:'+alias;return [{provider:'biquote',instrument,alias,contract:{instrument,assetClass:'provider-specific',marketType:'provider-specific',contractType:'provider-specific',currency:'provider-specific',quoteBasis:'midpoint-derived',historyBasis:'provider-ohlc',precision:'provider-specific',session:'provider-specific'}}];};
+ return createRouter({manager,candidatesFor,authorize:x=>x.provider==='biquote',clock:options.clock??Date.now});
+}
+Object.defineProperty(globalThis,'PSPProviderSelection',{value:Object.freeze({defaults,config,stats,timestampQuality,createMonitor,score,sameContract,createSelector,createRouter,createExistingBiquoteRouter}),configurable:false,writable:false});
 })();

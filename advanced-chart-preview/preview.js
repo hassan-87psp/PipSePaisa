@@ -3,7 +3,7 @@ const status=document.getElementById('status'),error=document.getElementById('er
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
 const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
-function createBiquoteFeed(options={}){return globalThis.PSPParallelMarket.createExistingBiquoteManager(options).view('biquote');}
+function createBiquoteFeed(options={}){return globalThis.PSPProviderSelection.createExistingBiquoteRouter(options);}
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
  const byTime=new Map(previous.map(c=>[c.openTime,c]));

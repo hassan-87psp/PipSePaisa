@@ -10,4 +10,4 @@ export function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
 }
 
 // Shared in-process manager for actual internal chart consumers; the direct adapter remains available for contract tests.
-export function createManagedBiquoteFeed(options={}){return globalThis.PSPParallelMarket.createExistingBiquoteManager({...options,automaticReconnect:true}).view('biquote');}
+export function createManagedBiquoteFeed(options={}){return globalThis.PSPProviderSelection.createExistingBiquoteRouter({...options,automaticReconnect:true});}
