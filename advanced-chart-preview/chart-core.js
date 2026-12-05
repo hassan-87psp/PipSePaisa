@@ -21,11 +21,13 @@ function chartPaneBounds(root,chart){
 function drawChartGeometry(ctx,rows,project,width,rectangleAlpha){
  function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
  for(const row of rows){
+  if(row.style?.hidden)continue;
   const [a,b]=row.points.map(p=>project(p));if(!a||(!b&&row.kind!=='horizontal'))continue;
-  ctx.strokeStyle=row.color;ctx.fillStyle=row.color;ctx.lineWidth=1.5;
+  ctx.strokeStyle=row.color;ctx.fillStyle=row.style?.fillColor||row.color;ctx.lineWidth=row.style?.borderWidth||1.5;
+  ctx.setLineDash?.(row.style?.borderStyle==='dashed'?[7,4]:row.style?.borderStyle==='dotted'?[2,3]:[]);
   if(row.kind==='horizontal')line(0,a.y,width,a.y);
   else if(row.kind==='trendline')line(a.x,a.y,b.x,b.y);
-  else if(row.kind==='rectangle'){ctx.globalAlpha=rectangleAlpha;ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.globalAlpha=1;ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);}
+  else if(row.kind==='rectangle'){const ext=row.style?.extension;const left=ext==='left'||ext==='both'?0:Math.min(a.x,b.x),right=ext==='right'||ext==='both'?width:Math.max(a.x,b.x),top=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);ctx.globalAlpha=row.style?.opacity??rectangleAlpha;ctx.fillRect(left,top,right-left,bottom-top);ctx.globalAlpha=1;ctx.strokeRect(left,top,right-left,bottom-top);if(row.style?.text){ctx.fillStyle=row.color;ctx.font='12px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(row.style.text,(left+right)/2,(top+bottom)/2);ctx.textAlign='start';}}
   else if(row.kind==='fibonacci'){for(const n of [0,.236,.382,.5,.618,.786,1]){const p=row.points[0],q=project({time:p.time,price:p.price+(row.points[1].price-p.price)*n});if(q){line(Math.min(a.x,b.x),q.y,Math.max(a.x,b.x),q.y);ctx.font='11px sans-serif';ctx.fillText(n.toFixed(3),Math.min(a.x,b.x)+4,q.y-3);}}}
  }
 }
