@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('advanced-chart-preview/preview.js','utf8');
 const a=source.indexOf('const {intervals,durations,historyCaps,'),b=source.indexOf('// Controllable chart adapter.',a);
-const {createBiquoteFeed,retryDelayMs}=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+'\n'+source.slice(a,b)+';({createBiquoteFeed,retryDelayMs})',{Date,URLSearchParams,AbortSignal,fetch});
+const {createBiquoteFeed,retryDelayMs}=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+'\n'+source.slice(a,b)+';({createBiquoteFeed,retryDelayMs})',{Date,URLSearchParams,AbortController,AbortSignal,fetch});
 test('honors seconds and HTTP-date Retry-After, falls back if header not exposed',()=>{
  const now=Date.parse('2026-12-04T12:00:00Z');
  assert.equal(retryDelayMs('7',429,now),7000);
