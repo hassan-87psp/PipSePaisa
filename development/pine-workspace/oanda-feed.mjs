@@ -77,17 +77,17 @@ export function createOandaFixtureAdapter({env,fetcher,clock=Date.now}={}){
  function contextFor(symbol,resolution){
   if(!Object.hasOwn(symbols,symbol))throw Error('Unsupported OANDA symbol');
   if(resolution!=null&&!Object.hasOwn(supported,resolution))throw Error('Unsupported OANDA normalized timeframe: verified session alignment required');
-  return {provider:'oanda',providerSymbol:symbol,instrument:symbol,assetClass:symbol==='OANDA:XAUUSD'?'metal-cfd':'forex',resolution,priceBasis:'midpoint',sourceProvenance:'oanda-v20-fixture'};
+  return {provider:'oanda',providerSymbol:symbols[symbol],instrument:symbol,assetClass:symbol==='OANDA:XAUUSD'?'metal-cfd':'forex',resolution,priceBasis:'midpoint',sourceProvenance:'oanda-v20-fixture'};
  }
  const driver={
   async candles(symbol,resolution,count,signal){
    const response=await source.candles(symbol,resolution,count,signal),width=supported[resolution];
-   return response.rows.map(c=>({...c,closeTime:c.openTime+width-1,isOpen:!c.complete,tickVolume:c.volume,actualVolume:null,volumeType:'tick',priceBasis:'midpoint',source:'oanda-v20-fixture'}));
+   return response.rows.map(c=>({...c,symbol:symbols[symbol],closeTime:c.openTime+width-1,isOpen:!c.complete,tickVolume:c.volume,actualVolume:null,volumeType:'tick',priceBasis:'midpoint',source:'oanda-v20-fixture'}));
   },
   async subscribe(symbol,{signal,onTick,onStatus}){
    const abort=new AbortController(),combined=AbortSignal.any([signal,abort.signal]);
    const it=source.prices(symbol,combined);let stopped=false;
-   const task=(async()=>{try{for await(const p of it){if(stopped||combined.aborted)break;if(p.type==='heartbeat')continue;onTick({symbol,originalTimestamp:p.originalTimestamp,bid:p.bid,ask:p.ask,marketState:p.marketState,priceProvenance:'oanda-account-quote',source:'oanda-v20-fixture'});}}catch{if(!combined.aborted)onStatus('error');}finally{if(!combined.aborted)onStatus('disconnected');}})();
+   const task=(async()=>{try{for await(const p of it){if(stopped||combined.aborted)break;if(p.type==='heartbeat')continue;onTick({symbol:p.providerSymbol,originalTimestamp:p.originalTimestamp,bid:p.bid,ask:p.ask,marketState:p.marketState,priceProvenance:'oanda-account-quote',source:'oanda-v20-fixture'});}}catch{if(!combined.aborted)onStatus('error');}finally{if(!combined.aborted)onStatus('disconnected');}})();
    onStatus('connected');
    return async()=>{if(stopped)return;stopped=true;abort.abort();await it.return().catch(()=>{});await task;};
   }

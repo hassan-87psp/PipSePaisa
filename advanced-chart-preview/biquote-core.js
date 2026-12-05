@@ -237,7 +237,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  function set(next){if(state!==next)state=checkState(state,next);}
  function alive(){if(disposed)throw fail('DISPOSED');}
  function support(cap){alive();if(!caps[cap])throw fail('UNSUPPORTED_CAPABILITY','Unsupported capability: '+cap);}
- function context(symbol,resolution){const ctx=contextFor(symbol,resolution);if(!ctx||ctx.provider!==id||ctx.providerSymbol!==symbol)throw fail('INVALID_IDENTITY');return ctx;}
+ function context(symbol,resolution){const ctx=contextFor(symbol,resolution);if(!ctx||ctx.provider!==id||ctx.providerSymbol!==symbol&&ctx.instrument!==symbol)throw fail('INVALID_IDENTITY');identity(ctx);return ctx;}
  function report(e){const code=classify(e);if(code==='cancelled'||disposed)return;lastError=code;if(state==='authentication-required')return;set(code==='timeout'?'degraded':code);}
  async function request(cap,signal,fn){
   support(cap);if(state==='authentication-required')throw fail('AUTHENTICATION_REQUIRED');
@@ -269,7 +269,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   const valid=()=>!disposed&&generation===epoch&&!rec.abort.signal.aborted&&subscriptions.get(key)===rec;
   const stop=()=>stopRecord(rec);rec.externalAbort=()=>{void stop();};signal?.addEventListener('abort',rec.externalAbort,{once:true});
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
-  const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&state==='disconnected')set('connecting');set(next);}onStatus(v);};
+  const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&['disconnected','unavailable'].includes(state))set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
    const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{const tick=normalizeEvent(raw,ctx,{receivedAt:clock()});const result=rec.window.accept(tick);if(result!=='accepted'){dropped++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,ctx,{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;

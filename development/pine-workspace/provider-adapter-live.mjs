@@ -11,6 +11,7 @@ try{
   results.push({symbol,marketState:q.marketState,listedActive:catalogue.some(x=>x.symbol===symbol),bars:rows.length,quote:'validated',timestamp:'explicit UTC',priceBasis:q.priceBasis,volumeTypes:[...new Set(rows.map(c=>c.volumeType))]});
  }
  console.log('NORMALIZED LIVE ACCEPTANCE '+JSON.stringify(results));
+ const timeframes=[];for(const symbol of ['XAUUSD','BTCUSD'])for(const resolution of ['1','5','15','30','60','240','D']){const rows=await feed.candles(symbol,resolution,3,AbortSignal.timeout(15000));assert.ok(rows.length);assert.ok(rows.every(c=>c.provider==='biquote'&&c.providerSymbol===symbol&&c.resolution===resolution&&c.closeTime>=c.openTime));timeframes.push(symbol+':'+resolution);}console.log('NORMALIZED TIMEFRAMES '+JSON.stringify(timeframes));
  const open=results.find(x=>['BTCUSD','ETHUSD'].includes(x.symbol)&&x.marketState==='open');assert.ok(open,'No open supported crypto for live streaming');let count=0,first=null,distinct=false;const off=await feed.subscribe(open.symbol,{onTick(q){assert.equal(q.instrument,'BIQUOTE:'+open.symbol);if(first===null)first=q.mid;else if(q.mid!==first)distinct=true;count++;}});
  await new Promise(r=>setTimeout(r,15000));await off();assert.ok(count>=2&&distinct,'Actual changing crypto ticks not demonstrated');console.log('NORMALIZED STREAM '+JSON.stringify({symbol:open.symbol,count,distinctMovement:distinct,health:feed.health()}));
 }finally{await feed.dispose();}
