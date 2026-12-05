@@ -20,7 +20,17 @@ export const providerDefinitions=[
       "EURUSD": "EURUSD",
       "GBPUSD": "GBPUSD",
       "USDJPY": "USDJPY",
-      "BTCUSD": "BTCUSD"
+      "BTCUSD": "BTCUSD",
+      "AUDUSD": "AUDUSD",
+      "USDCAD": "USDCAD",
+      "USDCHF": "USDCHF",
+      "NZDUSD": "NZDUSD",
+      "EURGBP": "EURGBP",
+      "USDTRY": "USDTRY",
+      "US30": "US30",
+      "US500": "US500",
+      "USOIL": "USOIL",
+      "ETHUSD": "ETHUSD"
     },
     "transports": [
       "rest",
@@ -39,7 +49,14 @@ export const providerDefinitions=[
       "deposit": 0,
       "tradingVolume": 0,
       "ongoing": true,
-      "trialOnly": false
+      "trialOnly": false,
+      "annual": 0,
+      "mandatoryUpgrade": 0,
+      "commercialLicense": 0,
+      "historyPackage": 0,
+      "streamPackage": 0,
+      "mandatoryConversion": 0,
+      "additionalInfrastructure": 0
     },
     "limits": {
       "requestsPerMinute": 15000,
@@ -139,9 +156,30 @@ export const providerDefinitions=[
     "coverageStatus": {
       "gold": "existing XAUUSD broker/provider indicative quote; prior live/historical evidence",
       "forex": "existing verified six-symbol matrix and historical catalogue",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Provider symbols only; recently quoted catalogue membership does not certify historical entitlement or currently open market. NAS100 not in current snapshot; no guessed aliases.",
+      "probe": {
+        "at": "2026-12-05T10:48:11Z",
+        "activeCount": 427,
+        "recentCount": 732,
+        "requests": 10,
+        "closed": [
+          "XAUUSD",
+          "EURUSD"
+        ],
+        "open": [
+          "BTCUSD",
+          "ETHUSD"
+        ],
+        "history": [
+          "XAUUSD",
+          "EURUSD",
+          "BTCUSD"
+        ],
+        "unknownSymbolHttp": 404,
+        "quotaHeader": null
+      }
     },
-    "probeStatus": "prior-live-verified",
+    "probeStatus": "verified-2026-12-05",
     "accessConditions": {
       "dataOnly": true,
       "sandbox": null,
@@ -149,6 +187,13 @@ export const providerDefinitions=[
       "delay": "indicative, potentially delayed",
       "historicalDepth": "varies per instrument",
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://api.biquote.io/terms.html",
+    "probeEvidence": "https://github.com/hassan-87psp/PipSePaisa/actions/runs/47511208207",
+    "restrictedConfiguration": {
+      "credentialRefs": [],
+      "serverOnly": false,
+      "credentialValuesStored": false
     }
   },
   {
@@ -160,9 +205,13 @@ export const providerDefinitions=[
     "verifiedAt": "2026-12-05",
     "reviewBy": "2027-01-04",
     "assetClasses": [
-      "forex"
+      "forex",
+      "spot-bullion"
     ],
-    "instruments": {},
+    "instruments": {
+      "SPOT:LMAX:XAUUSD": "XAU/USD",
+      "SPOT:LMAX:XAGUSD": "XAG/USD"
+    },
     "transports": [
       "fix",
       "itch",
@@ -183,7 +232,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": false,
-      "trialOnly": false
+      "trialOnly": false,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -241,17 +297,19 @@ export const providerDefinitions=[
     "activation": "disabled",
     "permissionEvidence": null,
     "contact": "https://www.lmax.com/exchange/market-data-access/",
-    "notes": "2025-03-01 standard top-of-book FIX data USD800/month; some venue connection fees USD500; SG1 connection free is not free data. Trading client free TOB requires USD250m/month qualifying traded volume. Contact for current quote and license. Gold exact instrument, data-only access eligibility and other rights unknown. Institutional contact institutionalsales@lmax.com (official fee schedule). PDF text retrieved; screenshot service could not render this PDF.",
+    "notes": "2025-03-01 standard top-of-book FIX data USD800/month; some venue connection fees USD500; SG1 connection free is not free data. Trading client free TOB requires USD250m/month qualifying traded volume. Contact for current quote and license. Gold exact instrument, data-only access eligibility and other rights unknown. Institutional contact institutionalsales@lmax.com (official fee schedule). PDF text retrieved; screenshot service could not render this PDF. Official bullion specifications document spot gold and silver, separately identified from broker CFDs. No data-only zero-cost permission granted.",
     "sources": [
       "https://www.lmax.com",
       "https://www.lmax.com/connectivity-guide/",
       "https://www.lmax.com/documents/LMAXExchange-Market-Data-Fees-2025.pdf",
-      "https://www.lmax.com/exchange/market-data-access/"
+      "https://www.lmax.com/exchange/market-data-access/",
+      "https://www.lmax.com/documents/LMAXExchange-Contract-Specifications-Spot-Bullion.pdf"
     ],
     "coverageStatus": {
-      "gold": "unknown",
+      "gold": "documented separate institutional spot bullion, not interchangeable with broker CFD",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.lmax.com/documents/LMAXExchange-Contract-Specifications-Spot-Bullion.pdf"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
@@ -261,6 +319,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.lmax.com/documents/LMAXExchange-Market-Data-Fees-2025.pdf",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "LMAX_MARKET_DATA_CREDENTIAL"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -296,7 +362,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -377,6 +450,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.fxcm.com/pro/market-data/fx-price-feed/",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "FXCM_MARKET_DATA_CREDENTIAL"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -411,7 +492,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -492,6 +580,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.dukascopy.com/swiss/english/about/faq/",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "DUKASCOPY_AUTH_REFERENCE"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -525,7 +621,14 @@ export const providerDefinitions=[
       "deposit": 50000,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -606,6 +709,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.swissquote.com/en-ch/private/trade/platforms/forex-cfds/fix-api",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "SWISSQUOTE_FIX_CREDENTIAL"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -635,7 +746,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -714,6 +832,12 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.exness.com/contact/",
+    "restrictedConfiguration": {
+      "credentialRefs": [],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -759,7 +883,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": 7200,
@@ -840,6 +971,15 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.oanda.com/us-en/legal/",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "OANDA_API_TOKEN",
+        "OANDA_ACCOUNT_ID"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -875,7 +1015,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": true,
-      "trialOnly": false
+      "trialOnly": false,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": 8,
@@ -953,6 +1100,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://twelvedata.com/pricing",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "TWELVE_DATA_API_KEY"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -988,7 +1143,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": true,
-      "trialOnly": false
+      "trialOnly": false,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1066,6 +1228,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://api.finnhub.io/pricing-forex-api",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "FINNHUB_API_KEY"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1095,18 +1265,26 @@ export const providerDefinitions=[
       "serverOnly": true
     },
     "cost": {
-      "monthly": null,
-      "currency": null,
+      "monthly": 0,
+      "currency": "USD",
       "deposit": null,
       "tradingVolume": null,
-      "ongoing": null,
-      "trialOnly": null
+      "ongoing": true,
+      "trialOnly": false,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
       "connections": null,
       "subscriptions": null,
-      "historicalBars": null
+      "historicalBars": null,
+      "requestsPerDay": 25
     },
     "permissions": {
       "display": {
@@ -1158,11 +1336,12 @@ export const providerDefinitions=[
     "activation": "disabled",
     "permissionEvidence": null,
     "contact": "https://www.alphavantage.co/terms_of_service/",
-    "notes": "Standard license personal/noncommercial unless written agreement; commercial contact premium@alphavantage.co. Forex REST history documented; live spot gold entitlement and free quota unknown.",
+    "notes": "Standard license personal/noncommercial unless written agreement; commercial contact premium@alphavantage.co. Forex REST history documented; live spot gold entitlement and free quota unknown. Official support advertises free keys at 25 API requests/day and possible verified educational/open-source exceptions; commercial use still requires written agreement. No claim PSP qualifies.",
     "sources": [
       "https://www.alphavantage.co",
       "https://www.alphavantage.co/documentation/",
-      "https://www.alphavantage.co/terms_of_service/"
+      "https://www.alphavantage.co/terms_of_service/",
+      "https://www.alphavantage.co/support/"
     ],
     "coverageStatus": {
       "gold": "unknown",
@@ -1177,6 +1356,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.alphavantage.co/terms_of_service/",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "ALPHA_VANTAGE_API_KEY"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1209,7 +1396,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": true,
-      "trialOnly": false
+      "trialOnly": false,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1287,6 +1481,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://marketstack.com/pricing",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "MARKETSTACK_API_KEY"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1319,7 +1521,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1397,6 +1606,14 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://site.financialmodelingprep.com/terms-of-service",
+    "restrictedConfiguration": {
+      "credentialRefs": [
+        "FMP_API_KEY"
+      ],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1426,7 +1643,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1503,6 +1727,12 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apiforydn/index.html",
+    "restrictedConfiguration": {
+      "credentialRefs": [],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1529,7 +1759,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1606,6 +1843,12 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://stooq.com/",
+    "restrictedConfiguration": {
+      "credentialRefs": [],
+      "serverOnly": true,
+      "credentialValuesStored": false
     }
   },
   {
@@ -1641,7 +1884,14 @@ export const providerDefinitions=[
       "deposit": null,
       "tradingVolume": null,
       "ongoing": null,
-      "trialOnly": null
+      "trialOnly": null,
+      "annual": null,
+      "mandatoryUpgrade": null,
+      "commercialLicense": null,
+      "historyPackage": null,
+      "streamPackage": null,
+      "mandatoryConversion": null,
+      "additionalInfrastructure": null
     },
     "limits": {
       "requestsPerMinute": null,
@@ -1718,6 +1968,12 @@ export const providerDefinitions=[
       "delay": null,
       "historicalDepth": null,
       "freeQuotaSufficient": null
+    },
+    "costEvidence": "https://www.coinbase.com/legal/market_data",
+    "restrictedConfiguration": {
+      "credentialRefs": [],
+      "serverOnly": false,
+      "credentialValuesStored": false
     }
   }
 ];
