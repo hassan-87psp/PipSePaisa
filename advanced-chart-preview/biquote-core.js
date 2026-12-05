@@ -45,9 +45,9 @@ function normalizeHistory(raw,interval,now){
 // Mid-price candle aggregation, no synthetic bars across gaps.
 function applyTick(previous,tick,resolution){
  const interval=timeframe(resolution),width=durations[interval],openTime=Math.floor(tick.time/width)*width;
- if(previous&&(openTime<previous.openTime||(openTime===previous.openTime&&!previous.isOpen)))return previous;
- if(!previous||openTime>previous.openTime)return {openTime,closeTime:openTime+width-1,open:tick.mid,high:tick.mid,low:tick.mid,close:tick.mid,volume:1,isOpen:true,partial:true};
- return {...previous,high:Math.max(previous.high,tick.mid),low:Math.min(previous.low,tick.mid),close:tick.mid,volume:previous.volume+1,isOpen:true,partial:true};
+ if(previous&&(openTime<previous.openTime||(openTime===previous.openTime&&!previous.isOpen)||previous.provider&&tick.provider&&previous.provider!==tick.provider||previous.instrument&&tick.instrument&&previous.instrument!==tick.instrument))return previous;
+ if(!previous||openTime>previous.openTime)return {openTime,closeTime:openTime+width-1,open:tick.mid,high:tick.mid,low:tick.mid,close:tick.mid,volume:1,isOpen:true,partial:true,...(tick.provider?{provider:tick.provider,instrument:tick.instrument,providerSymbol:tick.providerSymbol,symbol:tick.symbol,resolution,timeframe:globalThis.PSPMarketData.TF[resolution],priceBasis:'midpoint-derived',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:'local-midpoint-observations',completion:'open'}:{})};
+ return {...previous,high:Math.max(previous.high,tick.mid),low:Math.min(previous.low,tick.mid),close:tick.mid,volume:previous.volume+1,isOpen:true,partial:true,...(tick.provider?{priceBasis:previous.priceBasis==='provider-ohlc'?'unknown':'midpoint-derived',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:previous.priceBasis==='provider-ohlc'?'provider-bar-with-local-midpoint-updates':'local-midpoint-observations',completion:'open'}:{})};
 }
 
 
@@ -186,7 +186,7 @@ function normalizeEvent(raw,context,{receivedAt=Date.now(),futureToleranceMs=100
  if(seq!==null&&!(Number.isSafeInteger(seq)&&seq>=0)&&!(typeof seq==='string'&&/^[A-Za-z0-9._:-]{1,80}$/.test(seq)))throw fail('INVALID_SEQUENCE');
  const precision=raw.precision??null,minimumTick=numeric(raw.minimumTick,{positive:true});
  if(precision!==null&&(!Number.isInteger(precision)||precision<0||precision>18))throw fail('INVALID_PRECISION');
- return {...id,symbol:id.providerSymbol,time:t,originalTimestamp:raw.originalTimestamp,providerTimestamp:raw.providerTimestamp??null,receivedAt,sequence:seq,marketState:state,bid,ask,mid,lastTraded:last,reportedLast,precision,minimumTick,priceBasis:mid!==null?'midpoint-derived':last!==null?'last-traded':'indicative',priceProvenance:raw.priceProvenance??'provider-quote',timestampProvenance:raw.timestampProvenance??'provider-timestamp',source:raw.source??null,stale:raw.stale===true,quoteAgeSeconds:raw.quoteAgeSeconds??null,qualityFlags:[...(raw.stale===true?['stale']:[]),...(state===null?['market-state-unknown']:[])]};
+ return {...id,assetClass:id.assetClass??(typeof raw.assetType==='string'?raw.assetType:null),symbol:id.providerSymbol,time:t,originalTimestamp:raw.originalTimestamp,providerTimestamp:raw.providerTimestamp??null,receivedAt,sequence:seq,marketState:state,bid,ask,mid,lastTraded:last,reportedLast,precision,minimumTick,priceBasis:mid!==null?'midpoint-derived':last!==null?'last-traded':'indicative',priceProvenance:raw.priceProvenance??'provider-quote',timestampProvenance:raw.timestampProvenance??'provider-timestamp',source:raw.source??null,stale:raw.stale===true,quoteAgeSeconds:raw.quoteAgeSeconds??null,qualityFlags:[...(raw.stale===true?['stale']:[]),...(state===null?['market-state-unknown']:[])]};
 }
 function candle(raw,context,{now=Date.now(),alignment='utc',futureToleranceMs=10000}={}){
  const id=identity(context),tf=TF[context.resolution]??context.resolution;
@@ -242,34 +242,39 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  async function request(cap,signal,fn){
   support(cap);if(state==='authentication-required')throw fail('AUTHENTICATION_REQUIRED');
   if(signal?.aborted)throw fail('CANCELLED','Cancelled');if(inflight>=maxRequests)throw fail('REQUEST_BUDGET');
-  const generation=epoch,abort=AbortSignal.any([scopeAbort.signal,AbortSignal.timeout(requestTimeoutMs),...(signal?[signal]:[])]);inflight++;
-  let cancel;
+  const generation=epoch,deadline=AbortSignal.timeout(requestTimeoutMs),abort=AbortSignal.any([scopeAbort.signal,deadline,...(signal?[signal]:[])]);inflight++;
+  let cancel,work;
   try{
-   const cancelled=new Promise((_,reject)=>{cancel=()=>reject(fail('CANCELLED','Cancelled'));abort.addEventListener('abort',cancel,{once:true});if(abort.aborted)cancel();});
-   const result=await Promise.race([Promise.resolve().then(()=>{if(abort.aborted)throw fail('CANCELLED','Cancelled');return fn(abort);}),cancelled]);
+   const cancelled=new Promise((_,reject)=>{cancel=()=>reject(deadline.aborted&&!scopeAbort.signal.aborted&&!signal?.aborted?fail('TIMEOUT','Request timeout'):fail('CANCELLED','Cancelled'));abort.addEventListener('abort',cancel,{once:true});if(abort.aborted)cancel();});
+   work=Promise.resolve().then(()=>{if(abort.aborted)throw fail('CANCELLED','Cancelled');return fn(abort);});
+   const result=await Promise.race([work,cancelled]);
    if(disposed||epoch!==generation||abort.aborted)throw fail('CANCELLED','Cancelled');return result;
-  }catch(e){if(epoch===generation)report(e);throw e;}finally{abort.removeEventListener('abort',cancel);inflight--;}
+  }catch(e){if(epoch===generation)report(e);throw e;}finally{abort.removeEventListener('abort',cancel);if(work)void work.then(()=>inflight--,()=>inflight--);else inflight--;}
  }
  async function latest(symbol,signal,options){const ctx=context(symbol);return request('quote',signal,async s=>{const raw=await driver.latest(symbol,s,options);const value=normalizeEvent(raw,ctx,{receivedAt:clock()});received=value.receivedAt;return value;});}
  async function candles(symbol,resolution,count,signal){const ctx=context(symbol,resolution);if(!TF[resolution]||!ctx.resolution)throw fail('UNSUPPORTED_CAPABILITY','Unsupported timeframe');return request('history',signal,async s=>history(await driver.candles(symbol,resolution,count,s),ctx,{now:clock()}).rows);}
  async function active(signal){return request('catalogue',signal,async s=>(await driver.active(s)).map(row=>({...row,...context(row.symbol)})));}
  async function marketStatus(symbol,signal){support('marketStatus');return (await latest(symbol,signal)).marketState;}
  function connect(){alive();if(state==='authentication-required')return Promise.reject(fail('AUTHENTICATION_REQUIRED'));if(state==='disconnected'||state==='unavailable'||state==='degraded'||state==='rate-limited')set('connecting');return Promise.resolve();}
- async function stopRecord(rec){if(rec.stopPromise)return rec.stopPromise;rec.abort.abort();rec.window.clear();subscriptions.delete(rec.key);rec.stopPromise=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{if(rec.external)rec.external.removeEventListener('abort',rec.externalAbort);if(!disposed&&!subscriptions.size&&state!=='authentication-required')set('disconnected');});return rec.stopPromise;}
+ async function stopRecord(rec){if(rec.stopPromise)return rec.stopPromise;rec.abort.abort();rec.window.clear();rec.stopPromise=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{subscriptions.delete(rec.key);if(rec.external)rec.external.removeEventListener('abort',rec.externalAbort);if(!disposed&&!subscriptions.size&&state!=='authentication-required'&&state!=='rate-limited'&&state!=='unavailable')set('disconnected');});return rec.stopPromise;}
  async function subscribe(symbol,{resolution,onTick=()=>{},onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}={}){
   support('stream');const ctx=context(symbol,resolution);if(signal?.aborted)throw fail('CANCELLED','Cancelled');
+  if(state==='authentication-required')throw fail('AUTHENTICATION_REQUIRED');
+  // Wait for prior cancellation cleanup before reusing the connection slot.
+  const closing=[...subscriptions.values()].filter(x=>x.stopPromise);if(closing.length)await Promise.all(closing.map(x=>x.stopPromise));
+  alive();if(signal?.aborted)throw fail('CANCELLED','Cancelled');
   if(subscriptions.size>=maxSubscriptions)throw fail('SUBSCRIPTION_LIMIT');
-  await connect();alive();if(signal?.aborted)throw fail('CANCELLED','Cancelled');if(subscriptions.size>=maxSubscriptions)throw fail('SUBSCRIPTION_LIMIT');
+  void connect();alive();if(signal?.aborted)throw fail('CANCELLED','Cancelled');if(subscriptions.size>=maxSubscriptions)throw fail('SUBSCRIPTION_LIMIT');
   const generation=epoch,key=Symbol(),rec={key,abort:new AbortController(),window:createEventWindow(),external:signal,stop:null,start:null,stopPromise:null};subscriptions.set(key,rec);
   const valid=()=>!disposed&&generation===epoch&&!rec.abort.signal.aborted&&subscriptions.get(key)===rec;
   const stop=()=>stopRecord(rec);rec.externalAbort=()=>{void stop();};signal?.addEventListener('abort',rec.externalAbort,{once:true});
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
-  const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required')set(next);onStatus(v);};
+  const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&state==='disconnected')set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
    const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{const tick=normalizeEvent(raw,ctx,{receivedAt:clock()});const result=rec.window.accept(tick);if(result!=='accepted'){dropped++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,ctx,{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;
   })();
-  try{await rec.start;if(!valid())throw fail('CANCELLED','Cancelled');if(state==='connecting')set('connected');return stop;}
+  try{await rec.start;if(!valid())throw fail('CANCELLED','Cancelled');if(state==='connecting'||state==='degraded'||state==='rate-limited')set('connected');return stop;}
   catch(e){if(valid())report(e);await stop();throw e;}
  }
  function disconnect(){const task=async()=>{epoch++;scopeAbort.abort();scopeAbort=new AbortController();await Promise.all([...subscriptions.values()].map(stopRecord));if(!disposed)set('disconnected');};serial=serial.then(task,task);return serial;}
