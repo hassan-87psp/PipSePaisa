@@ -10,7 +10,7 @@ function fixture(){
  const settle=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  async function advance(ms){const end=clock+ms;while(true){const next=[...timers.entries()].filter(([,v])=>v.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;const [id,v]=next;clock=v.at;if(v.repeat)v.at+=v.ms;else timers.delete(id);v.fn();await settle();}clock=end;await settle();}
  const feed={candles:async()=>[{openTime:Math.floor(clock/60000)*60000,open:3700,high:3700,low:3700,close:3700,volume:1,isOpen:true}],latest:async()=>{throw Error('fixture REST offline');},subscribe:async(symbol,handlers)=>{const a={symbol,handlers,stopped:false};attempts.push(a);return async()=>{a.stopped=true;};}};
- const controller=createLiveChartController({feed,chart:{setCandles(){},updateCandle(){}},now:()=>clock,onStatus:x=>states.push(x.state),onQuote:x=>quotes.push(x),retryBaseMs:100,silentMs:10000});
+ const controller=createLiveChartController({feed,chart:{setCandles(){},updateCandle(){}},now:()=>clock,onStatus:x=>states.push(x.state),onQuote:x=>quotes.push(x),retryBaseMs:100,silentMs:10000,random:()=>0.5});
  const emit=(a,mid)=>a.handlers.onTick({symbol:a.symbol,time:clock,mid,marketState:'open',stale:false,quoteAgeSeconds:null});
  return {controller,feed,attempts,states,quotes,settle,advance,emit};
 }
@@ -42,3 +42,5 @@ test('REST network errors back off and closed market is not presented as live',a
  await f.advance(20000);assert.equal(calls,3);assert.equal(f.states.at(-1),'market-closed');
  await f.controller.dispose();
 });
+
+test('retry burst is bounded, online resume reopens budget and disposal cancels timers',async()=>{const f=fixture();let failures=0;f.feed.subscribe=async()=>{failures++;throw Error('start failed');};await f.controller.open('XAUUSD','1');await f.advance(60000);assert.equal(failures,5);f.controller.resume();await f.settle();assert.equal(failures,6);await f.controller.dispose();await f.advance(60000);assert.equal(failures,6);});
