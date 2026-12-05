@@ -40,7 +40,7 @@ export function createPineChart(root){
         if(plot.kind==='tables'){tables.push(...plot.tables);continue;}
         if(plot.kind==='candle-colors'){for(const c of plot.colors)colors.set(c.time,c.color);continue;}
         if(plot.kind==='markers'){signals.push(...plot.markers);continue;}
-        const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||plot.color||palette[i%palette.length],lineWidth:settings.lineWidth||2,priceLineVisible:false});
+        const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||plot.color||palette[i%palette.length],lineWidth:settings.lineWidth||plot.lineWidth||2,priceLineVisible:false});
         series.push(line);line.setData(plot.points.map(p=>p.value==null?{time:p.time}:{time:p.time,value:p.value,...(settings.lineColor?{color:settings.lineColor}:p.color?{color:p.color}:{})}));
       }
       if(objects.length||bands.length)graphicsLayer=graphics.add(objects,bands);

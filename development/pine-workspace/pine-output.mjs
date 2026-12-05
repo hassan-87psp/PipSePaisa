@@ -60,7 +60,7 @@ export function validatePineOutput(output,candles){
   if(!Array.isArray(p.points)||p.points.length>candles.length)fail();
   const points=p.points.map(v=>{if(!times.has(v.time))fail();return v.value==null?{time:v.time,value:null}:{time:v.time,value:num(v.value),...(v.color?{color:color(v.color,'#2962ff')}:{})};});
   if(points.some((v,i)=>i&&v.time<=points[i-1].time))fail();
-  return {title,points,...(p.color?{color:color(p.color,'#2962ff')}:{})};
+  return {title,points,...(p.color?{color:color(p.color,'#2962ff')}:{}),...(p.lineWidth!==undefined?{lineWidth:enumValue(p.lineWidth,[1,2,3,4])}:{})};
  });
 }
 export function normalizePineOutput(plots,candles){
@@ -107,7 +107,7 @@ export function normalizePineOutput(plots,candles){
   }
   if(style&&!['style_line','style_linebr','line'].includes(style))throw Error('Unsupported Pine plot style: '+style);
   if(!data.some(x=>Number.isFinite(x.value)))continue;
-  result.push({title,points:data.map(x=>({time:Math.floor(x.time/1000),value:Number.isFinite(x.value)?x.value:null,...(x.options?.color?{color:color(x.options.color,'#2962ff')}:{})})),color:color(data.find(x=>Number.isFinite(x.value))?.options?.color,'#2962ff')});
+  result.push({title,points:data.map(x=>({time:Math.floor(x.time/1000),value:Number.isFinite(x.value)?x.value:null,...(x.options?.color?{color:color(x.options.color,'#2962ff')}:{})})),color:color(data.find(x=>Number.isFinite(x.value))?.options?.color,'#2962ff'),...(p.options?.linewidth!==undefined?{lineWidth:p.options.linewidth}:{})});
  }
  return validatePineOutput(result,candles);
 }

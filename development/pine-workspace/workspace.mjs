@@ -22,6 +22,16 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
     guard(request);if(await store.identity()!==uid){dispose();throw new Error('Account changed.');}
     guard(request);owner=uid;scripts=new Map(records.map(row=>[row.id,row]));return records;
   }
+  async function validateDraft(draft,candles){
+    ensure();const request=epoch;await checkOwner();guard(request);
+    if(typeof draft.source!=='string'||new TextEncoder().encode(draft.source).length>262144)throw Error('Invalid Pine source');
+    if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw Error('Invalid candle window');
+    const snapshot=prepareSnapshot?await prepareSnapshot({source:draft.source,candles,inputOverrides:draft.input_overrides||{}}):undefined;
+    guard(request);await checkOwner();guard(request);
+    const result=await runtime.run({source:draft.source,candles,inputOverrides:draft.input_overrides||{},...(snapshot?{snapshot}:{})});
+    guard(request);await checkOwner();guard(request);
+    return validatePineOutput(result,candles);
+  }
   async function save(draft,{candles,activate=false}={}){
     ensure();const request=epoch;
     if(draft.id&&!scripts.has(draft.id))throw new Error('Indicator not found in your workspace.');
@@ -124,5 +134,5 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
     for(const id of scripts.keys())bump(id);
   }
   function dispose(){if(disposed)return;disposed=true;epoch++;for(const id of layers.keys())clearLayer(id);scripts.clear();revisions.clear();fingerprints.clear();running.clear();mutations.clear();owner=null;runtime?.dispose?.();}
-  return {load,save,duplicate,addToChart,restore,remove,hide,chartChanged,dispose};
+  return {load,save,validateDraft,duplicate,addToChart,restore,remove,hide,chartChanged,dispose};
 }

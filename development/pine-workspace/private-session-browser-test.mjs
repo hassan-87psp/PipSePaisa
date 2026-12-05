@@ -45,8 +45,11 @@ try{
  browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port);await page.evaluate(()=>window.mount());
  await page.getByRole('textbox',{name:'Indicator name'}).fill('Owner A');
+ await page.getByText('Advanced settings',{exact:true}).click();
  await page.getByLabel('Indicator line color').fill('#2468ac');
  await page.getByLabel('Indicator line width').selectOption('4');
+ await page.getByRole('button',{name:'Validate',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'Validation passed.'}).waitFor();assert.equal(await page.evaluate(()=>window.layers()),0);
  await page.getByRole('button',{name:'Add to Chart',exact:true}).click();
  await page.waitForFunction(()=>window.layers()===1);
  assert.equal((await page.evaluate(()=>window.saved()))[0].enabled,true);
@@ -66,5 +69,11 @@ try{
  assert.equal((await page.evaluate(()=>window.saved())).find(r=>r.name==='Owner A').enabled,true);
  await page.getByRole('button',{name:'Hide',exact:true}).click();await page.waitForFunction(()=>window.layers()===1);
  await page.evaluate(()=>window.remount());assert.equal(await page.evaluate(()=>window.layers()),1);
+ for(const width of [1440,768,390]){
+  await page.setViewportSize({width,height:844});
+  const sizes=await page.locator('.psp-pine-editor').evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));assert.ok(sizes.scroll<=sizes.width+2,'Editor horizontal overflow at '+width);
+  await page.getByRole('button',{name:'Pine Editor',exact:true}).click();assert.equal(await page.getByRole('textbox',{name:'Pine Script source'}).isVisible(),false);
+  await page.getByRole('button',{name:'Pine Editor',exact:true}).click();assert.equal(await page.getByRole('textbox',{name:'Pine Script source'}).isVisible(),true);
+ }
  assert.deepEqual(errors,[]);console.log('PASS private editor save/add/restore/hide and two-account browser lifecycle (fixture only)');
 }finally{if(browser)await browser.close();server.close();}
