@@ -6,20 +6,20 @@ const site='https://www.pipsepaisa.com';
  // The production release contract is pinned to the deployed Pages revision.
  // Update expected blob IDs only when another independently accepted chart release is deployed.
  const deployedBlobs={
-  'advanced-chart-preview/biquote-core.js':'8796c8b10f2754e7df471fb9aaf8f3775eaeda35',
-  'advanced-chart-preview/chart-core.js':'260406fc6b59f86d58117b976c23c69a457c87bb',
-  'advanced-chart-preview/index.html':'7d4a6393bc09317f8593ded21a9745f65cc49b73',
-  'advanced-chart-preview/preview.js':'ce7cc227e94be2de1b0ab101153106d0eb6e4fe3'
+  'advanced-chart-preview/biquote-core.js':'e3272866d5c4411002173d11a1c2e3d28fbfcae7',
+  'advanced-chart-preview/chart-core.js':'60da845478d9738f84bc7b851a26888a14115333',
+  'advanced-chart-preview/index.html':'aebfc7072896755482cd15abb82c04d39bfc7887',
+  'advanced-chart-preview/preview.js':'ea45d90321040d6581c8f875907e6f155e138bd6'
  };
  for(const [path,expected] of Object.entries(deployedBlobs)){
-  const response=await fetch(site+'/'+path+'?psp-release=c9bbc048',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  const response=await fetch(site+'/'+path+'?psp-release=f202078d',{cache:'no-store',signal:AbortSignal.timeout(30000)});
   assert.ok(response.ok,'Deployed chart asset unavailable: '+path);
   if(path.endsWith('.js'))assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i);
   const bytes=Buffer.from(await response.arrayBuffer());
   const actual=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
   assert.equal(actual,expected,'Deployed chart asset differs from approved release: '+path);
  }
- console.log('PASS four actual deployed chart assets match Git blob identities of production release c9bbc048');
+ console.log('PASS four actual deployed chart assets match Git blob identities of production release f202078d');
  const metadataResponse=await fetch(site+'/advanced-chart-preview/provider-capabilities.json?psp-release=7a3cc477',{cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.ok(metadataResponse.ok,'Provider capability metadata unavailable');
  const metadataBytes=Buffer.from(await metadataResponse.arrayBuffer());
@@ -79,6 +79,10 @@ try{
   assert.deepEqual(selection.weights,{freshness:.35,integrity:.25,stability:.20,completeness:.10,history:.10});assert.equal(selection.decision.selected,'biquote');assert.equal(selection.decision.scores[0].composite,null);
   await page.locator('#status[data-provider="biquote"]').waitFor({state:'attached',timeout:20000});
   console.log('PASS actual deployed Step 05 router, exact weights and sole-source attribution',viewport.width);
+  await page.waitForFunction(()=>typeof window.PSPBiquoteCore?.createIncrementalEngine==='function'&&typeof window.PSPChartCore?.createFrameScheduler==='function',{},{timeout:20000});
+  // Verify the actual deployed runtime exports, without injecting controlled quotes into the live chart.
+  console.log('PASS deployed Step 06 incremental engine and frame scheduler runtime',viewport.width);
+
 
 
 
