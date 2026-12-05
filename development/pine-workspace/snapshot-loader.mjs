@@ -1,0 +1,36 @@
+// Fetch only explicitly requested, provider-supported histories outside the isolated runtime.
+// Do not synthesize missing weekly/monthly data or pass private script source to a provider.
+import {validateSnapshotBars} from './snapshot-provider.mjs';
+const supported=new Set(['1','5','15','30','60','240','D']);
+export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000}){
+ const cache=new Map(),pending=new Map();let generation=0,closed=false;
+ function clear(){generation++;cache.clear();pending.clear();}
+ async function load({symbol,chartResolution,candles,resolutions,minBars=1,signal}){
+  if(closed)throw Error('Snapshot loader closed');
+  if(!/^[A-Z0-9._-]{1,32}$/.test(symbol)||!supported.has(chartResolution)||!Array.isArray(resolutions)||resolutions.length>8||!Number.isInteger(minBars)||minBars<1||minBars>5000)throw Error('Invalid snapshot request');
+  const targets=[...new Set(resolutions)].filter(tf=>tf!==chartResolution);
+  if(targets.some(tf=>!supported.has(tf)))throw Error('Requested timeframe history unavailable from provider');
+  const base=validateSnapshotBars(candles);
+  if(base.length<minBars)throw Error('Insufficient chart history: '+base.length+' of '+minBars+' bars');
+  const epoch=generation;
+  const check=()=>{if(closed||epoch!==generation||signal?.aborted)throw Error('Snapshot request superseded');};
+  async function history(tf){
+   check();const key=symbol+'/'+tf;
+   const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
+   let job=pending.get(key);
+   if(!job){job=(async()=>{
+    const rows=validateSnapshotBars(await feed.candles(symbol,tf,Math.min(1000,Math.max(500,minBars)),signal));
+    check();if(rows.length<minBars)throw Error('Insufficient '+tf+' history: '+rows.length+' of '+minBars+' bars');
+    if(cache.size>=32)cache.delete(cache.keys().next().value);
+    cache.set(key,{at:now(),rows});return rows;
+   })();pending.set(key,job);}
+   try{const rows=await job;check();if(rows.length<minBars)throw Error('Insufficient '+tf+' history');return rows;}
+   finally{if(pending.get(key)===job)pending.delete(key);}
+  }
+  const historyRows={};
+  for(const tf of targets){historyRows[tf]=await history(tf);check();}
+  const symbolInfo=await metadata(symbol);check();
+  return {symbol,chartResolution,history:historyRows,symbolInfo};
+ }
+ return {load,clear,dispose(){closed=true;clear();}};
+}
