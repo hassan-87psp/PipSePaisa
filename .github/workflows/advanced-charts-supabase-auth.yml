@@ -44,6 +44,7 @@ jobs:
           node supabase-auth-api.test.mjs
           node --test drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
           node cloud-drawing-browser-test.mjs
+          node dashboard-drawing-auth-browser-test.mjs
       - name: Stop isolated stack
         if: always()
         run: |
