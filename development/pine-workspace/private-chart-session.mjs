@@ -5,7 +5,8 @@ import {createDrawingStore,createDrawingWorkspace} from './drawing-store.mjs';
 import {createPrivatePineWorkspace} from './workspace.mjs';
 import {mountPineEditor} from './editor.mjs';
 import {mountDrawingTools} from './drawing-tools.mjs';
-export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,snapshotLoader,resolveDependencies,onStatus=()=>{}}){
+import {discoverPineDependencies} from './pine-dependencies.mjs';
+export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,snapshotLoader,resolveDependencies=discoverPineDependencies,onStatus=()=>{}}){
  if(approval?.license!==true||approval?.runtimeIsolation!==true||approval?.databaseIsolation!==true||approval?.dataPermission!==true)throw new Error('Private chart release gates not satisfied');
  if(!runtime||typeof runtime.run!=='function'||typeof runtime.dispose!=='function')throw new Error('Isolated runtime required');
  const store=createPrivatePineStore(client),drawingStore=createDrawingStore(client);

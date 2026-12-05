@@ -70,6 +70,12 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
     }
     return failures;
   }
+  async function duplicate(id){
+    ensure();const row=scripts.get(id);
+    if(!row)throw Error('Indicator not found in your workspace.');
+    const name=row.name.slice(0,113)+' (copy)';
+    return save({name,source:row.source,display_settings:structuredClone(row.display_settings||{}),input_overrides:structuredClone(row.input_overrides||{})});
+  }
   async function remove(id){
     ensure();if(!scripts.has(id))throw new Error('Indicator not found in your workspace.');
     const request=epoch,revision=bump(id);
@@ -87,5 +93,5 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
     for(const id of scripts.keys())bump(id);
   }
   function dispose(){if(disposed)return;disposed=true;epoch++;for(const id of layers.keys())clearLayer(id);scripts.clear();revisions.clear();fingerprints.clear();running.clear();mutations.clear();owner=null;runtime?.dispose?.();}
-  return {load,save,addToChart,restore,remove,hide,chartChanged,dispose};
+  return {load,save,duplicate,addToChart,restore,remove,hide,chartChanged,dispose};
 }

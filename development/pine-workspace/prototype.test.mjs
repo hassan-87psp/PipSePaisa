@@ -149,3 +149,12 @@ test('higher timeframe revisions recalculate unchanged primary candles and retai
  const old=[...layers.keys()][0];higher=12;fail=true;assert.equal((await workspace.restore(candles)).length,1);assert.equal(layers.has(old),true);
  fail=false;await workspace.restore(candles);assert.equal(calls,4);assert.equal(layers.has(old),false);workspace.dispose();
 });
+
+test('duplicate creates disabled private copy with identical source and independent settings',async()=>{
+ const {workspace,store,records,layers}=harness();records[0].display_settings={lineColor:'#2468ac',lineWidth:4};records[0].input_overrides={Length:7};
+ store.save=async (draft,owner)=>{assert.equal(owner,'owner');assert.equal(draft.id,undefined);return {...draft,id:'copy',enabled:false};};
+ await workspace.load();await workspace.addToChart('owned',candles);const copy=await workspace.duplicate('owned');
+ assert.equal(copy.source,records[0].source);assert.equal(copy.enabled,false);assert.equal(copy.name,'SMA (copy)');assert.deepEqual(copy.input_overrides,{Length:7});
+ copy.input_overrides.Length=11;assert.equal(records[0].input_overrides.Length,7);assert.equal(layers.size,1);
+ await assert.rejects(workspace.duplicate('unknown'),/not found/);workspace.dispose();
+});
