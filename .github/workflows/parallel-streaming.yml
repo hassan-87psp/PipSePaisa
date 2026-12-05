@@ -1,0 +1,30 @@
+name: Step 04 parallel streaming acceptance
+on:
+  pull_request:
+    paths:
+      - 'advanced-chart-preview/biquote-core.js'
+      - 'advanced-chart-preview/preview.js'
+      - 'development/pine-workspace/parallel-*'
+      - '.github/workflows/parallel-streaming.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parallel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - working-directory: development/pine-workspace
+        run: |
+          node --test parallel-streaming.test.mjs provider-adapter.test.mjs biquote-feed.test.mjs oanda-feed.test.mjs provider-registry.test.mjs
+          node --expose-gc parallel-performance.mjs
+      - working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund @microsoft/signalr@8.0.7
+      - working-directory: development/pine-workspace
+        run: timeout 90s node parallel-live.mjs

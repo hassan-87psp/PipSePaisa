@@ -40,7 +40,7 @@ export function describePineInputs(source){
   const optionsText=named.get('options');let options;
   if(optionsText){if(!optionsText.startsWith('[')||!optionsText.endsWith(']'))continue;options=splitArgs(optionsText.slice(1,-1)).map(literal);if(options.some(x=>typeof x!==typeof value)||!options.includes(value))continue;}
   const min=literal(named.get('minval')),max=literal(named.get('maxval')),step=literal(named.get('step'));
-  seen.add(title);result.push({title,type,value,options,min,max,step,...(['timeframe','session'].includes(type)?{variable:m[1]}:{})});if(result.length>=64)break;
+  seen.add(title);result.push({title,type,value,options,min,max,step,...(['timeframe','session','int'].includes(type)?{variable:m[1]}:{})});if(result.length>=64)break;
  }
  return result;
 }
