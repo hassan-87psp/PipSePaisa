@@ -97,3 +97,15 @@ test('workspace passes stored runtime input overrides separately from original s
  await workspace.load();await workspace.addToChart('owned',candles);
  assert.equal(received.source,original);assert.deepEqual(received.inputOverrides,{Length:7});workspace.dispose();
 });
+
+test('multiple independent Pine overlays preserve source and can be hidden independently',async()=>{
+ const {workspace,records,layers,runtime}=harness();
+ const other='//@version=5\nindicator("Second", overlay=true)\nplot(ta.sma(close, 5),"Second")';
+ records.push({id:'second',source:other,name:'Second',input_overrides:{},display_settings:{lineColor:'#2468ac',lineWidth:3}});
+ await workspace.load();
+ await workspace.addToChart('owned',candles);const second=await workspace.addToChart('second',candles);
+ assert.equal(second.find(x=>x.title==='Second').points.at(-1).value,122);
+ assert.equal(layers.size,2);assert.equal(records[1].source,other);
+ await workspace.hide('owned');assert.equal(layers.size,1);
+ assert.equal([...layers.keys()][0].id,'second');workspace.dispose();
+});
