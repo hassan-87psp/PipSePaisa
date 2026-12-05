@@ -1,6 +1,6 @@
 // Storage-only production release. No compiler, eval, runtime, chart port or market-data access.
 import {createPrivatePineStore} from './private-store.mjs';
-import {mountPineEditor} from './editor.mjs?v=2-premium';
+import {mountPineEditor} from './editor.mjs?v=3-gated-action';
 export async function mountPrivateScriptStorage(root,{client,owner,isCurrent}){
  const store=createPrivatePineStore(client);
  let closed=false,unmount,subscription;const records=new Map();

@@ -59,7 +59,7 @@ try{
  await login(page,A);let frame=await ready(page);
  const root=page.getByRole('region',{name:'Private Pine scripts'});
  await root.getByRole('button',{name:'Save Script'}).waitFor();
- assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+ {const action=root.getByRole('button',{name:'Add to Chart',exact:true});assert.equal(await action.count(),1);assert.equal(await action.isDisabled(),true);assert.match(await action.getAttribute('title'),/runtime isolation, licensing and compatibility/);}
  assert.equal(await root.getByRole('button',{name:'Validate',exact:true}).count(),0);
  await root.getByRole('textbox',{name:'Indicator name'}).fill('Private draft A');
  const privateSource='//@version=6\nindicator("Private draft")\nplot(close)';
@@ -115,7 +115,7 @@ try{
    await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
    assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
    assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),before);
-   assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+   if(dir===currentRoot){const action=root.getByRole('button',{name:'Add to Chart',exact:true});assert.equal(await action.count(),1);assert.equal(await action.isDisabled(),true);}else{assert.equal(await root.getByRole('button',{name:'Add to Chart',exact:true}).count(),0);}
    await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
   }
   console.log('PASS isolated previous deployed release rollback and forward restore; exact private source and drawing records preserved on unchanged schema');
@@ -138,7 +138,7 @@ try{
   await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
   assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
   assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
-  assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+  {const action=root.getByRole('button',{name:'Add to Chart',exact:true});assert.equal(await action.count(),1);assert.equal(await action.isDisabled(),true);assert.match(await action.getAttribute('title'),/runtime isolation, licensing and compatibility/);}
  }finally{await page.unroute(providerRoute,blockProvider);}
  await frame.locator('#retry').click();
  await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});
