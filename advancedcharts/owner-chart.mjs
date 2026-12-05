@@ -1,4 +1,5 @@
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=1';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -11,6 +12,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
   if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
+  if(['psp-preferences-load','psp-preferences-save'].includes(event.data.type)){const n=epoch,id=owner;let result;try{const prefs=createOwnerPreferences({storage:win.localStorage,owner:id,isCurrent:()=>active(n,id)});result={ok:true,value:event.data.type==='psp-preferences-load'?prefs.load():prefs.save(event.data.value)};}catch{result={ok:false};}if(active(n,id))frame.contentWindow.postMessage({type:'psp-preferences-result',nonce:frameNonce,requestId:event.data.requestId,...result},'*');}
  }
  win.addEventListener('message',chartMessage);
  resize.addEventListener('pointerdown',e=>{resizeDrag={y:e.clientY,height:editor.getBoundingClientRect().height};resize.setPointerCapture(e.pointerId);});
