@@ -1,8 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync('advanced-chart-preview/preview.js','utf8');
-const start=source.indexOf('function parseProviderTime('),end=source.indexOf('function createBiquoteFeed(',start);
-assert.ok(start>=0&&end>start);
-const {normalizeTick,isFreshQuote,parseProviderTime}=vm.runInNewContext(source.slice(start,end)+';({normalizeTick,isFreshQuote,parseProviderTime})');
+const {normalizeTick,isFreshQuote,parseProviderTime}=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+';globalThis.PSPBiquoteCore');
 const now=Date.parse('2026-12-04T14:42:23Z');
 const raw={symbol:'XAUUSD',bid:3734.1,ask:3734.3,timestamp:'2026-12-04T14:42:22Z',time:'2026.12.04 14:42:22',lastQuoteAt:'2026-12-04T14:42:22Z',stale:false,marketState:'open',quoteAgeSeconds:1};
 test('fresh UTC provider quotes accepted in '+process.env.TZ,()=>{

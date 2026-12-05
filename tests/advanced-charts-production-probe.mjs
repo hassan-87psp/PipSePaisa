@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-// Confirm the already deployed Batch 1 static assets before browser acceptance.
+// Confirm already released drawing and private Pine storage assets before browser acceptance.
 const site='https://www.pipsepaisa.com';
-for(const path of ['/development/pine-workspace/drawing-frame-bridge.mjs','/development/pine-workspace/drawing-port.mjs','/development/pine-workspace/drawing-store.mjs']){
+for(const path of ['/development/pine-workspace/drawing-frame-bridge.mjs','/development/pine-workspace/drawing-port.mjs','/development/pine-workspace/drawing-store.mjs','/development/pine-workspace/storage-only.mjs','/development/pine-workspace/private-store.mjs','/development/pine-workspace/editor.mjs']){
  const response=await fetch(site+path,{cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.ok(response.ok,'Production module missing: '+path);
  assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i,'Incorrect module MIME: '+path);
  assert.match(await response.text(),/export /);
 }
+const homepage=await fetch(site+'/',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+assert.ok(homepage.ok,'Public homepage unavailable');
+assert.match(await homepage.text(),/PipSePaisa/i,'Unexpected homepage content');
+console.log('PASS public homepage and deployed drawing/private Pine storage module availability (not authenticated CRUD)');
 const browser=await chromium.launch({headless:true});
 try{
  for(const [timezoneId,viewport] of [['Asia/Kuala_Lumpur',{width:1440,height:900}],['Asia/Karachi',{width:390,height:844}]]){
