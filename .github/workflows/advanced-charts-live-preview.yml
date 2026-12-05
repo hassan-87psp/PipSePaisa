@@ -26,6 +26,11 @@ jobs:
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/private-owner-shell-browser.mjs
+      - run: node tests/private-editor-gated-action.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: premium-editor-evidence
+          path: premium-editor-evidence/
       - name: Preserve former public chart engine regression in isolated fixture
         run: |
           git fetch --no-tags origin 6678150ff6603ed0f15c62a47472d0b5cf9888a7
