@@ -51,6 +51,7 @@ jobs:
         run: |
           node browser-test.mjs
           node portal-tab.test.mjs
+          node private-session-browser-test.mjs
       - name: Live provider browser and Pine overlay acceptance
         working-directory: development/pine-workspace
         run: timeout 90s node biquote-browser-test.mjs
@@ -107,6 +108,6 @@ jobs:
       - name: Install pinned SignalR test client
         working-directory: development/pine-workspace
         run: npm install --ignore-scripts --no-save --no-audit --no-fund @microsoft/signalr@8.0.7
-      - name: Probe public Biquote live history and Gold tick movement
+      - name: Probe public Biquote live history and open-instrument tick movement
         working-directory: development/pine-workspace
         run: timeout 90s node biquote-live-probe.mjs
