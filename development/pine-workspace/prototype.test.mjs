@@ -109,3 +109,10 @@ test('multiple independent Pine overlays preserve source and can be hidden indep
  await workspace.hide('owned');assert.equal(layers.size,1);
  assert.equal([...layers.keys()][0].id,'second');workspace.dispose();
 });
+
+test('large native indicator source is retained verbatim within 256 KiB quota',()=>{
+ const store=createPrivatePineStore({});
+ const large=sample+'\n// '+ 'x'.repeat(120224);
+ assert.equal(store.validate('Large indicator',large).source,large);
+ assert.throws(()=>store.validate('Too large',sample+'\n// '+'x'.repeat(262144)),/256 KiB/);
+});

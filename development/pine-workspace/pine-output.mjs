@@ -22,12 +22,19 @@ function graphics(kind,row,candles){
 export function validatePineOutput(output,candles){
  if(!Array.isArray(output)||!output.length||output.length>32)fail();
  const times=new Set(candles.map(c=>Math.floor(c.openTime/1000)));
- let objectCount=0;
+ let objectCount=0,fillCount=0;
  return output.map(p=>{
   const title=string(p.title,120);
   if(p.kind==='graphics'){
    if(!Array.isArray(p.objects)||!p.objects.length||(objectCount+=p.objects.length)>500)fail();
    return {kind:'graphics',title,objects:p.objects.map(o=>graphics(o.kind,o,candles))};
+  }
+  if(p.kind==='fill'){
+   if(!Array.isArray(p.bands)||(fillCount+=p.bands.length)>candles.length*16)fail();
+   return {kind:'fill',title,bands:p.bands.map(b=>{
+    if(!times.has(b.time))fail();
+    return {time:b.time,upper:b.upper==null?null:num(b.upper),lower:b.lower==null?null:num(b.lower),color:color(b.color,'#00000000')};
+   })};
   }
   if(p.kind==='markers'){
    if(!Array.isArray(p.markers)||p.markers.length>candles.length)fail();
@@ -35,7 +42,7 @@ export function validatePineOutput(output,candles){
   }
   if(p.kind!==undefined&&p.kind!=='plot')fail();
   if(!Array.isArray(p.points)||p.points.length>candles.length)fail();
-  const points=p.points.map(v=>{if(!times.has(v.time))fail();return v.value==null?{time:v.time,value:null}:{time:v.time,value:num(v.value)};});
+  const points=p.points.map(v=>{if(!times.has(v.time))fail();return v.value==null?{time:v.time,value:null}:{time:v.time,value:num(v.value),...(v.color?{color:color(v.color,'#2962ff')}:{})};});
   if(points.some((v,i)=>i&&v.time<=points[i-1].time))fail();
   return {title,points,...(p.color?{color:color(p.color,'#2962ff')}:{})};
  });
@@ -59,6 +66,13 @@ export function normalizePineOutput(plots,candles){
    result.push({kind:'graphics',title,objects});continue;
   }
   if(p.options?.overlay===false)throw Error('Separate indicator panes not supported');
+  if(style==='fill'){
+   const a=plots[p.plot1||p.options.plot1],b=plots[p.plot2||p.options.plot2];
+   if(!a||!b||a.options?.overlay===false||b.options?.overlay===false)throw Error('Unsupported Pine fill anchors');
+   const first=new Map(a.data.map(x=>[x.time,x.value])),second=new Map(b.data.map(x=>[x.time,x.value]));
+   result.push({kind:'fill',title,bands:data.map(x=>({time:Math.floor(x.time/1000),upper:Number.isFinite(first.get(x.time))?first.get(x.time):null,lower:Number.isFinite(second.get(x.time))?second.get(x.time):null,color:color(x.options?.color??p.options.color,'#00000000')}))});
+   continue;
+  }
   if(style==='shape'){
    const shapes={shape_triangle_up:'arrowUp',shape_triangle_down:'arrowDown',shape_arrow_up:'arrowUp',shape_arrow_down:'arrowDown',shape_circle:'circle',shape_square:'square'};
    const positions={AboveBar:'aboveBar',BelowBar:'belowBar'};
@@ -67,7 +81,7 @@ export function normalizePineOutput(plots,candles){
   }
   if(style&&!['style_line','style_linebr','line'].includes(style))throw Error('Unsupported Pine plot style: '+style);
   if(!data.some(x=>Number.isFinite(x.value)))continue;
-  result.push({title,points:data.map(x=>({time:Math.floor(x.time/1000),value:Number.isFinite(x.value)?x.value:null})),color:color(data.find(x=>Number.isFinite(x.value))?.options?.color,'#2962ff')});
+  result.push({title,points:data.map(x=>({time:Math.floor(x.time/1000),value:Number.isFinite(x.value)?x.value:null,...(x.options?.color?{color:color(x.options.color,'#2962ff')}:{})})),color:color(data.find(x=>Number.isFinite(x.value))?.options?.color,'#2962ff')});
  }
  return validatePineOutput(result,candles);
 }

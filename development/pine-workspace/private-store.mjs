@@ -14,7 +14,7 @@ export function createPrivatePineStore(client) {
   const unwrap=({data,error})=>{if(error)throw new Error('Private indicator storage request failed.');return data;};
   function validate(name,source){
     if(typeof name!=='string'||!name.trim()||name.trim().length>120)throw new Error('Enter a name (1–120 characters).');
-    if(typeof source!=='string'||new TextEncoder().encode(source).length>65536)throw new Error('Source exceeds 64 KB.');
+    if(typeof source!=='string'||new TextEncoder().encode(source).length>262144)throw new Error('Source exceeds 256 KiB.');
     const match=source.match(/^\s*\/\/@version\s*=\s*([56])\s*(?:\r?\n|$)/);
     if(!match)throw new Error('Paste Pine Script beginning with //@version=5 or //@version=6.');
     return {name:name.trim(),source,pine_version:Number(match[1])};

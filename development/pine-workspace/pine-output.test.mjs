@@ -20,6 +20,15 @@ test('native bar time anchors, signals and missing plot values',async()=>{
  const markers=out.find(p=>p.kind==='markers').markers;assert.equal(markers.length,24);assert.equal(markers[0].position,'belowBar');
  assert.equal(out.find(p=>p.title==='Gaps').points[1].value,null);
 });
-test('unsupported filled plots do not silently render as a complete indicator',async()=>{
- await assert.rejects(run('a=plot(high,"Upper")\nb=plot(low,"Lower")\nfill(a,b,color=color.new(color.red,80))'),/Unsupported Pine plot style/);
+test('filled plots retain actual paired values, transparency and gaps',async()=>{
+ const out=await run('a=plot(bar_index%2==0?high:na,"Upper")\nb=plot(low,"Lower")\nfill(a,b,color=color.new(color.red,80))');
+ const band=out.find(p=>p.kind==='fill').bands;
+ assert.equal(band[0].upper,102);assert.equal(band[0].lower,99);assert.equal(band[0].color,'#F2364533');
+ assert.equal(band[1].upper,null);
+ assert.deepEqual(validatePineOutput(out,candles),out);
+});
+test('dynamic plot colors are retained per candle',async()=>{
+ const out=await run('plot(close,"Dynamic",color=bar_index%2==0?color.red:color.green)');
+ assert.equal(out.find(p=>p.title==='Dynamic').points[0].color,'#F23645');
+ assert.equal(out.find(p=>p.title==='Dynamic').points[1].color,'#4CAF50');
 });

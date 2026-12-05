@@ -28,16 +28,17 @@ export function createPineChart(root){
   }
   function add(id,plots,settings={}){
     if(disposed)throw new Error('Chart closed');
-    const series=[],objects=[],signals=[];
+    const series=[],objects=[],signals=[],bands=[];
     let graphicsLayer=null;
     try{
       for(const [i,plot] of plots.entries()){
         if(plot.kind==='graphics'){objects.push(...plot.objects);continue;}
+        if(plot.kind==='fill'){bands.push(plot.bands);continue;}
         if(plot.kind==='markers'){signals.push(...plot.markers);continue;}
         const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||plot.color||palette[i%palette.length],lineWidth:settings.lineWidth||2,priceLineVisible:false});
-        series.push(line);line.setData(plot.points.map(p=>p.value==null?{time:p.time}:p));
+        series.push(line);line.setData(plot.points.map(p=>p.value==null?{time:p.time}:{time:p.time,value:p.value,...(settings.lineColor?{color:settings.lineColor}:p.color?{color:p.color}:{})}));
       }
-      if(objects.length)graphicsLayer=graphics.add(objects);
+      if(objects.length||bands.length)graphicsLayer=graphics.add(objects,bands);
       const layer={id,series,graphicsLayer,markers:signals};active.add(layer);
       try{syncMarkers();}catch(e){active.delete(layer);throw e;}
       return layer;

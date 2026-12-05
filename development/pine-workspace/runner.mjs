@@ -9,7 +9,7 @@ for await(const chunk of process.stdin){
 }
 const {source,candles,inputOverrides}=JSON.parse(input);
 const overrides=validateInputOverrides(inputOverrides);
-if(typeof source!=='string'||Buffer.byteLength(source)>65536||!/^\s*\/\/@version\s*=\s*[56]\s*\r?\n/.test(source))throw new Error('Invalid Pine source');
+if(typeof source!=='string'||Buffer.byteLength(source)>262144||!/^\s*\/\/@version\s*=\s*[56]\s*\r?\n/.test(source))throw new Error('Invalid Pine source');
 if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw new Error('Invalid candle window');
 for(const c of candles){
   if(!Number.isSafeInteger(c.openTime)||!Number.isSafeInteger(c.closeTime)||![c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite))throw new Error('Invalid candle');

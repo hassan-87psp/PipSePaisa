@@ -12,6 +12,14 @@ export function createGraphicsOverlay(root,chart,candleSeries){
   if(w>0&&h>0){
    if(canvas.width!==Math.round(w*r)||canvas.height!==Math.round(h*r)){canvas.width=Math.round(w*r);canvas.height=Math.round(h*r);canvas.style.width=w+'px';canvas.style.height=h+'px';}
    ctx.setTransform(r,0,0,r,0,0);ctx.clearRect(0,0,w,h);let drawn=0;
+   for(const layer of layers)for(const band of layer.bands){
+    for(let i=1;i<band.length;i++){
+     const a=band[i-1],b=band[i];if([a.upper,a.lower,b.upper,b.lower].some(v=>v==null))continue;
+     const x1=chart.timeScale().timeToCoordinate(a.time),x2=chart.timeScale().timeToCoordinate(b.time),u1=y(a.upper),u2=y(b.upper),l1=y(a.lower),l2=y(b.lower);
+     if([x1,x2,u1,u2,l1,l2].some(v=>v==null||!Number.isFinite(v)))continue;
+     ctx.fillStyle=b.color;ctx.beginPath();ctx.moveTo(x1,u1);ctx.lineTo(x2,u2);ctx.lineTo(x2,l2);ctx.lineTo(x1,l1);ctx.closePath();ctx.fill();drawn++;
+    }
+   }
    for(const layer of layers)for(const o of layer.objects){
     ctx.save();ctx.lineWidth=o.width||1;ctx.setLineDash(dash(o.style));
     if(o.kind==='line'){
@@ -40,7 +48,7 @@ export function createGraphicsOverlay(root,chart,candleSeries){
   }
   if(layers.size)frame=requestAnimationFrame(paint);
  }
- function add(objects){const layer={objects};layers.add(layer);if(!frame)frame=requestAnimationFrame(paint);return layer;}
+ function add(objects,bands=[]){const layer={objects,bands};layers.add(layer);if(!frame)frame=requestAnimationFrame(paint);return layer;}
  function remove(layer){layers.delete(layer);if(!frame)frame=requestAnimationFrame(paint);}
  function dispose(){closed=true;cancelAnimationFrame(frame);layers.clear();canvas.remove();}
  return {add,remove,dispose};

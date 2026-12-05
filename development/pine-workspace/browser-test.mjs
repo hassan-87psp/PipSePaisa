@@ -9,6 +9,7 @@ const {plots}=await new PineTS(candles).run('//@version=6\nindicator("SMA", over
 const lines=Object.entries(plots).filter(([,p])=>Array.isArray(p.data)&&p.data.some(x=>Number.isFinite(x.value))).map(([title,p])=>({title,points:p.data.filter(x=>Number.isFinite(x.value)).map(x=>({time:Math.floor(x.time/1000),value:x.value}))}));
 const graphicsSource='//@version=6\nindicator("Drawing fixture", overlay=true)\nif barstate.islast\n    line.new(bar_index-5, low[5], bar_index, high, color=color.red)\n    box.new(bar_index-5, high, bar_index, low[5], bgcolor=color.new(color.red,80), border_color=color.red)\n    label.new(bar_index-2, high[2], "Synthetic", color=color.red, textcolor=color.white)\nplotshape(close>open,title="Signal",style=shape.triangleup,location=location.belowbar,color=color.green)';
 const graphics=normalizePineOutput((await new PineTS(candles).run(graphicsSource)).plots,candles);
+const filled=normalizePineOutput((await new PineTS(candles).run('//@version=6\nindicator("Fill fixture",overlay=true)\na=plot(high,"Upper")\nb=plot(low,"Lower")\nfill(a,b,color=color.new(color.red,80))')).plots,candles);
 const browser=await chromium.launch({headless:true});
 try{
   for(const size of [{width:1440,height:900},{width:390,height:844}]){
@@ -32,6 +33,9 @@ try{
     await page.waitForFunction(()=>document.querySelector('[data-pine-graphics]')?.dataset.drawn==='3');
     const pixels=await page.locator('[data-pine-graphics]').evaluate(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((x,i)=>i%4===3&&x>0);});assert.ok(pixels,'Graphics must produce visible pixels');
     await page.evaluate(()=>window.fixtureAdapter.remove(window.fixtureLayer));await page.waitForFunction(()=>document.querySelector('[data-pine-graphics]')?.dataset.drawn==='0');
+    await page.evaluate(filled=>{window.fixtureLayer=window.fixtureAdapter.add('fill',filled);},filled);
+    await page.waitForFunction(()=>Number(document.querySelector('[data-pine-graphics]')?.dataset.drawn)>0);
+    assert.ok(await page.locator('[data-pine-graphics]').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((x,i)=>i%4===3&&x>0)));
     await page.evaluate(()=>window.fixtureAdapter.dispose());
     await page.close();console.log('PASS native Pine line/box/label renderer and cleanup',size);
   }
