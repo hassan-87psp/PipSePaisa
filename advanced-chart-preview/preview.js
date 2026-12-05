@@ -2,35 +2,10 @@
 const status=document.getElementById('status'),error=document.getElementById('error'),price=document.getElementById('price'),symbol=document.getElementById('symbol'),resolution=document.getElementById('resolution');
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
-const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest}=globalThis.PSPBiquoteCore;
-const base='https://biquote.io';
+const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
 function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
  const rest=createBiquoteRest({fetcher,clock});
- async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
-  symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
-  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).build();
-  let closed=false,last=-Infinity,timer,stopPromise;
-  connection.serverTimeoutInMilliseconds=30000;
-  function stop(){if(stopPromise)return stopPromise;closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);stopPromise=Promise.resolve().then(()=>connection.stop()).catch(()=>{});return stopPromise;}
-  function abort(){void stop();}
-  connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
-  
-  const interval=resolution==null?null:timeframe(resolution);
-  connection.on('ReceiveCandle',raw=>{
-   if(closed||!interval||raw?.symbol!==symbol||raw.interval!==interval)return;
-   try{const c=bar(raw,interval);if(c.closeTime>clock()+10000)return;onCandle({...c,isOpen:false,providerClosed:true});}catch(e){/* Malformed provider events are ignored. */}
-  });
-  connection.onclose(()=>{if(!closed)onStatus('disconnected');});
-  signal?.addEventListener('abort',abort,{once:true});
-  try{
-   if(signal?.aborted)throw new Error('Cancelled');
-   await Promise.race([(async()=>{await connection.start();if(closed)throw new Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Streaming timeout')),9000);})]);
-   clearTimeout(timer);if(closed)throw new Error('Cancelled');onStatus('connected');
-   // A failed optional candle subscription must not disable genuine tick streaming.
-   if(interval)void connection.invoke('SubscribeCandles',[symbol],interval).catch(()=>{if(!closed)onStatus('candle-unavailable');});
-  }catch(e){await stop();throw e;}
-  return stop;
- }
+ const subscribe=createBiquoteStream({signalR,clock});
  return {...rest,subscribe};
 }
 // Merge rather than resetting the locally observed chart when REST history lags.

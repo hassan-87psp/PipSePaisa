@@ -91,5 +91,50 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
  return {active,candles,latest,restBlockedUntil:()=>blockedUntil};
 }
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest}),configurable:false,writable:false});
+// Common bounded transport. Connection ownership and retry scheduling remain with the caller.
+function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={}){
+ return async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
+  symbolName(symbol);if(!signalR)throw Error('SignalR client unavailable');
+  const interval=resolution==null?null:timeframe(resolution);
+  let builder=new signalR.HubConnectionBuilder().withUrl('https://biquote.io/hubs/tick',{withCredentials:false,timeout:8000});
+  if(automaticReconnect)builder=builder.withAutomaticReconnect([0,2000,10000,30000]);
+  const connection=builder.build();connection.serverTimeoutInMilliseconds=30000;
+  let closed=false,last=-Infinity,timer,stopPromise,rejectAbort;
+  function stop(){
+   if(stopPromise)return stopPromise;
+   closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);
+   stopPromise=Promise.resolve().then(()=>connection.stop()).catch(()=>{});return stopPromise;
+  }
+  function abort(){rejectAbort?.(Error('Cancelled'));void stop();}
+  function subscribeCandles(){
+   if(interval)void connection.invoke('SubscribeCandles',[symbol],interval).catch(()=>{if(!closed)onStatus('candle-unavailable');});
+  }
+  connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
+  connection.on('ReceiveCandle',raw=>{
+   if(closed||!interval||raw?.symbol!==symbol||raw.interval!==interval)return;
+   try{const c=bar(raw,interval);if(c.closeTime>clock()+10000)return;onCandle({...c,isOpen:false,providerClosed:true});}catch{/* Malformed provider events are ignored. */}
+  });
+  if(automaticReconnect){
+   connection.onreconnecting(()=>{if(!closed)onStatus('reconnecting');});
+   connection.onreconnected(async()=>{
+    if(closed)return;
+    try{await connection.invoke('Subscribe',[symbol]);if(closed)return;subscribeCandles();await onResync();if(!closed)onStatus('connected');}
+    catch{if(!closed)onStatus('error');}
+   });
+  }
+  connection.onclose(()=>{if(!closed)onStatus('disconnected');});
+  try{
+   if(signal?.aborted)throw Error('Cancelled');
+   const cancelled=new Promise((_,reject)=>{rejectAbort=reject;});
+   signal?.addEventListener('abort',abort,{once:true});
+   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Streaming timeout')),9000);});
+   const startup=(async()=>{await connection.start();if(closed)throw Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})();
+   await Promise.race([startup,deadline,cancelled]);
+   clearTimeout(timer);rejectAbort=null;if(closed)throw Error('Cancelled');onStatus('connected');subscribeCandles();
+  }catch(e){rejectAbort=null;await stop();throw e;}
+  return stop;
+ };
+}
+
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
 })();

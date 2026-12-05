@@ -63,3 +63,14 @@ test('cancelled REST requests never reach provider and cooldown is isolated per 
  await assert.rejects(blocked.active(),e=>e.status===503);
  assert.equal((await feed.active())[0].symbol,'XAUUSD');assert.equal(calls,1);
 });
+
+test('shared stream cancellation during pending startup prevents obsolete subscription and cleans up once',async()=>{
+ let finishStart,stops=0;const calls=[];
+ const connection={on(){},onreconnecting(){},onreconnected(){},onclose(){},start:()=>new Promise(r=>{finishStart=r;}),stop:async()=>{stops++;},invoke:async(...args)=>calls.push(args)};
+ class Builder{withUrl(){return this;}withAutomaticReconnect(){return this;}build(){return connection;}}
+ const feed=createBiquoteFeed({signalR:{HubConnectionBuilder:Builder}}),ac=new AbortController();
+ const pending=feed.subscribe('XAUUSD',{signal:ac.signal,onTick:()=>{}});
+ ac.abort();await assert.rejects(pending,/Cancelled/);
+ finishStart();await Promise.resolve();await Promise.resolve();
+ assert.equal(stops,1);assert.deepEqual(calls,[]);
+});
