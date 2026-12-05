@@ -116,3 +116,24 @@ test('large native indicator source is retained verbatim within 256 KiB quota',(
  assert.equal(store.validate('Large indicator',large).source,large);
  assert.throws(()=>store.validate('Too large',sample+'\n// '+'x'.repeat(262144)),/256 KiB/);
 });
+
+test('unchanged market snapshots skip redundant calculations, changed candles refresh',async()=>{
+ const {workspace,runtime}=harness();let calls=0;const run=runtime.run;runtime.run=async a=>{calls++;return run(a);};
+ await workspace.load();await workspace.addToChart('owned',candles);await workspace.restore(candles.map(c=>({...c})));assert.equal(calls,1);
+ const changed=candles.map((c,i)=>i===candles.length-1?{...c,close:c.close-.5}:c);
+ await workspace.restore(changed);assert.equal(calls,2);await workspace.restore(changed);assert.equal(calls,2);
+ workspace.chartChanged();await workspace.restore(changed);assert.equal(calls,3);workspace.dispose();
+});
+test('background restore cannot invalidate a pending hide or resurrect its layer',async()=>{
+ const {workspace,store,records,runtime,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);
+ let finish,entered;const start=new Promise(r=>entered=r);store.setEnabled=async(id,enabled)=>{entered();await new Promise(r=>finish=r);records[0].enabled=enabled;};
+ const hiding=workspace.hide('owned');await start;assert.deepEqual(await workspace.restore(candles),[]);finish();await hiding;
+ assert.equal(layers.size,0);assert.equal(records[0].enabled,false);await workspace.restore(candles);assert.equal(layers.size,0);workspace.dispose();
+});
+test('ten independent indicators restore without repeat calculation on unchanged history',async()=>{
+ const {workspace,records,runtime,layers}=harness();records[0].enabled=true;
+ for(let i=1;i<10;i++)records.push({id:'ind-'+i,name:'Synthetic '+i,source:sample,enabled:true});
+ let calls=0;const run=runtime.run;runtime.run=async a=>{calls++;return run(a);};
+ await workspace.load();assert.deepEqual(await workspace.restore(candles),[]);assert.equal(layers.size,10);
+ await workspace.restore(candles);assert.equal(calls,10);await workspace.hide('ind-3');assert.equal(layers.size,9);workspace.dispose();assert.equal(layers.size,0);
+});
