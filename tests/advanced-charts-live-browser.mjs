@@ -57,7 +57,8 @@ console.log('STEP08 ACTUAL CATALOGUE',JSON.stringify({snapshot:catalogue.snapsho
 const required=['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD'];
 const extraMajors=['AUDUSD','USDCAD','USDCHF','NZDUSD'];
 const representatives=['forex-crosses','forex-exotics','indices','commodities'].map(category=>allCatalogue.find(x=>x.category===category&&x.brokerActive!==false)?.symbol).filter(Boolean);
-const prioritySymbols=[...new Set([...required,...representatives])],priorityEvidence=[];
+const requiredCategorySymbols=['EURGBP','EURJPY','USDCNH','USDZAR','USTEC','US30','US500','USOIL','UKOIL'];
+const prioritySymbols=[...new Set([...required,...representatives,...requiredCategorySymbols])],priorityEvidence=[];
 for(const symbol of prioritySymbols){
  const entry=catalogue.get(symbol);
  if(!entry||entry.brokerActive===false){priorityEvidence.push({symbol,listing:'unavailable'});continue;}
@@ -69,6 +70,10 @@ for(const symbol of prioritySymbols){
  priorityEvidence.push(evidence);
 }
 console.log('STEP08 ACTUAL PRIORITY EVIDENCE',JSON.stringify(priorityEvidence));
+for(const symbol of [...required,...requiredCategorySymbols]){
+ const evidence=priorityEvidence.find(e=>e.symbol===symbol);
+ assert.ok(evidence?.quote?.available&&evidence?.history?.['1']?.available,'Missing actual quote/M1 evidence: '+symbol);
+}
 catalogue.dispose();await catalogueFeed.dispose();
 // Keep real streaming assertions, choosing a currently open instrument.
 const goldResponse=await fetch('https://biquote.io/api/XAUUSD',{signal:AbortSignal.timeout(15000)});
@@ -205,8 +210,20 @@ try{
  await matrixFrame.locator('#instrument-search').fill('');
  await matrixFrame.locator('#instrument-category').selectOption('all');
  console.log('STEP08 browser actual filter/search interaction ms',performance.now()-selectorStart);
- const cases=[['XAUUSD','1'],['EURUSD','5'],['GBPUSD','15'],['USDJPY','30'],['XAGUSD','60'],['AUDUSD','1'],['USDCAD','1'],['USDCHF','1'],['NZDUSD','1'],['BTCUSD','240'],['ETHUSD','1'],['BTCUSD','D']];
+ const categoryCases={EURGBP:'forex-crosses',EURJPY:'forex-crosses',USDCNH:'forex-exotics',USDZAR:'forex-exotics',USTEC:'indices',US30:'indices',US500:'indices',USOIL:'commodities',UKOIL:'commodities'};
+ const cases=[['XAUUSD','1'],['EURUSD','5'],['GBPUSD','15'],['USDJPY','30'],['XAGUSD','60'],['AUDUSD','1'],['USDCAD','1'],['USDCHF','1'],['NZDUSD','1'],...Object.keys(categoryCases).map(symbol=>[symbol,'1']),['BTCUSD','240'],['ETHUSD','1'],['BTCUSD','D']];
  for(const [symbol,resolution] of cases){
+  if(categoryCases[symbol]){
+   await matrixFrame.locator('#instrument-category').selectOption(categoryCases[symbol]);
+   const search=matrixFrame.locator('#instrument-search');
+   await search.fill('');
+   await search.focus();await search.pressSequentially(symbol);
+   assert.equal(await matrixFrame.locator('#symbol option[value="'+symbol+'"]').count(),1);
+   assert.equal(await matrixFrame.locator('#symbol option[value="'+symbol+'"]').isDisabled(),false);
+  }else{
+   await matrixFrame.locator('#instrument-category').selectOption('all');
+   await matrixFrame.locator('#instrument-search').fill('');
+  }
   const expected=matrixIntervals[resolution];
   const response=matrixPage.waitForResponse(r=>{const u=new URL(r.url());return u.hostname==='biquote.io'&&u.pathname==='/api/'+symbol+'/ohlc'&&u.searchParams.get('interval')===expected&&r.ok();},{timeout:45000});
   // Set both values before firing a single change event to avoid obsolete intermediate requests.
@@ -215,10 +232,10 @@ try{
   await matrixFrame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
   assert.equal(await matrixFrame.locator('#symbol').inputValue(),symbol);
   assert.equal(await matrixFrame.locator('#resolution').inputValue(),resolution);
-  if(['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD'].includes(symbol)){
+  if([...required,...requiredCategorySymbols].includes(symbol)){
    const detail=matrixFrame.locator('#price[data-metadata-state="verified"]');await detail.waitFor({timeout:30000});
    const precision=Number(await detail.getAttribute('data-provider-precision')),tick=Number(await detail.getAttribute('data-provider-tick-size'));
-   const expectedDigits=symbol==='XAUUSD'||symbol==='BTCUSD'||symbol==='ETHUSD'?2:symbol==='XAGUSD'||symbol==='USDJPY'?3:5;
+   const expectedDigits=['XAUUSD','BTCUSD','ETHUSD','USTEC','US30','US500','USOIL','UKOIL'].includes(symbol)?2:['XAGUSD','USDJPY'].includes(symbol)?3:5;
    assert.equal(precision,expectedDigits);assert.equal(tick,Number('1e-'+expectedDigits));console.log('STEP08 VERIFIED BROWSER METADATA',symbol,precision,tick);
   }
   await matrixFrame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
@@ -226,6 +243,13 @@ try{
   assert.ok(await matrixFrame.locator('#chart canvas').count());
   console.log('PASS mobile chart symbol/timeframe switching',symbol,expected,'history ready ms',performance.now()-switchStart);
  }
+ // Actual rapid catalogue switches: the final chosen instrument must own the metadata and history.
+ await matrixFrame.locator('#instrument-search').fill('EURGBP');await matrixFrame.locator('#symbol').selectOption('EURGBP');
+ await matrixFrame.locator('#instrument-search').fill('BTCUSD');await matrixFrame.locator('#symbol').selectOption('BTCUSD');
+ await matrixFrame.locator('#price[data-metadata-state="verified"][data-provider-precision="2"]').waitFor({timeout:30000});
+ await matrixFrame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
+ assert.equal(await matrixFrame.locator('#symbol').inputValue(),'BTCUSD');
+ console.log('PASS actual rapid catalogue selection final metadata/history ownership');
  assert.ok(await matrixFrame.locator('#resolution').isVisible());assert.equal(await matrixFrame.locator('[data-resolution="1"]').isVisible(),false);
  const mobileLayout=await matrixFrame.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,height:el.scrollHeight,viewportHeight:innerHeight,chart:document.getElementById('chart').getBoundingClientRect().height}));
  assert.ok(mobileLayout.width<=mobileLayout.viewport+1&&mobileLayout.height<=mobileLayout.viewportHeight+1&&mobileLayout.chart>300,'Chart must fit mobile without scrolling');

@@ -47,3 +47,5 @@ Step 07 final executable acceptance f032da57c75f1f530f377e419c2c383a26012c67: 15
 Step 08 c0242d67 11/11 development workflows PASS; Biquote 732 recent instruments and 63/63 metals/major Forex timeframe checks; https://github.com/hassan-87psp/PipSePaisa/actions/runs/47551243087. Catalogue and display work does not grant any original Pine acceptance; 0/9 unchanged. No customer runtime or unauthorized durable archive enabled.
 
 Step 08 catalogue selector isolated production PR #95 merged main 83c5ef7d401f97b19ac40772b5eadd89fef82d61, Pages 47552448782 PASS; all prior 159/159 Pine unit tests preserved. No comprehensive Pine checkpoint changes, no customer execution or persistent market archive activated.
+
+Step 08 independently accepted 8.1 and 8.2 in V2 (30/75) with 63/63 genuine metals/major Forex history and actual browser metadata; original Pine comprehensive remains 0/9. Production PR #95 exact asset and public catalogue browser probe passed 47552698486. No customer Pine execution.
