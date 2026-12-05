@@ -36,16 +36,25 @@ try{
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type()))console.log('Browser diagnostic:',m.text());});page.on('requestfailed',r=>console.log('Request failed:',new URL(r.url()).pathname,r.failure()?.errorText));
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
- async function ready(){try{await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:30000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});}catch(e){console.log('Drawing state:',await frame.locator('.drawing-note').textContent().catch(()=>null),'Chart status:',await frame.locator('#status').textContent().catch(()=>null),'Page errors:',errors);throw e;}}
+ async function ready(){try{await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:30000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});}catch(e){console.log('Drawing state:',await frame.locator('.drawing-note').textContent().catch(()=>null),'Chart status:',await frame.locator('#status').textContent().catch(()=>null),'Page errors:',errors);throw e;}}
  await ready();
  await frame.locator('[data-drawing="horizontal"]').click();
  await frame.locator('#chart').click({position:{x:160,y:100}});
  await page.waitForFunction(()=>window.saved('A').length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
+ const original=await page.evaluate(()=>window.saved('A')[0]);
+ await frame.locator('#draw-select').selectOption(original.id);
+ await frame.locator('#draw-color').fill('#2468ac');await page.waitForFunction(()=>window.saved('A')[0]?.color==='#2468ac');
+ await frame.locator('#draw-edit').click();await frame.locator('#chart').click({position:{x:190,y:150}});
+ await page.waitForFunction(p=>window.saved('A')[0]?.points[0].price!==p,original.points[0].price);
+ assert.equal((await page.evaluate(()=>window.saved('A')))[0].id,original.id);
+ await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await page.evaluate(()=>window.mount('A'));await ready();
- await frame.locator('#draw-undo').click();
+ await frame.locator('#draw-select').selectOption(original.id);
+ await frame.locator('#draw-delete').click();
  await page.waitForFunction(()=>window.saved('A').length===0);
  await frame.locator('[data-drawing="horizontal"]').click();
+ await frame.locator('[data-drawing="horizontal"][aria-pressed="true"]').waitFor();
  await frame.locator('#chart').click({position:{x:180,y:120}});
  await page.waitForFunction(()=>window.saved('A').length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
