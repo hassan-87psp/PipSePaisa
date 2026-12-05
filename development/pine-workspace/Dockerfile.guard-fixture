@@ -1,0 +1,4 @@
+# Test-only OS boundary probes. Never deploy this image.
+FROM psp-pine-fixture
+COPY guard-fixture.mjs /app/guard-fixture.mjs
+ENTRYPOINT ["node","--max-old-space-size=128","/app/guard-fixture.mjs"]

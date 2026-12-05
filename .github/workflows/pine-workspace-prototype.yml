@@ -101,6 +101,11 @@ jobs:
           timeout 30s docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 64 psp-pine-fixture < /tmp/pine-fixture.json > /tmp/pine-result.json
           node -e 'const r=require("/tmp/pine-result.json");require("node:assert/strict").equal(r.find(x=>x.title==="SMA").points.at(-1).value,123)'
 
+      - name: Controlled hostile workload and OS boundary acceptance
+        working-directory: development/pine-workspace
+        run: |
+          docker build -f Dockerfile.guard-fixture -t psp-pine-guard-fixture .
+          timeout 90s node guard-fixture.test.mjs
       - name: Actual isolated broker quotas cancellation and recovery
         working-directory: development/pine-workspace
         run: timeout 90s node isolated-broker.test.mjs
