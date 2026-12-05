@@ -28,7 +28,7 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw new Error('Invalid candle window.');
     const request=epoch,revision=bump(id);
     await checkOwner();guard(request,id,revision);
-    const plots=await runtime.run({source:row.source,candles});
+    const plots=await runtime.run({source:row.source,candles,inputOverrides:row.input_overrides||{}});
     guard(request,id,revision);await checkOwner();guard(request,id,revision);
     if(!Array.isArray(plots)||!plots.length||plots.length>32)throw new Error('Unsupported or empty plot output.');
     const allowedTimes=new Set(candles.map(c=>Math.floor(c.openTime/1000)));

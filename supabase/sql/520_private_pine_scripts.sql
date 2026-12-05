@@ -14,6 +14,7 @@ create table public.psp_private_pine_scripts (
     and jsonb_typeof(display_settings->'lineWidth')='number'
     and (display_settings->>'lineWidth') in ('1','2','3','4')
   ),
+  input_overrides jsonb not null default '{}'::jsonb check (jsonb_typeof(input_overrides)='object' and octet_length(input_overrides::text)<=16384),
   enabled boolean not null default false,
   updated_at timestamptz not null default now()
 );

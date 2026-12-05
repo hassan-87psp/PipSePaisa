@@ -75,3 +75,25 @@ test('private store refuses writes if account changed before database request',a
  await assert.rejects(store.remove('owned','A'),/Account changed/);
  assert.equal(requests,0);
 });
+
+test('Pine v5 runtime input overrides change calculated plots without changing source',async()=>{
+ const {Indicator}=await import('pinets');
+ const {validateInputOverrides}=await import('./input-overrides.mjs');
+ const code='//@version=5\nindicator("Configurable SMA", overlay=true)\nlen = input.int(3, "Length")\nplot(ta.sma(close,len),"SMA")';
+ const overrides=validateInputOverrides({Length:5});
+ const {plots:defaults}=await new PineTS(candles).run(code);
+ const {plots:changed}=await new PineTS(candles).run(new Indicator(code,{...overrides}));
+ assert.equal(defaults.SMA.data.at(-1).value,123);
+ assert.equal(changed.SMA.data.at(-1).value,122);
+ assert.throws(()=>validateInputOverrides(JSON.parse('{"__proto__":1}')),/title/);
+ assert.throws(()=>validateInputOverrides({Length:{value:5}}),/values/);
+ assert.throws(()=>validateInputOverrides({Length:Infinity}),/values/);
+});
+test('workspace passes stored runtime input overrides separately from original script',async()=>{
+ const {workspace,records,runtime}=harness();
+ records[0].input_overrides={Length:7};
+ const original=records[0].source;
+ let received;const run=runtime.run;runtime.run=async args=>{received=args;return run(args);};
+ await workspace.load();await workspace.addToChart('owned',candles);
+ assert.equal(received.source,original);assert.deepEqual(received.inputOverrides,{Length:7});workspace.dispose();
+});

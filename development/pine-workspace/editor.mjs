@@ -1,9 +1,11 @@
 // Not wired into production until licensing, data and security acceptance.
 export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,initialRecords=null}){
+  const parseInputs=text=>{try{return JSON.parse(text||'{}');}catch(e){throw Error('Pine inputs must be valid JSON');}};
   let selected=null,busy=false,disposed=false;
   const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
   const title=node('h2','My Private Indicators'), privacy=node('p','Only your account can access your saved scripts.');
   const list=node('select'), name=node('input'), source=node('textarea'), status=node('p');
+  const inputLabel=node('label','Pine inputs (advanced, optional)'),inputValues=node('textarea');inputValues.rows=3;inputValues.setAttribute('aria-label','Pine input overrides');inputValues.placeholder='{"Length":20,"Show levels":true}';inputLabel.append(inputValues);
   const color=node('input'),width=node('select');color.type='color';color.setAttribute('aria-label','Indicator line color');
   width.setAttribute('aria-label','Indicator line width');for(const n of [1,2,3,4])width.add(new Option(String(n),String(n)));
   name.placeholder='Indicator name';name.maxLength=120;name.setAttribute('aria-label','Indicator name');
@@ -13,18 +15,18 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   for(const b of [newButton,save,add,hide,remove])b.type='button';
   list.setAttribute('aria-label','Saved indicators');
   let records=[];
-  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';color.value=row?.display_settings?.lineColor||'#f59e0b';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';}
+  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);color.value=row?.display_settings?.lineColor||'#f59e0b';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
-  async function task(fn){if(busy||disposed)return;busy=true;for(const el of [list,name,source,color,width,newButton,save,add,hide,remove])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;if(!disposed)for(const el of [list,name,source,color,width,newButton,save,add,hide,remove])el.disabled=false;}}
+  async function task(fn){if(busy||disposed)return;busy=true;for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;if(!disposed)for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove])el.disabled=false;}}
   async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
-  async function persist(){const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{lineColor:color.value,lineWidth:Number(width.value)}});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
+  async function persist(){const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{lineColor:color.value,lineWidth:Number(width.value)},input_overrides:parseInputs(inputValues.value)});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
   list.onchange=()=>display(records.find(x=>x.id===list.value));
   newButton.onclick=()=>display(null);
   save.onclick=()=>task(async()=>{if(await persist())status.textContent='Private script saved.';});
   add.onclick=()=>task(async()=>{const row=await persist();if(!row)return;await workspace.addToChart(row.id,await getCandles());if(!disposed)status.textContent='Indicator added to your chart.';});
   hide.onclick=()=>task(async()=>{if(selected)await workspace.hide(selected);status.textContent='Indicator hidden.';});
   remove.onclick=()=>task(async()=>{if(!selected)return;if(!window.confirm('Delete this private indicator?'))return;await workspace.remove(selected);if(disposed)return;records=records.filter(x=>x.id!==selected);display(null);render();status.textContent='Deleted.';});
-  root.replaceChildren(title,privacy,list,newButton,name,source,color,width,save,add,hide,remove,status);
+  root.replaceChildren(title,privacy,list,newButton,name,source,inputLabel,color,width,save,add,hide,remove,status);
   display(null);task(refresh);
   return ()=>{disposed=true;workspace.dispose();root.replaceChildren();};
 }

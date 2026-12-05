@@ -1,4 +1,5 @@
 // Account-bound Pine storage adapter. Never use a service-role key in this module.
+import {validateInputOverrides} from './input-overrides.mjs';
 export function validateDisplaySettings(value={}) {
  const lineColor=value.lineColor??'#f59e0b',lineWidth=value.lineWidth??2;
  if(typeof lineColor!=='string'||!/^#[0-9a-fA-F]{6}$/.test(lineColor)||![1,2,3,4].includes(lineWidth))throw new Error('Invalid indicator display settings');
@@ -25,17 +26,17 @@ export function createPrivatePineStore(client) {
   }
   async function list(){
     const uid=await owner();
-    const result=unwrap(await client.from('psp_private_pine_scripts').select('id,name,source,pine_version,enabled,display_settings,updated_at').eq('user_id',uid).order('updated_at',{ascending:false}).limit(100));
+    const result=unwrap(await client.from('psp_private_pine_scripts').select('id,name,source,pine_version,enabled,display_settings,input_overrides,updated_at').eq('user_id',uid).order('updated_at',{ascending:false}).limit(100));
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
-  async function save({id,name,source,display_settings},expectedOwner){
+  async function save({id,name,source,display_settings,input_overrides},expectedOwner){
     const values=validate(name,source);
     const uid=await expectedIdentity(expectedOwner);
     const table=client.from('psp_private_pine_scripts');
-    const fields={...values,display_settings:validateDisplaySettings(display_settings),updated_at:new Date().toISOString(),enabled:false};
+    const fields={...values,display_settings:validateDisplaySettings(display_settings),input_overrides:validateInputOverrides(input_overrides),updated_at:new Date().toISOString(),enabled:false};
     const query=id?table.update(fields).eq('id',id).eq('user_id',uid):table.insert({...fields,user_id:uid});
-    const result=unwrap(await query.select('id,name,source,pine_version,enabled,display_settings,updated_at').single());
+    const result=unwrap(await query.select('id,name,source,pine_version,enabled,display_settings,input_overrides,updated_at').single());
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
