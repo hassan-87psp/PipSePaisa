@@ -30,17 +30,17 @@ function isFreshQuote(q,now,maxAgeMs=15000){
 }
 // Provider history is a rolling window. Closed bars take precedence over open duplicates.
 function normalizeHistory(raw,interval,now){
- const unique=new Map();let rejected=0;
+ const unique=new Map();let rejected=0,duplicates=0;
  for(const row of raw){
   try{
    const c=bar(row,interval);
    if(c.openTime>now+10000)throw new Error('Future candle');
-   const prior=unique.get(c.openTime);
+   const prior=unique.get(c.openTime);if(prior)duplicates++;
    if(!prior||(prior.isOpen&&!c.isOpen)||(prior.isOpen===c.isOpen&&c.volume>=prior.volume))unique.set(c.openTime,c);
   }catch(e){rejected++;}
  }
  if(!unique.size||rejected>Math.max(2,raw.length*0.05))throw new Error('Invalid provider OHLC response');
- return [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
+ const rows=[...unique.values()].sort((a,b)=>a.openTime-b.openTime);Object.defineProperty(rows,'quality',{value:Object.freeze({rawCount:raw.length,rejected,duplicates}),enumerable:false});return rows;
 }
 // Mid-price candle aggregation, no synthetic bars across gaps.
 function applyTick(previous,tick,resolution){
@@ -94,7 +94,7 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
 
 // Common bounded transport. Connection ownership and retry scheduling remain with the caller.
 function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={}){
- return async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
+ return async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},onDiagnostic=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw Error('SignalR client unavailable');
   const desired=new Set(resolution==null?[]:[timeframe(resolution)]),installed=new Set();let ready=false,revision=0,changes=Promise.resolve();
   let builder=new signalR.HubConnectionBuilder().withUrl('https://biquote.io/hubs/tick',{withCredentials:false,timeout:8000});
@@ -116,7 +116,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
    changes=changes.then(work,work);return changes.catch(()=>{if(!closed)onStatus('candle-unavailable');});
   }
   stop.setResolutions=async resolutions=>{if(closed)throw Error('Cancelled');if(!Array.isArray(resolutions)||resolutions.length>7)throw Error('Invalid candle subscriptions');const next=new Set(resolutions.map(timeframe));desired.clear();for(const x of next)desired.add(x);await reconcileCandles();};
-  connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
+  connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick){onDiagnostic('invalid');return;}if(tick.time<last){onDiagnostic('outOfOrder');return;}last=tick.time;onTick(tick);});
   connection.on('ReceiveCandle',raw=>{
    if(closed||raw?.symbol!==symbol||!desired.has(raw.interval))return;
    try{const c=bar(raw,raw.interval);if(c.closeTime>clock()+10000)return;const resolution=Object.keys(intervals).find(k=>intervals[k]===raw.interval);onCandle({...c,resolution,isOpen:false,providerClosed:true});}catch{/* Malformed provider events are ignored. */}
@@ -258,7 +258,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   }catch(e){if(epoch===generation)report(e);throw e;}finally{abort.removeEventListener('abort',cancel);if(work)void work.then(()=>inflight--,()=>inflight--);else inflight--;}
  }
  async function latest(symbol,signal,options){const ctx=context(symbol);return request('quote',signal,async s=>{const raw=await driver.latest(symbol,s,options);const value=normalizeEvent(raw,ctx,{receivedAt:clock()});received=value.receivedAt;return value;});}
- async function candles(symbol,resolution,count,signal){const ctx=context(symbol,resolution);if(!TF[resolution]||!ctx.resolution)throw fail('UNSUPPORTED_CAPABILITY','Unsupported timeframe');return request('history',signal,async s=>history(await driver.candles(symbol,resolution,count,s),ctx,{now:clock()}).rows);}
+ async function candles(symbol,resolution,count,signal){const ctx=context(symbol,resolution);if(!TF[resolution]||!ctx.resolution)throw fail('UNSUPPORTED_CAPABILITY','Unsupported timeframe');return request('history',signal,async s=>{const raw=await driver.candles(symbol,resolution,count,s),rows=history(raw,ctx,{now:clock()}).rows;if(raw.quality)Object.defineProperty(rows,'quality',{value:raw.quality,enumerable:false});return rows;});}
  async function active(signal){return request('catalogue',signal,async s=>(await driver.active(s)).map(row=>({...row,...context(row.symbol)})));}
  async function marketStatus(symbol,signal){support('marketStatus');return (await latest(symbol,signal)).marketState;}
  function connect(){alive();if(state==='authentication-required')return Promise.reject(fail('AUTHENTICATION_REQUIRED'));if(state==='disconnected'||state==='unavailable'||state==='degraded'||state==='rate-limited')set('connecting');return Promise.resolve();}
@@ -277,7 +277,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
   const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&['disconnected','unavailable'].includes(state))set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
-   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{lastRawAt=clock();const start=globalThis.performance?.now?.()??Date.now();const tick=normalizeEvent(raw,ctx,{receivedAt:lastRawAt});const result=rec.window.accept(tick);normalizationMs=(globalThis.performance?.now?.()??Date.now())-start;dedupPeak=Math.max(dedupPeak,rec.window.size());if(result!=='accepted'){dropped++;if(result==='duplicate')duplicates++;else if(result==='out-of-order')outOfOrder++;else invalid++;onDiagnostic(result==='duplicate'?'duplicate':result==='out-of-order'?'outOfOrder':'invalid');return;}received=tick.receivedAt;onTick(tick,{normalizationMs,contiguousSequence:caps.contiguousSequence===true});}catch{dropped++;invalid++;onDiagnostic('invalid');}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
+   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{lastRawAt=clock();const start=globalThis.performance?.now?.()??Date.now();const tick=normalizeEvent(raw,ctx,{receivedAt:lastRawAt});const result=rec.window.accept(tick);normalizationMs=(globalThis.performance?.now?.()??Date.now())-start;dedupPeak=Math.max(dedupPeak,rec.window.size());if(result!=='accepted'){dropped++;if(result==='duplicate')duplicates++;else if(result==='out-of-order')outOfOrder++;else invalid++;onDiagnostic(result==='duplicate'?'duplicate':result==='out-of-order'?'outOfOrder':'invalid');return;}received=tick.receivedAt;onTick(tick,{normalizationMs,contiguousSequence:caps.contiguousSequence===true});}catch{dropped++;invalid++;onDiagnostic('invalid');}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onDiagnostic:k=>{if(!valid())return;dropped++;if(k==='outOfOrder')outOfOrder++;else invalid++;onDiagnostic(k);},onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;
    if(typeof off.setResolutions==='function')stop.setResolutions=values=>off.setResolutions(values);
   })();
@@ -503,7 +503,7 @@ function createMonitor({clock=Date.now,mono=monoDefault,configuration={},offsetF
   if(records.size>=c.maxRecords){const evict=[...records].find(([,v])=>!v.session);if(!evict)throw fail('MONITOR_LIMIT');records.delete(evict[0]);}
   const now=mono();x={provider:p,instrument:i,basis,session:null,started:now,changed:now,state:'unknown',market:null,last:null,lastMono:null,quality:null,sequence:null,samples:ring(c.maxSamples),requests:ring(c.maxSamples),states:ring(c.maxSamples),errors:ring(c.maxSamples),history:ring(32),counts:{valid:0,invalid:0,duplicate:0,outOfOrder:0,stale:0,missingSequence:0,missingTicks:0,interruptions:0,reconnects:0,rateLimits:0,requestErrors:0,overflow:0,consumerErrors:0,distinctChanges:0},lastPrice:null,connectedSince:null,recoveredAt:null};records.set(k,x);return x;
  }
- function open(p,i,session,basis='unknown'){const x=record(p,i,basis);if(x.session===session)return;x.session=session;x.started=mono();x.changed=x.started;x.state='connecting';x.lastMono=null;x.firstValid=null;x.last=null;x.market=null;x.quality=null;x.delivery?.clear();x.authAt=null;x.rateAt=null;x.sequence=null;x.lastPrice=null;x.connectedSince=null;x.recoveredAt=null;x.samples.clear();x.states.clear();x.errors.clear();x.counts={valid:0,invalid:0,duplicate:0,outOfOrder:0,stale:0,missingSequence:0,missingTicks:0,interruptions:0,reconnects:0,rateLimits:0,requestErrors:0,overflow:0,consumerErrors:0,distinctChanges:0};}
+ function open(p,i,session,basis='unknown'){const x=record(p,i,basis);if(x.session===session)return;x.session=session;x.started=mono();x.changed=x.started;x.state='connecting';x.lastMono=null;x.firstValid=null;x.last=null;x.market=x.lastQuoteReceipt!=null?x.market:null;x.quality=x.lastQuoteReceipt!=null?x.quality:null;x.delivery?.clear();x.authAt=null;x.rateAt=null;x.sequence=null;x.lastPrice=null;x.connectedSince=null;x.recoveredAt=null;x.samples.clear();x.states.clear();x.errors.clear();x.counts={valid:0,invalid:0,duplicate:0,outOfOrder:0,stale:0,missingSequence:0,missingTicks:0,interruptions:0,reconnects:0,rateLimits:0,requestErrors:0,overflow:0,consumerErrors:0,distinctChanges:0};}
  function current(p,i,s){const x=records.get(key(p,i));return x&&x.session===s?x:null;}
  function close(p,i,s){const x=current(p,i,s);if(!x)return;x.session=null;x.state='disconnected';x.changed=mono();x.samples.clear();x.errors.clear();x.states.clear();x.requests.clear();x.history.clear();x.delivery?.clear();x.lastMono=null;x.lastPrice=null;x.sequence=null;}
  function state(p,i,s,value){const x=current(p,i,s);if(!x)return;const now=mono(),old=x.state;
@@ -536,7 +536,7 @@ function createMonitor({clock=Date.now,mono=monoDefault,configuration={},offsetF
   else if(type==='history'&&Array.isArray(result)){
    const seen=new Set();let invalid=0,duplicates=0,gaps=0,prior=null;const width=M.WIDTH[M.TF[resolution]];
    for(const row of result){if(row.provider!==p||row.instrument!==i||row.resolution!==resolution||!width||row.openTime%width!==0||row.closeTime!==row.openTime+width-1||![row.open,row.high,row.low,row.close].every(Number.isFinite)||row.low>Math.min(row.open,row.close)||row.high<Math.max(row.open,row.close))invalid++;if(seen.has(row.openTime))duplicates++;seen.add(row.openTime);if(prior!==null&&row.openTime>prior+width)gaps++;prior=row.openTime;}
-   x.history.push({at,available:result.length>0,returned:result.length,requested,invalid,duplicates,unclassifiedGaps:gaps,coverage:Number.isFinite(requested)&&requested>0?Math.min(1,result.length/requested):null,priceBasis:result[0]?.priceBasis??null});
+   x.history.push({at,available:result.length>0,returned:result.length,requested,invalid:invalid+(result.quality?.rejected??0),duplicates:duplicates+(result.quality?.duplicates??0),rawCount:result.quality?.rawCount??null,unclassifiedGaps:gaps,coverage:Number.isFinite(requested)&&requested>0?Math.min(1,result.length/requested):null,priceBasis:result[0]?.priceBasis??null});
   }
   x.requests.push({at,type,elapsed,ok:!error});
  }
@@ -636,7 +636,7 @@ function createRouter({manager,candidatesFor,authorize,configuration={},clock=Da
     const release=handles.get(old.provider);handles.delete(old.provider);if(release)await release();
    }catch{/* retain old source when transition prerequisites fail */}finally{busy=false;}
   }
-  async function start(x){const off=await view(x.provider).subscribe(x.alias,{...opts,signal,onTick:q=>{if(closed||signal.aborted||!selector.eligible(x,initial.contract))return;try{assertQuote(q,x);}catch{return;}if(initial.rows.length>1)void evaluate();if(x.provider===selected.provider)return opts.onTick?.(q);},onCandle:row=>{if(!closed&&!signal.aborted&&x.provider===selected.provider&&selector.eligible(x,initial.contract)&&row.provider===x.provider&&row.instrument===x.instrument&&row.priceBasis===x.contract.historyBasis)return opts.onCandle?.(row);},onStatus:v=>{if(!closed&&x.provider===selected.provider)opts.onStatus?.(v);},onResync:()=>x.provider===selected.provider?opts.onResync?.():undefined,onOverflow:e=>{if(x.provider===selected.provider)opts.onOverflow?.(e);}});if(closed||signal.aborted){await off();throw fail('CANCELLED');}handles.set(x.provider,off);}
+  async function start(x){const off=await view(x.provider).subscribe(x.alias,{...opts,signal,onTick:q=>{if(closed||signal.aborted)return;if(!selector.eligible(x,initial.contract)){if(x.provider===selected.provider)opts.onStatus?.('unavailable');return;}try{assertQuote(q,x);}catch{return;}if(initial.rows.length>1)void evaluate();if(x.provider===selected.provider)return opts.onTick?.(q);},onCandle:row=>{if(!closed&&!signal.aborted&&x.provider===selected.provider&&selector.eligible(x,initial.contract)&&row.provider===x.provider&&row.instrument===x.instrument&&row.priceBasis===x.contract.historyBasis)return opts.onCandle?.(row);},onStatus:v=>{if(!closed&&x.provider===selected.provider)opts.onStatus?.(v);},onResync:()=>x.provider===selected.provider?opts.onResync?.():undefined,onOverflow:e=>{if(x.provider===selected.provider)opts.onOverflow?.(e);}});if(closed||signal.aborted){await off();throw fail('CANCELLED');}handles.set(x.provider,off);}
   try{
    const selectedStart=start(selected);
    const others=opts.onTransition?initial.rows.filter(x=>x.provider!==selected.provider&&selector.eligible(x,initial.contract)).map(x=>start(x).catch(()=>{})):[];
