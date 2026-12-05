@@ -13,7 +13,7 @@ function reconcileHistory(previous,incoming,resolution){
   if(!local||!row.isOpen){byTime.set(row.openTime,row);continue;}
   if(!local.isOpen){continue;}
   if(local.partial){
-   byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:Math.max(row.volume,local.volume),partial:true});
+   byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:Math.max(row.volume,local.volume),partial:true,priceBasis:'unknown',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:'provider-bar-with-local-midpoint-updates'});
   }else{byTime.set(row.openTime,row);}
  }
  return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
@@ -100,7 +100,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
-   else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
+   else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false,completion:'closed'};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
    chart.updateCandle(next);
   }
   const gap=historyHasGap(s.rows,s.resolution,q.time);s.historyGap=gap;historyStatus(s,gap?'gap':'available');
