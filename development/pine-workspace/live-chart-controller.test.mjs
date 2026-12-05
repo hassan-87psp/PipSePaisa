@@ -30,3 +30,43 @@ test('symbol switch and reconnect clear old stream; late ticks cannot cross symb
  assert.equal(f.controller.candles()[0].close,1.10);
  }finally{await f.controller.dispose();}assert.equal(f.subs[1].closed,true);
 });
+
+test('initial streaming failure still loads REST history without claiming live quotes',async()=>{
+ const sets=[],statuses=[],quotes=[];
+ const controller=createLiveChartController({
+  feed:{subscribe:async()=>{throw Error('stream offline');},candles:async()=>[bar()]},
+  chart:{setCandles:rows=>sets.push(rows),updateCandle:()=>assert.fail('unexpected tick')},
+  onStatus:x=>statuses.push(x.state),onQuote:x=>quotes.push(x),now:()=>t
+ });
+ try{
+  await controller.open('XAUUSD','1');
+  assert.equal(controller.candles()[0].close,3650);
+  assert.equal(sets.at(-1).length,1);
+  assert.equal(statuses.at(-1),'disconnected');
+  assert.ok(!statuses.includes('live'));assert.deepEqual(quotes,[]);
+ }finally{await controller.dispose();}
+});
+test('failure of both streaming and REST is explicit and does not fabricate history',async()=>{
+ const statuses=[];
+ const controller=createLiveChartController({
+  feed:{subscribe:async()=>{throw Error('stream offline');},candles:async()=>{throw Error('REST offline');}},
+  chart:{setCandles:()=>{},updateCandle:()=>assert.fail('unexpected tick')},onStatus:x=>statuses.push(x.state),now:()=>t
+ });
+ try{
+  await assert.rejects(controller.open('XAUUSD','1'),/REST offline/);
+  assert.deepEqual(controller.candles(),[]);assert.equal(statuses.at(-1),'error');
+ }finally{await controller.dispose();}
+});
+test('late REST fallback cannot replace a newer symbol session',async()=>{
+ let resolveOld,started;const began=new Promise(r=>{started=r;});const oldHistory=new Promise(r=>{resolveOld=r;});
+ const sets=[];
+ const controller=createLiveChartController({
+  feed:{subscribe:async(symbol)=>{if(symbol==='XAUUSD')throw Error('stream offline');return async()=>{};},candles:async(symbol)=>{if(symbol==='XAUUSD'){started();return oldHistory;}return [bar(1.08)];}},
+  chart:{setCandles:rows=>sets.push(rows),updateCandle:()=>{}},now:()=>t
+ });
+ try{
+  const old=controller.open('XAUUSD','1');await began;
+  await controller.open('EURUSD','1');resolveOld([bar()]);await old;
+  assert.equal(controller.candles()[0].close,1.08);assert.equal(sets.at(-1)[0].close,1.08);
+ }finally{resolveOld([bar()]);await controller.dispose();}
+});

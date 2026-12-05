@@ -49,7 +49,16 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   if(!current(s))return;
   chart.setCandles([]);status(s,'connecting');
   try{
-   const stop=await feed.subscribe(symbol,{onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
+   let stop;
+   try{
+    stop=await feed.subscribe(symbol,{onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
+   }catch{
+    // A transport outage must not prevent loading valid REST history. Never label it live.
+    if(!current(s))return;
+    await refresh(s);
+    status(s,'disconnected');
+    return;
+   }
    if(!current(s)){await stop();return;}s.stop=stop;
    await refresh(s);
    if(!current(s))return;
