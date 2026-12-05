@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {build} from 'esbuild';
+import {PineTS} from 'pinets';
+const bundle=await build({entryPoints:['chart-adapter.mjs'],bundle:true,write:false,format:'iife',globalName:'PSPChart',platform:'browser'});
+const candles=Array.from({length:30},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}));
+const {plots}=await new PineTS(candles).run('//@version=6\nindicator("SMA", overlay=true)\nplot(ta.sma(close, 3), "SMA")');
+const lines=Object.entries(plots).filter(([,p])=>Array.isArray(p.data)&&p.data.some(x=>Number.isFinite(x.value))).map(([title,p])=>({title,points:p.data.filter(x=>Number.isFinite(x.value)).map(x=>({time:Math.floor(x.time/1000),value:x.value}))}));
+const browser=await chromium.launch({headless:true});
+try{
+  for(const size of [{width:1440,height:900},{width:390,height:844}]){
+    const page=await browser.newPage({viewport:size});
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.setContent('<div id="chart" style="width:100%;height:70vh"></div>');
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    const result=await page.evaluate(({candles,lines})=>{
+      const adapter=PSPChart.createPineChart(document.querySelector('#chart'));
+      adapter.setCandles(candles);
+      const layer=adapter.add('fixture',lines);
+      const count=adapter.layerCount();
+      const tail=layer.series[0].data().at(-1).value;
+      adapter.updateCandle({...candles.at(-1),close:130});
+      adapter.remove(layer);
+      const removed=adapter.layerCount()===0;
+      return {count,tail,removed,canvases:document.querySelectorAll('#chart canvas').length};
+    },{candles,lines});
+    assert.equal(result.count,1);assert.equal(result.tail,129);assert.equal(result.removed,true);assert.ok(result.canvases>0);assert.deepEqual(errors,[]);
+    await page.close();console.log('PASS browser chart',size);
+  }
+}finally{await browser.close();}

@@ -1,0 +1,112 @@
+name: Pine workspace internal prototype
+on:
+  pull_request:
+    paths:
+      - 'development/pine-workspace/**'
+      - 'supabase/sql/520_private_pine_scripts.sql'
+      - 'supabase/sql/521_private_chart_drawings.sql'
+      - '.github/workflows/pine-workspace-prototype.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Test-only PineTS dependency (no customer scripts or credentials)
+        working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-audit --no-fund --no-save pinets@0.13.1
+      - name: Verify fixture execution and account lifecycle
+        working-directory: development/pine-workspace
+        run: |
+          node --check editor.mjs
+          node --test prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs
+          node --check drawing-tools.mjs
+
+  chart-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install test-only dependencies
+        working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund pinets@0.13.1 lightweight-charts@5.0.8 playwright@1.51.1 esbuild@0.25.0 @microsoft/signalr@8.0.7
+      - name: Install Chromium
+        working-directory: development/pine-workspace
+        run: npx playwright install --with-deps chromium
+      - name: Real browser chart fixture
+        working-directory: development/pine-workspace
+        run: |
+          node browser-test.mjs
+          node portal-tab.test.mjs
+      - name: Live provider browser and Pine overlay acceptance
+        working-directory: development/pine-workspace
+        run: timeout 90s node biquote-browser-test.mjs
+  database-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run disposable PostgreSQL RLS checks
+        env:
+          PGPASSWORD: fixture-only
+        run: psql -h localhost -U postgres -d fixture -v ON_ERROR_STOP=1 -f development/pine-workspace/rls-test.sql
+  runtime-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build fixture runner
+        working-directory: development/pine-workspace
+        run: docker build -t psp-pine-fixture .
+      - name: Compute synthetic Pine fixture with network and resource restrictions
+        run: |
+          node -e 'console.log(JSON.stringify({source:"//@version=6\nindicator(\"SMA\", overlay=true)\nplot(ta.sma(close, 3), \"SMA\")",candles:Array.from({length:24},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}))}))' > /tmp/pine-fixture.json
+          timeout 30s docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 64 psp-pine-fixture < /tmp/pine-fixture.json > /tmp/pine-result.json
+          node -e 'const r=require("/tmp/pine-result.json");require("node:assert/strict").equal(r.find(x=>x.title==="SMA").points.at(-1).value,123)'
+
+  biquote-live-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install pinned SignalR test client
+        working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund @microsoft/signalr@8.0.7
+      - name: Probe public Biquote live history and Gold tick movement
+        working-directory: development/pine-workspace
+        run: timeout 90s node biquote-live-probe.mjs
