@@ -108,3 +108,10 @@ Public candle endpoint documented; exchange spot is not a broker CFD. Market Dat
 Technical: documented; approval: pending; activation: disabled. Cost figures are offering-specific, not negotiated pricing.
 
 Biquote technical evidence: 47505620347 (410×7 historical), 47506505715 (live browser and recovery), 47506505840 (isolated Auth/rollback). Existing deployment unchanged. No repeated full catalogue requests. Stooq browser verification not bypassed; unpublished commercial terms remain unknown.
+Additional official instrument evidence (retail instruments do not establish market-data API entitlement):
+- exness: https://www.exness.com/metatrader-5/
+- dukascopy: https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/
+- swissquote: https://www.swissquote.com/en-eu/private/trade/products/forex/precious-metals
+- fxcm: https://www.fxcm.com/markets/accounts/cfd-trading/
+- oanda: https://www.oanda.com/bvi-en/cfds/hours-of-operation/
+Biquote official reference identifies Yahoo Finance bootstrap, MT5 history and tick aggregation; upstream permission and retention remain conditional. No new source enabled.

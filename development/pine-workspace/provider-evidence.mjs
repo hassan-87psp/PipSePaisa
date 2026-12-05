@@ -97,7 +97,7 @@ export const providerDefinitions=[
     "activation": "existing-only",
     "permissionEvidence": "https://api.biquote.io/terms.html",
     "contact": "https://api.biquote.io/terms.html",
-    "notes": "Terms dated 2026-09-30 allow own-product commercial display, caching, storage and derived results subject to ability to grant rights; no public raw API, bulk downloads, sublicensing or competing data service. Upstream grants/retention and custom runtime scope not independently confirmed. Prior release real historical matrix, live browser and SignalR accepted; 15000/min provider published, app caps are not provider limits. Terms expressly allow indicative last-price display; quotes are not guaranteed executable/exchange-licensed. No SLA, terms can change. Biquote credit optional, upstream requirements unknown. Contact support@biquote.io per terms; separate signed agreement required to extend terms.",
+    "notes": "Terms dated 2026-09-30 allow own-product commercial display, caching, storage and derived results subject to ability to grant rights; no public raw API, bulk downloads, sublicensing or competing data service. Upstream grants/retention and custom runtime scope not independently confirmed. Prior release real historical matrix, live browser and SignalR accepted; 15000/min provider published, app caps are not provider limits. Terms expressly allow indicative last-price display; quotes are not guaranteed executable/exchange-licensed. No SLA, terms can change. Biquote credit optional, upstream requirements unknown. Contact support@biquote.io per terms; separate signed agreement required to extend terms. Documentation identifies historical bootstrap from Yahoo Finance plus MT5 and aggregation; upstream source terms specifically require verification. Provider history limits match existing core caps. Public terms do not guarantee non-infringement.",
     "apiOwner": "Biquote service operator; legal identity and upstream contracts unverified",
     "operationalConfig": {
       "baseUrl": "https://biquote.io",
@@ -133,11 +133,12 @@ export const providerDefinitions=[
       "https://biquote.io/docs/",
       "https://api.biquote.io/terms.html",
       "https://api.biquote.io/docs/",
-      "https://biquote.io/"
+      "https://biquote.io/",
+      "https://api.biquote.io/docs/"
     ],
     "coverageStatus": {
-      "gold": "documented-or-mapped",
-      "forex": "documented-or-candidate",
+      "gold": "existing XAUUSD broker/provider indicative quote; prior live/historical evidence",
+      "forex": "existing verified six-symbol matrix and historical catalogue",
       "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
     },
     "probeStatus": "prior-live-verified",
@@ -359,12 +360,14 @@ export const providerDefinitions=[
       "https://www.fxcm.com/pro/market-data/api/",
       "https://www.fxcm.com/pro/market-data/fx-price-feed/",
       "https://www.fxcm.com/pro/market-data/cfd-price-feed/",
-      "https://www.fxcm.com/pro/market-data/support-and-contact/"
+      "https://www.fxcm.com/pro/market-data/support-and-contact/",
+      "https://www.fxcm.com/markets/accounts/cfd-trading/"
     ],
     "coverageStatus": {
-      "gold": "unknown",
+      "gold": "retail/broker gold CFD or metals offering documented; data-only entitlement unverified",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.fxcm.com/markets/accounts/cfd-trading/"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
@@ -472,12 +475,14 @@ export const providerDefinitions=[
       "https://wiki.dukascopy.com/en/development/strategy-api/historical-data/overview-historical-data/",
       "https://www.dukascopy.com/swiss/english/about/faq/",
       "https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/?mob=1",
-      "https://www.dukascopy.com/land/wl/?lang=en"
+      "https://www.dukascopy.com/land/wl/?lang=en",
+      "https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/"
     ],
     "coverageStatus": {
-      "gold": "unknown",
+      "gold": "retail/broker gold CFD or metals offering documented; data-only entitlement unverified",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.dukascopy.com/swiss/english/forex/forex-trading-accounts/link/"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
@@ -584,12 +589,14 @@ export const providerDefinitions=[
       "https://www.swissquote.com/en/institutional/solutions/technology/apis/forex",
       "https://www.swissquote.com/en-ch/private/trade/platforms/forex-cfds/fix-api",
       "https://www.swissquote.com/en-ch/private/trade/platforms/forex-cfds/fix-api?sq_mobile=1",
-      "https://www.swissquote.com/en/institutional/clients/brokers"
+      "https://www.swissquote.com/en/institutional/clients/brokers",
+      "https://www.swissquote.com/en-eu/private/trade/products/forex/precious-metals"
     ],
     "coverageStatus": {
-      "gold": "unknown",
+      "gold": "retail/broker gold CFD or metals offering documented; data-only entitlement unverified",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.swissquote.com/en-eu/private/trade/products/forex/precious-metals"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
@@ -690,12 +697,14 @@ export const providerDefinitions=[
     "sources": [
       "https://www.exness.com",
       "https://insights.exness.com/trading-basics/forex-data/",
-      "https://www.exness.com/contact/"
+      "https://www.exness.com/contact/",
+      "https://www.exness.com/metatrader-5/"
     ],
     "coverageStatus": {
-      "gold": "unknown",
+      "gold": "retail/broker gold CFD or metals offering documented; data-only entitlement unverified",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.exness.com/metatrader-5/"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
@@ -808,23 +817,25 @@ export const providerDefinitions=[
     "activation": "disabled",
     "permissionEvidence": null,
     "contact": "https://www.oanda.com/foreign-exchange-data-services/en/exchange-rates-api/api-developers/",
-    "notes": "Existing adapter aliases are technical mappings only, entitlement varies by account/entity. v20 requires account/token and API license; commercial business API distinct subscription product. No free redistribution rights established. v20 guide: 120 REST requests/sec, 20 active streams, separate new-connection limit 2/sec. https://developer.oanda.com/rest-live-v20/development-guide/",
+    "notes": "Existing adapter aliases are technical mappings only, entitlement varies by account/entity. v20 requires account/token and API license; commercial business API distinct subscription product. No free redistribution rights established. v20 guide: 120 REST requests/sec, 20 active streams, separate new-connection limit 2/sec. https://developer.oanda.com/rest-live-v20/development-guide/ FXTrade Practice API is separate; no practice-account creation performed.",
     "sources": [
       "https://www.oanda.com",
       "https://developer.oanda.com/rest-live-v20/introduction/",
       "https://www.oanda.com/us-en/legal/",
       "https://developer.oanda.com/rest-live-v20/development-guide/",
-      "https://www.oanda.com/foreign-exchange-data-services/en/exchange-rates-api/api-plans/"
+      "https://www.oanda.com/foreign-exchange-data-services/en/exchange-rates-api/api-plans/",
+      "https://www.oanda.com/bvi-en/cfds/hours-of-operation/"
     ],
     "coverageStatus": {
-      "gold": "documented-or-mapped",
+      "gold": "retail/broker gold CFD or metals offering documented; data-only entitlement unverified",
       "forex": "documented-or-candidate",
-      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence."
+      "instrumentIdentity": "Exact aliases only; availability requires actual entitlement evidence.",
+      "goldEvidence": "https://www.oanda.com/bvi-en/cfds/hours-of-operation/"
     },
     "probeStatus": "not-probed",
     "accessConditions": {
       "dataOnly": null,
-      "sandbox": null,
+      "sandbox": true,
       "requiredAgreement": "unknown",
       "delay": null,
       "historicalDepth": null,
