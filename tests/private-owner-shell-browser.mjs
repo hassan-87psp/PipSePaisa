@@ -28,6 +28,10 @@ try{
    assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-popups');await page.frameLocator('iframe').locator('#fixture-chart').waitFor();
    assert.equal(await page.locator('#pine-toggle').isEnabled(),true);assert.equal(await page.locator('#private-editor').isVisible(),false);
    assert.equal(await page.locator('#owner-workspace').isVisible(),true);
+   await page.frameLocator('iframe').locator('body').evaluate(()=>{const nonce=document.querySelector('meta[name=psp-drawing-nonce]').content;window.prefReply=null;window.addEventListener('message',e=>{if(e.source===parent&&e.origin==='https://www.pipsepaisa.com'&&e.data?.type==='psp-preferences-result')window.prefReply=e.data;});parent.postMessage({type:'psp-preferences-save',nonce,requestId:'fixture-save',value:{theme:'dark',favoriteTools:['rectangle'],token:'not-stored'}},'https://www.pipsepaisa.com');});
+   await page.frameLocator('iframe').locator('body').evaluate(()=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Preference acknowledgement timeout')),3000);const check=()=>{if(window.prefReply){clearTimeout(timer);resolve(window.prefReply);}else requestAnimationFrame(check);};check();})).then(r=>{assert.equal(r.ok,true);assert.equal(r.value.theme,'dark');assert.equal(r.value.token,undefined);});
+   assert.match(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:owner')),/rectangle/);
+   assert.equal(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:other')),null);
    assert.equal(await page.locator('header').count(),0);assert.equal(await page.locator('#editor-bar').evaluate(e=>e.getBoundingClientRect().height),32);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#editor-resize').isVisible(),true);
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
