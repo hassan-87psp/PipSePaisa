@@ -80,7 +80,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
   const merged=reconcileClosedCandle(s.rows,row,s.resolution);
   if(merged===s.rows)return;
-  chart.setCandles(merged);s.rows=s.engine.replace(merged,{preserveOrder:true});s.gapBucket=null;
+  s.rows=s.engine.replace(merged,{preserveOrder:true});chart.setCandles(s.rows);s.gapBucket=null;
   s.historyGap=Number.isFinite(s.lastTick)&&s.engine.gap(s.lastTick);
   historyStatus(s,s.historyGap?'gap':'available');
  }
@@ -95,7 +95,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
    s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
-   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=s.engine.replace(merged,{preserveOrder:wasReady});s.ready=true;s.gapBucket=null;
+   const merged=reconcileHistory(s.rows,rows,s.resolution);s.rows=s.engine.replace(merged,{preserveOrder:wasReady});chart.setCandles(s.rows);s.ready=true;s.gapBucket=null;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&s.engine.gap(s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
