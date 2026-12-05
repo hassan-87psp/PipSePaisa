@@ -1,4 +1,5 @@
 // Not wired into production until licensing, data and security acceptance.
+import {pineHighlight} from './source-highlight.mjs';
 import {describePineInputs} from './pine-input-schema.mjs';
 export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,initialRecords=null}){
   const parseInputs=text=>{try{return JSON.parse(text||'{}');}catch(e){throw Error('Pine inputs must be valid JSON');}};
@@ -35,7 +36,9 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   for(const b of [validate,newButton,save,add,hide,remove,duplicate])b.type='button';
   list.setAttribute('aria-label','Saved indicators');
   let records=[];
-  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);colorOverride=!!row?.display_settings?.lineColor;widthOverride=!!row?.display_settings?.lineWidth;color.value=row?.display_settings?.lineColor||'#2962ff';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';renderSettings();}
+  let undoStack=[],redoStack=[],previousText='',highlightFrame=0;
+  function resetHistory(){undoStack=[];redoStack=[];previousText=source.value;}
+  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);colorOverride=!!row?.display_settings?.lineColor;widthOverride=!!row?.display_settings?.lineWidth;color.value=row?.display_settings?.lineColor||'#2962ff';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';resetHistory();renderSettings();}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
   async function task(fn){if(busy||disposed)return;busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=false;}}
   async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
@@ -56,9 +59,17 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   editorToggle.setAttribute('aria-expanded','true');indicatorToggle.setAttribute('aria-expanded','true');
   editorToggle.onclick=()=>{panel.hidden=!panel.hidden;editorToggle.setAttribute('aria-expanded',String(!panel.hidden));};
   indicatorToggle.onclick=()=>{manager.hidden=!manager.hidden;indicatorToggle.setAttribute('aria-expanded',String(!manager.hidden));};
-  const sourceWrap=node('div'),gutter=node('pre');sourceWrap.className='pine-source';gutter.setAttribute('aria-hidden','true');source.wrap='off';sourceWrap.append(gutter,source);
-  function lines(){const n=source.value.split('\n').length;gutter.textContent=Array.from({length:n},(_,i)=>i+1).join('\n');gutter.scrollTop=source.scrollTop;}
-  source.addEventListener('input',lines);source.addEventListener('scroll',()=>{gutter.scrollTop=source.scrollTop;});
+  const sourceWrap=node('div'),gutter=node('pre'),stack=node('div'),highlight=node('pre');sourceWrap.className='pine-source';gutter.setAttribute('aria-hidden','true');source.wrap='off';stack.className='pine-input-stack';highlight.className='pine-highlight';highlight.setAttribute('aria-hidden','true');stack.append(highlight,source);sourceWrap.append(gutter,stack);
+  style.textContent+='.psp-pine-editor .pine-input-stack{position:relative;min-width:0;min-height:0;overflow:hidden}.psp-pine-editor .pine-input-stack pre,.psp-pine-editor .pine-input-stack textarea{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;text-align:left;background:transparent;letter-spacing:0;white-space:pre;overflow:auto;tab-size:4;font:13px/20px monospace;padding:8px;scrollbar-gutter:stable}.psp-pine-editor .pine-input-stack .pine-highlight{color:#131722;pointer-events:none;user-select:none}.psp-pine-editor .pine-input-stack.highlighted textarea{color:transparent;caret-color:#131722}.psp-pine-editor .pine-input-stack.highlighted textarea::selection{background:#2962ff33;color:transparent}.pine-token-keyword{color:#8250df}.pine-token-string{color:#116329}.pine-token-comment{color:#6e7781}.pine-token-number{color:#0550ae}.pine-token-function{color:#953800}';
+  function syncScroll(){gutter.scrollTop=source.scrollTop;highlight.scrollTop=source.scrollTop;highlight.scrollLeft=source.scrollLeft;}
+  function paint(){highlightFrame=0;if(disposed)return;const tokens=pineHighlight(source.value);stack.classList.toggle('highlighted',!!tokens);highlight.replaceChildren();if(!tokens)return;const fragment=document.createDocumentFragment();for(const token of tokens){if(token.kind==='plain')fragment.append(document.createTextNode(token.text));else{const span=node('span');span.className='pine-token-'+token.kind;span.textContent=token.text;fragment.append(span);}}fragment.append(document.createTextNode('\n'));highlight.append(fragment);syncScroll();}
+  function requestPaint(){if(!highlightFrame)highlightFrame=requestAnimationFrame(paint);}
+  function remember(){if(source.value!==previousText){undoStack.push(previousText);if(undoStack.length>8)undoStack.shift();redoStack=[];previousText=source.value;}}
+  function history(from,to){if(busy||!from.length)return;to.push(source.value);if(to.length>8)to.shift();source.value=from.pop();previousText=source.value;lines();renderSettings();source.focus();}
+  const undo=node('button','Undo edit'),redo=node('button','Redo edit');undo.type=redo.type='button';undo.onclick=()=>history(undoStack,redoStack);redo.onclick=()=>history(redoStack,undoStack);
+  source.addEventListener('keydown',ev=>{if((ev.ctrlKey||ev.metaKey)&&['z','y'].includes(ev.key.toLowerCase())){ev.preventDefault();if(ev.key.toLowerCase()==='y'||ev.shiftKey)redo.click();else undo.click();}});
+  function lines(){const n=source.value.split('\n').length;gutter.textContent=Array.from({length:n},(_,i)=>i+1).join('\n');syncScroll();requestPaint();}
+  source.addEventListener('input',()=>{remember();lines();});source.addEventListener('scroll',syncScroll);
   const search=node('input'),find=node('button','Find next');search.placeholder='Find in source';search.setAttribute('aria-label','Find in Pine source');find.type='button';
   find.onclick=()=>{const q=search.value;if(!q)return;let index=source.value.indexOf(q,source.selectionEnd);if(index<0)index=source.value.indexOf(q);if(index<0){status.textContent='No match.';return;}source.focus();source.setSelectionRange(index,index+q.length);source.scrollTop=Math.max(0,(source.value.slice(0,index).split('\n').length-2)*20);};
   search.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find.click();}};
@@ -67,9 +78,9 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   const removeFromChart=node('button','Remove from Chart');removeFromChart.type='button';removeFromChart.onclick=()=>hide.click();
   const show=node('button','Show');show.type='button';show.onclick=()=>add.click();
   add.classList.add('pine-primary');manager.className='pine-manager';manager.append(row(title,list,newButton,duplicate,show,hide,removeFromChart,remove));
-  panel.append(row(name,search,find,expand),sourceWrap,settings,advanced,row(save,validate,add));
+  panel.append(row(name,search,find,undo,redo,expand),sourceWrap,settings,advanced,row(save,validate,add));
   root.replaceChildren(style,row(editorToggle,indicatorToggle),manager,panel,status);
   const observer=new MutationObserver(lines);observer.observe(list,{childList:true});list.addEventListener('change',lines);newButton.addEventListener('click',lines);
   display(null);lines();task(refresh);
-  return ()=>{disposed=true;observer.disconnect();workspace.dispose();root.replaceChildren();root.classList.remove('psp-pine-editor');};
+  return ()=>{disposed=true;if(highlightFrame)cancelAnimationFrame(highlightFrame);observer.disconnect();workspace.dispose();root.replaceChildren();root.classList.remove('psp-pine-editor');};
 }

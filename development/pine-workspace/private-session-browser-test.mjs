@@ -48,6 +48,12 @@ try{
  await page.getByText('Advanced settings',{exact:true}).click();
  await page.getByLabel('Indicator line color').fill('#2468ac');
  await page.getByLabel('Indicator line width').selectOption('4');
+ const codeEditor=page.getByRole('textbox',{name:'Pine Script source'}),originalSource=await codeEditor.inputValue();
+ await codeEditor.fill(originalSource+'\n// fixture edit');
+ await page.getByRole('button',{name:'Undo edit',exact:true}).click();assert.equal(await codeEditor.inputValue(),originalSource);
+ await page.getByRole('button',{name:'Redo edit',exact:true}).click();assert.ok((await codeEditor.inputValue()).endsWith('// fixture edit'));
+ await page.locator('.pine-token-comment').filter({hasText:'fixture edit'}).waitFor({state:'attached'});
+ await page.getByRole('button',{name:'Undo edit',exact:true}).click();
  await page.getByRole('button',{name:'Validate',exact:true}).click();
  await page.getByRole('status').filter({hasText:'Validation passed.'}).waitFor();assert.equal(await page.evaluate(()=>window.layers()),0);
  await page.getByRole('button',{name:'Add to Chart',exact:true}).click();
