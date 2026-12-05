@@ -96,7 +96,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
   if(q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.lastBid=q.bid;s.lastAsk=q.ask;s.received=now();
-  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000){s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'snapshot');return;}onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
+  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000){s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'history-error');return;}onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
@@ -120,7 +120,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!current(s)||s.refreshing||now()<Math.max(s.nextHistoryAt,feed.restBlockedUntil?.()||0))return;
   s.refreshing=true;s.lastHistoryAttempt=now();
   try{
-   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if(e.status===429||e.status===503||e.status===400||e.status===404)throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
+   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if([400,401,403,404,429,503].includes(e.status))throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
    if(!current(s))return;
    if(!rows.length)throw new Error('No history');
    if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
@@ -150,8 +150,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   }finally{s.polling=false;}
  }
  function schedule(s){
-  if(!current(s)||s.retry||s.connecting)return;
-  const delay=Math.min(30000,retryBaseMs*2**Math.min(s.failures++,5));
+  if(!current(s)||s.retry||s.connecting||s.failures>=4)return;
+  const delay=Math.min(30000,Math.round(retryBaseMs*2**s.failures++*(0.9+Math.random()*0.2)));
   s.retry=setTimeout(()=>{s.retry=null;void connect(s);},delay);
  }
  async function connect(s){
@@ -194,7 +194,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  }
  function candles(){return session?.rows.map(c=>({...c}))||[];}
  async function dispose(){if(disposed)return;disposed=true;close(session);session=null;}
- return {open,candles,dispose};
+ function resume(){const s=session;if(!s||!current(s))return;s.failures=0;if(s.streamFault)void connect(s);void refresh(s);void poll(s);}
+ return {open,candles,dispose,resume};
 }
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
@@ -296,6 +297,7 @@ document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
 async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
+window.addEventListener('online',()=>controller.resume());
 window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}

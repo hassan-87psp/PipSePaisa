@@ -239,7 +239,7 @@ function validateAdapter(a){
 function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,maxSubscriptions=1,requestTimeoutMs=12000}){
  if(!driver||typeof contextFor!=='function'||typeof id!=='string'||!capabilities.every(k=>typeof caps?.[k]==='boolean')||!Number.isInteger(maxRequests)||maxRequests<1||maxRequests>32||!Number.isInteger(maxSubscriptions)||maxSubscriptions<1||maxSubscriptions>8||!Number.isInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>30000)throw fail('INVALID_ADAPTER');
  for(const [cap,method] of [['quote','latest'],['history','candles'],['catalogue','active'],['stream','subscribe']])if(caps[cap]&&typeof driver[method]!=='function')throw fail('INVALID_ADAPTER');
- let state='disconnected',disposed=false,epoch=0,scopeAbort=new AbortController(),inflight=0,received=0,lastError=null,dropped=0;const subscriptions=new Map();let serial=Promise.resolve();
+ let state='disconnected',disposed=false,epoch=0,scopeAbort=new AbortController(),inflight=0,received=0,lastError=null,dropped=0,invalid=0,duplicates=0,outOfOrder=0,dedupPeak=0,lastRawAt=null,normalizationMs=null;const subscriptions=new Map();let serial=Promise.resolve();
  function set(next){if(state!==next)state=checkState(state,next);}
  function alive(){if(disposed)throw fail('DISPOSED');}
  function support(cap){alive();if(!caps[cap])throw fail('UNSUPPORTED_CAPABILITY','Unsupported capability: '+cap);}
@@ -277,7 +277,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
   const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&['disconnected','unavailable'].includes(state))set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
-   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{const tick=normalizeEvent(raw,ctx,{receivedAt:clock()});const result=rec.window.accept(tick);if(result!=='accepted'){dropped++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
+   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{lastRawAt=clock();const start=globalThis.performance?.now?.()??Date.now();const tick=normalizeEvent(raw,ctx,{receivedAt:lastRawAt});const result=rec.window.accept(tick);normalizationMs=(globalThis.performance?.now?.()??Date.now())-start;dedupPeak=Math.max(dedupPeak,rec.window.size());if(result!=='accepted'){dropped++;if(result==='duplicate')duplicates++;else if(result==='out-of-order')outOfOrder++;else invalid++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;invalid++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;
    if(typeof off.setResolutions==='function')stop.setResolutions=values=>off.setResolutions(values);
   })();
@@ -287,7 +287,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  function disconnect(){const task=async()=>{epoch++;scopeAbort.abort();scopeAbort=new AbortController();await Promise.all([...subscriptions.values()].map(stopRecord));if(!disposed)set('disconnected');};serial=serial.then(task,task);return serial;}
  async function reconnect(){await disconnect();await connect();} // Consumer resubscribes explicitly, no hidden duplicate connection.
  async function dispose(){if(disposed)return serial;disposed=true;set('disposed');return disconnect();}
- return Object.freeze(validateAdapter({id,capabilities:Object.freeze({...caps}),connect,disconnect,subscribe,unsubscribe:stop=>{if(typeof stop!=='function')throw fail('INVALID_SUBSCRIPTION');return stop();},latest,candles,active,marketStatus,health:()=>Object.freeze({state,receivedAt:received||null,lastError,dropped,inflight,subscriptions:subscriptions.size,retryAt:driver.restBlockedUntil?.()??0}),connectionState:()=>state,reconnect,dispose,restBlockedUntil:()=>driver.restBlockedUntil?.()??0}));
+ return Object.freeze(validateAdapter({id,capabilities:Object.freeze({...caps}),connect,disconnect,subscribe,unsubscribe:stop=>{if(typeof stop!=='function')throw fail('INVALID_SUBSCRIPTION');return stop();},latest,candles,active,marketStatus,health:()=>Object.freeze({state,receivedAt:received||null,lastError,dropped,invalid,duplicates,outOfOrder,lastRawAt,normalizationMs,dedupPeak,dedupEntries:[...subscriptions.values()].reduce((n,x)=>n+x.window.size(),0),inflight,subscriptions:subscriptions.size,retryAt:driver.restBlockedUntil?.()??0}),connectionState:()=>state,reconnect,dispose,restBlockedUntil:()=>driver.restBlockedUntil?.()??0}));
 }
 const biquoteCapabilities=Object.freeze({stream:true,quote:true,history:true,catalogue:true,marketStatus:true,bidAsk:true,tradedPrice:false,tickVolume:true,actualVolume:false,timestamp:true,sequence:false,subscriptions:true,pagination:false});
 // Legacy Biquote display adapter only; not a grant for storage, redistribution or customer Pine execution.
@@ -313,10 +313,10 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  const defs=new Map(),slots=new Map();for(const d of definitions){if(!d||typeof d.id!=='string'||typeof d.resolve!=='function'||defs.has(d.id))throw err('INVALID_PROVIDER');defs.set(d.id,Object.freeze({...d}));}
  let disposed=false,total=0,requests=0;const metrics={peakConnections:0,peakSubscriptions:0,peakQueue:0,peakRequests:0,listenerCount:0,overflow:0,rejected:0,processed:0};
  function alive(){if(disposed)throw err('DISPOSED');}
- function resolve(id,symbol,use){alive();const def=defs.get(id);if(!def)throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);const mapped=def.resolve(symbol);if(!mapped||typeof mapped.instrument!=='string'||typeof mapped.providerSymbol!=='string')throw err('UNSUPPORTED_INSTRUMENT');return mapped;}
+ function resolve(id,symbol,use){alive();const def=defs.get(id);if(!def)throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);const mapped=def.resolve(symbol,use);if(!mapped||typeof mapped.instrument!=='string'||typeof mapped.providerSymbol!=='string')throw err('UNSUPPORTED_INSTRUMENT');return mapped;}
  function slot(id,use,symbol){
   alive();if(!defs.has(id))throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);
-  if(slots.has(id))return slots.get(id);if(slots.size>=L.providers)throw err('PROVIDER_LIMIT');
+  if(slots.has(id)){const existing=slots.get(id);if(existing.stopping)throw err('PROVIDER_STOPPING');return existing;}if(slots.size>=L.providers)throw err('PROVIDER_LIMIT');
   const adapter=m.validateAdapter(create(id));if(adapter.id!==id)throw err('PROVIDER_IDENTITY_MISMATCH');
   const s={id,adapter,records:new Map(),scope:new AbortController(),requests:0,requestTimes:[],metrics:{events:0,rejected:0,overflow:0,delivered:0,consumerErrors:0,queuePeak:0,lastMessageAt:null,lastEventAt:null,lastDeliveryAt:null,lastQueueMs:null,lastDeliveryMs:null,startupMs:null,reconnections:0,reconnectMs:null,requests:0,rateLimited:0},state:'disconnected',cooldown:0};slots.set(id,s);return s;
  }
@@ -352,10 +352,10 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   for(const c of rec.consumers.values()){if(kind==='candle'&&c.resolution!==value.resolution)continue;deliver(c,item);}
  }
  function stateEvent(rec,state){
-  if(rec.closing)return;const s=rec.s,sm=s.metrics;
+  if(rec.closing||rec.abort.signal.aborted)return;const s=rec.s,sm=s.metrics;
   if(state==='reconnecting'){rec.reconnectAt=mono();sm.reconnections++;}
   if(state==='connected'&&rec.reconnectAt!=null){sm.reconnectMs=mono()-rec.reconnectAt;rec.reconnectAt=null;}
-  recordState(s,rec,state==='connected'?'subscribed':state);
+  recordState(s,rec,state==='connected'?'subscribed':state==='candle-unavailable'||state==='error'?'degraded':state);
   for(const c of rec.consumers.values())if(!c.removed)safe(c.onStatus,state);
  }
  function resolutions(rec){return [...new Set([...rec.consumers.values()].filter(c=>!c.removed&&c.resolution!=null).map(c=>c.resolution))].sort();}
@@ -365,7 +365,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   if(signature===rec.signature)return Promise.resolve();
   if(typeof rec.stop.setResolutions!=='function')return Promise.reject(err('UNSUPPORTED_CAPABILITY','Unsupported timeframe subscription change'));
   rec.signature=signature;
-  rec.change=rec.change.then(()=>{if(rec.closing)return;return rec.stop.setResolutions(next);}).catch(e=>{rec.signature=null;stateEvent(rec,'candle-unavailable');throw e;});
+  const change=()=>{if(rec.closing)return;return rec.stop.setResolutions(next);};rec.change=rec.change.then(change,change).catch(e=>{rec.signature=null;stateEvent(rec,'candle-unavailable');throw e;});
   return rec.change;
  }
  function closeRecord(rec){
@@ -412,29 +412,29 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  function retain(id,symbol){
   const s=slots.get(id);if(!s||disposed)return ()=>{};
   const mapped=resolve(id,symbol,'stream'),rec=s.records.get(keyOf(mapped));if(!rec||rec.closing||!rec.stop||rec.state!=='subscribed')return ()=>{};
-  rec.holds++;let done=false;return ()=>{if(done)return;done=true;if(rec.closing)return;rec.holds--;if(!rec.holds&&!rec.consumers.size)void closeRecord(rec);else void syncResolution(rec).catch(()=>{});};
+  if(rec.holds>=L.consumersPerSubscription)throw err('CONSUMER_LIMIT');rec.holds++;let done=false;return ()=>{if(done)return;done=true;if(rec.closing)return;rec.holds--;if(!rec.holds&&!rec.consumers.size)void closeRecord(rec);else void syncResolution(rec).catch(()=>{});};
  }
  function request(id,use,symbol,signal,fn){
   if(symbol!=null)resolve(id,symbol,use);const s=slot(id,use,symbol);if(signal?.aborted)return Promise.reject(err('CANCELLED','Cancelled'));
-  const now=clock();if(now<Math.max(s.cooldown,s.adapter.restBlockedUntil()))return Promise.reject(Object.assign(err('RATE_LIMITED'),{status:429,retryAt:Math.max(s.cooldown,s.adapter.restBlockedUntil())}));
+  const now=clock();if(now<s.cooldown)return Promise.reject(Object.assign(err('RATE_LIMITED'),{status:s.cooldownStatus??429,retryAt:s.cooldown}));
   while(s.requestTimes.length&&s.requestTimes[0]<=now-60000)s.requestTimes.shift();
   const quota=Math.min(L.requestsPerMinute,defs.get(id).requestsPerMinute??L.requestsPerMinute);
   if(s.requestTimes.length>=quota){s.metrics.rateLimited++;return Promise.reject(Object.assign(err('REQUEST_RATE_BUDGET'),{status:429,retryAt:s.requestTimes[0]+60000}));}
   if(requests>=L.pendingRequests||s.requests>=L.pendingRequests)return Promise.reject(err('REQUEST_BUDGET'));
   requests++;s.requests++;s.requestTimes.push(now);s.metrics.requests++;metrics.peakRequests=Math.max(metrics.peakRequests,requests);
   const combined=AbortSignal.any([s.scope.signal,...(signal?[signal]:[])]);
-  return Promise.resolve().then(()=>fn(s.adapter,combined)).catch(e=>{if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
+  return Promise.resolve().then(()=>fn(s.adapter,combined)).catch(e=>{if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldownStatus=e.status;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
  }
  function view(id){return Object.freeze({
   id,subscribe:(symbol,opts)=>subscribe(id,symbol,opts),retain:symbol=>retain(id,symbol),
-  latest:(symbol,signal,options)=>request(id,'quote',symbol,signal,(a,s)=>a.latest(symbol,s,options)),
-  candles:(symbol,resolution,count,signal)=>request(id,'history',symbol,signal,(a,s)=>a.candles(symbol,resolution,count,s)),
+  latest:(symbol,signal,options)=>request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options)),
+  candles:(symbol,resolution,count,signal)=>request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s)),
   active:signal=>request(id,'catalogue',null,signal,(a,s)=>a.active(s)),
   restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
   dispose:()=>dispose(),health:()=>health()
  });}
  function health(){return {limits:L,activeProviders:[...slots.values()].filter(s=>s.records.size).length,connections:connectionCount(),subscriptions:total,pendingRequests:requests,...metrics,providers:[...slots.values()].map(s=>({id:s.id,state:s.state,connections:s.records.size,consumers:[...s.records.values()].reduce((n,r)=>n+r.consumers.size,0),queue:[...s.records.values()].reduce((n,r)=>n+[...r.consumers.values()].reduce((a,c)=>a+c.queue.length,0),0),...s.metrics,adapter:s.adapter.health()}))};}
- async function disconnect(id){const s=slots.get(id);if(!s)return;s.scope.abort();await Promise.all([...s.records.values()].map(closeRecord));await s.adapter.dispose();s.requestTimes.length=0;slots.delete(id);}
+ async function disconnect(id){const s=slots.get(id);if(!s)return;if(s.stopping)return s.stopping;s.scope.abort();s.stopping=Promise.all([...s.records.values()].map(closeRecord)).then(()=>s.adapter.dispose()).finally(()=>{s.requestTimes.length=0;slots.delete(id);});return s.stopping;}
  let disposal;
  function dispose(){if(disposal)return disposal;disposed=true;disposal=Promise.all([...slots.keys()].map(disconnect)).then(()=>{});return disposal;}
  async function startMany(specs){alive();if(!Array.isArray(specs)||specs.length>L.subscriptions)throw err('SUBSCRIPTION_LIMIT');return Promise.allSettled(specs.map(x=>subscribe(x.id,x.symbol,x.options)));}
@@ -442,8 +442,8 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
 }
 function createExistingBiquoteManager(options={}){
  // Only the existing read-only Biquote scope. No fixture registrations in this factory.
- const core=globalThis.PSPBiquoteCore;
- return createManager({definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:symbol=>{core.symbolName(symbol);return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>m.createExistingBiquoteAdapter(options)});
+ const core=globalThis.PSPBiquoteCore,known=new Set(['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','BTCUSD','ETHUSD']);
+ return createManager({clock:options.clock??Date.now,definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:(symbol,use)=>{core.symbolName(symbol);if(use==='stream'&&!known.has(symbol))throw err('UNSUPPORTED_INSTRUMENT','Unverified Biquote symbol');return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>{const a=m.createExistingBiquoteAdapter(options);return Object.freeze({...a,async active(signal){const rows=await a.active(signal);known.clear();for(const s of ['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','BTCUSD','ETHUSD'])known.add(s);for(const row of rows.slice(0,4096))known.add(row.symbol);return rows;}});}});
 }
 Object.defineProperty(globalThis,'PSPParallelMarket',{value:Object.freeze({createManager,createExistingBiquoteManager,defaultLimits}),configurable:false,writable:false});
 })();
