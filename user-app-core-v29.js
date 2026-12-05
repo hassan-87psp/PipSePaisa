@@ -349,87 +349,33 @@
   }
 
   // Independent public UI preview only; no data feed, script collection or runtime is activated.
-  function pspInstallAdvancedChartsPreview(){
-    if(!currentUser || currentUser.is_anonymous)return;
-    const oldNav=document.querySelector('#sidebar .menu-item[data-page="charts"]');
-    const oldPage=document.getElementById('page-charts');
-    if(!oldNav||!oldPage||document.getElementById('page-advancedcharts'))return;
-    const make=function(tag,txt){const el=document.createElement(tag);if(txt)el.textContent=txt;return el;};
-    const nav=make('div');nav.className='menu-item';nav.dataset.page='advancedcharts';
-    nav.style.order='7';nav.tabIndex=0;nav.setAttribute('role','button');
-    const icon=make('span','📈');icon.className='menu-icon';
-    const label=make('span','Advanced Charts');
-    const preview=make('span','PREVIEW');preview.style.cssText='margin-left:auto;font-size:8px;font-weight:700;padding:2px 5px;border-radius:8px;background:var(--border);color:var(--text-muted);';
-    nav.append(icon,label,preview);
-    nav.onclick=function(){showPage('advancedcharts',nav);};
-    nav.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
-    oldNav.insertAdjacentElement('afterend',nav);
-    const page=make('div');page.className='page';page.id='page-advancedcharts';
-    const card=make('section');card.style.cssText='max-width:100%;margin:0 auto;padding:0;border:1px solid var(--border);border-radius:16px;background:var(--card-bg,transparent);';
-    const list=make('div');list.id='pspAdvancedLiveHost';list.style.cssText='width:100%;margin-bottom:0;';
-    card.append(list);page.append(card);oldPage.insertAdjacentElement('afterend',page);
-  }
-
-  function pspSetAdvancedPreviewActive(active){
-    const host=document.getElementById('pspAdvancedLiveHost');if(!host)return;
-    if(!active){host.replaceChildren();return;}
-    if(host.querySelector('iframe'))return;
-    const frame=document.createElement('iframe');
-    frame.title='Advanced Charts live market preview';
-    frame.setAttribute('sandbox','allow-scripts');
-    frame.referrerPolicy='no-referrer';
-    frame.src='/advanced-chart-preview/?v=20261205-batch1';
-    frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#fff;';
-    // Private source storage is independent of the unavailable Pine runtime.
-    if(typeof window!=='undefined'&&window.__pspPrivateScriptsEnabled!==false&&typeof currentUser!=='undefined'&&currentUser?.id&&!currentUser.is_anonymous&&typeof sb!=='undefined'&&sb){
-      const owner=currentUser.id,editor=document.createElement('section');
-      editor.setAttribute('aria-label','Private Pine scripts');
-      editor.style.cssText='width:100%;min-width:0;';
-      // Append only after the existing frame has been mounted. No source enters the iframe.
-      queueMicrotask(()=>{
-        if(!frame.isConnected||currentUser?.id!==owner)return;
-        host.append(editor);
-        const isCurrent=()=>editor.isConnected&&frame.isConnected&&currentUser?.id===owner&&!currentUser.is_anonymous;
-        let cleanup;
-        const observer=new MutationObserver(()=>{if(!isCurrent()){cleanup?.();observer.disconnect();editor.replaceChildren();}});
-        observer.observe(host,{childList:true});
-        import('/development/pine-workspace/storage-only.mjs?v=1').then(async mod=>{
-          if(!isCurrent())return;
-          const dispose=await mod.mountPrivateScriptStorage(editor,{client:sb,owner,isCurrent});
-          if(!isCurrent()){dispose();return;}cleanup=dispose;
-        }).catch(()=>{if(isCurrent())editor.textContent='Private script storage unavailable.';});
-      });
-    }
-    // Enable cloud persistence only when the authenticated storage schema is accessible.
-    // Explicit false is a rollback switch; absent schema retains existing session-only chart.
-    if(typeof window!=='undefined'&&window.__pspCloudDrawingsEnabled!==false&&typeof currentUser!=='undefined'&&currentUser?.id&&!currentUser.is_anonymous&&typeof sb!=='undefined'&&sb){
-      const owner=currentUser.id,original=frame.src;
-      frame.src='about:blank';host.append(frame);
-      const isCurrent=()=>frame.isConnected&&host.querySelector('iframe')===frame&&currentUser?.id===owner&&!currentUser.is_anonymous;
-      import('/development/pine-workspace/drawing-frame-bridge.mjs').then(async mod=>{
-        if(!isCurrent())return;
-        const {data:identity,error:authError}=await sb.auth.getUser();
-        if(authError||identity?.user?.id!==owner||identity.user.is_anonymous||!isCurrent())throw Error('Drawing account unavailable');
-        const {error:storageError}=await sb.from('psp_private_chart_drawings').select('user_id').eq('user_id',owner).limit(1);
-        if(storageError||!isCurrent())throw Error('Drawing storage unavailable');
-        const bridge=mod.prepareDrawingFrame({frame,client:sb,owner,isCurrent,sourceUrl:original});
-        const observer=new MutationObserver(()=>{if(!isCurrent()){bridge.dispose();observer.disconnect();}});
-        observer.observe(document.body,{childList:true,subtree:true});
-        window.addEventListener('pagehide',()=>{bridge.dispose();observer.disconnect();},{once:true});
-        frame.src=bridge.url;
-      }).catch(()=>{if(isCurrent())frame.src=original;});
-      return;
-    }
-    host.append(frame);
+  // Only the server-authorized, session-bound owner gets a navigation entry.
+  let pspOwnerNavEpoch=0,pspOwnerNavTimer=null;
+  function pspRemoveAdvancedChartsNav(){document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')?.remove();}
+  async function pspInstallAdvancedChartsPreview(){
+    const epoch=++pspOwnerNavEpoch,owner=currentUser?.id;
+    pspRemoveAdvancedChartsNav();clearTimeout(pspOwnerNavTimer);
+    if(!owner||currentUser.is_anonymous||!sb)return;
+    try{
+      const {data,error}=await sb.rpc('psp_private_chart_access_v1');
+      if(epoch!==pspOwnerNavEpoch||currentUser?.id!==owner||error||data!==true)return;
+      const oldNav=document.querySelector('#sidebar .menu-item[data-page="charts"]');if(!oldNav)return;
+      const nav=document.createElement('div');nav.className='menu-item';nav.dataset.page='advancedcharts';nav.style.order='7';nav.tabIndex=0;nav.setAttribute('role','link');
+      const icon=document.createElement('span');icon.className='menu-icon';icon.textContent='📈';
+      const label=document.createElement('span');label.textContent='Advanced Charts';nav.append(icon,label);
+      nav.onclick=()=>location.assign('/advancedcharts/');nav.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
+      oldNav.insertAdjacentElement('afterend',nav);
+      pspOwnerNavTimer=setTimeout(()=>void pspInstallAdvancedChartsPreview(),30000);
+    }catch{pspRemoveAdvancedChartsNav();}
   }
 
   function showPage(page, el) {
-    if(page==='advancedcharts'&&(!currentUser||!document.getElementById('page-advancedcharts'))){page='charts';el=document.querySelector('.menu-item[data-page="charts"]');}
+    if(page==='advancedcharts'){location.assign('/advancedcharts/');return;}
     if(_disabledTabs[page] && !PSP_ALWAYS_VISIBLE_TABS[page] && page!=='dashboard'){ page='dashboard'; el=document.querySelector('.menu-item[data-page="dashboard"]'); }
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
-    pspSetAdvancedPreviewActive(page==='advancedcharts');
+
 
     if (window.innerWidth <= 768) {
       const side=document.getElementById('sidebar');
@@ -6063,6 +6009,7 @@
     _authListenerBound = true;
 
     sb.auth.onAuthStateChange((event, session) => {
+      if(event==='SIGNED_OUT'||(session?.user?.id&&session.user.id!==currentUser?.id)){++pspOwnerNavEpoch;clearTimeout(pspOwnerNavTimer);pspRemoveAdvancedChartsNav();}
       // Never await Supabase/database calls inside this callback.
       setTimeout(function(){
         if (event === 'PASSWORD_RECOVERY') {
