@@ -1,10 +1,11 @@
-const kinds=new Set(['trendline','rectangle','fibonacci','horizontal']);
+const arities=Object.freeze({"trendline":2,"rectangle":2,"fibonacci":2,"horizontal":1,"vertical":1,"horizontal-ray":1,"ray":2,"extended":2,"ellipse":2,"triangle":3,"channel":3,"fib-extension":3,"price-label":1,"text":1,"arrow":2,"price-range":2,"date-range":2,"date-price-range":2});
+const kinds=new Set(Object.keys(arities));
 const resolutions=new Set(['1','5','15','30','60','240','D']);
 function drawingStyle(value){
  if(value==null)return undefined;
  if(typeof value!=='object'||Array.isArray(value))throw Error('Invalid drawing style');
  const color=v=>/^#[0-9a-fA-F]{6}$/.test(v||'')?v:undefined;
- return {fillColor:color(value.fillColor),opacity:Number.isFinite(value.opacity)?Math.max(0,Math.min(1,value.opacity)):.12,borderWidth:[1,2,3,4].includes(value.borderWidth)?value.borderWidth:1,borderStyle:['solid','dashed','dotted'].includes(value.borderStyle)?value.borderStyle:'solid',extension:['none','left','right','both'].includes(value.extension)?value.extension:'none',text:typeof value.text==='string'?value.text.slice(0,120):'',locked:value.locked===true,hidden:value.hidden===true};
+ return {fillColor:color(value.fillColor),opacity:Number.isFinite(value.opacity)?Math.max(0,Math.min(1,value.opacity)):.12,borderWidth:[1,2,3,4].includes(value.borderWidth)?value.borderWidth:1,borderStyle:['solid','dashed','dotted'].includes(value.borderStyle)?value.borderStyle:'solid',extension:['none','left','right','both'].includes(value.extension)?value.extension:'none',text:typeof value.text==='string'?value.text.slice(0,120):'',locked:value.locked===true,hidden:value.hidden===true,...(value.textColor!=null?{textColor:color(value.textColor)}:{}),...(value.textSize!=null?{textSize:[10,12,14,16,18,20].includes(value.textSize)?value.textSize:12}:{}),...(value.textAlign!=null?{textAlign:['left','center','right'].includes(value.textAlign)?value.textAlign:'center'}:{}),...(value.fillVisible!=null?{fillVisible:value.fillVisible!==false}:{}),...(value.borderVisible!=null?{borderVisible:value.borderVisible!==false}:{}),...(value.borderOpacity!=null?{borderOpacity:Number.isFinite(value.borderOpacity)?Math.max(0,Math.min(1,value.borderOpacity)):1}:{})};
 }
 function point(p){if(!p||!Number.isSafeInteger(p.time)||p.time<=0||!Number.isFinite(p.price)||p.price<=0)throw new Error('Invalid drawing point');return {time:p.time,price:p.price};}
 export function validateDrawings(rows){
@@ -13,7 +14,7 @@ export function validateDrawings(rows){
  return rows.map(row=>{
   if(!row||typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||ids.has(row.id)||!kinds.has(row.kind))throw new Error('Invalid drawing');
   ids.add(row.id);
-  if(!Array.isArray(row.points)||row.points.length!==(row.kind==='horizontal'?1:2))throw new Error('Invalid drawing anchors');
+  if(!Array.isArray(row.points)||row.points.length!==arities[row.kind])throw new Error('Invalid drawing anchors');
   return {id:row.id,kind:row.kind,points:row.points.map(point),color:/^#[0-9a-fA-F]{6}$/.test(row.color||'')?row.color:'#f59e0b',...(row.style==null?{}:{style:drawingStyle(row.style)})};
  });
 }
