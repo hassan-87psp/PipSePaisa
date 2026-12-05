@@ -43,6 +43,33 @@ drawing.open('XAUUSD','1');assert.equal(drawing.rows().length,2);
 drawing.undo();assert.equal(drawing.rows().length,1);
 drawing.select('fibonacci');drawing.add({time:100,price:2000});drawing.add({time:160,price:2020});assert.equal(drawing.rows().at(-1).kind,'fibonacci');
 console.log('PASS drawing selection, cancellation, undo and symbol/timeframe isolation');
+// Step 08 focused actual recent catalogue probe; never treat listing as live-stream acceptance.
+const catalogueFeed=createBiquoteFeed({});
+const catalogue=vm.runInContext('PSPBiquoteCore.createInstrumentCatalogue',context)({load:signal=>catalogueFeed.active(signal,{recent:true})});
+const discoveryStart=performance.now();await catalogue.refresh();const discoveryMs=performance.now()-discoveryStart;
+const allCatalogue=catalogue.search(),categories={};
+for(const entry of allCatalogue)categories[entry.category]=(categories[entry.category]||0)+1;
+const lookupStart=performance.now();for(const entry of allCatalogue)assert.equal(catalogue.get(entry.symbol).id,entry.id);
+const lookupMs=performance.now()-lookupStart;
+const searchStart=performance.now();const goldMatches=catalogue.search('XAUUSD');const searchMs=performance.now()-searchStart;
+assert.ok(goldMatches.some(x=>x.symbol==='XAUUSD'),'Gold missing from recent catalogue');
+console.log('STEP08 ACTUAL CATALOGUE',JSON.stringify({snapshot:catalogue.snapshot(),categories,discoveryMs,lookupMs,searchMs,providerTypes:[...new Set(allCatalogue.map(x=>x.type))],brokerActive:allCatalogue.filter(x=>x.brokerActive===true).length,brokerInactive:allCatalogue.filter(x=>x.brokerActive===false).length,contractUnknown:allCatalogue.filter(x=>x.contractType===null).length}));
+const required=['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD'];
+const extraMajors=['AUDUSD','USDCAD','USDCHF','NZDUSD'];
+const representatives=['forex-crosses','forex-exotics','indices','commodities'].map(category=>allCatalogue.find(x=>x.category===category&&x.brokerActive!==false)?.symbol).filter(Boolean);
+const prioritySymbols=[...new Set([...required,...representatives])],priorityEvidence=[];
+for(const symbol of prioritySymbols){
+ const entry=catalogue.get(symbol);
+ if(!entry||entry.brokerActive===false){priorityEvidence.push({symbol,listing:'unavailable'});continue;}
+ const evidence={symbol,listing:'recent',type:entry.type,description:entry.description,upstreamSource:entry.upstreamSource,contractType:entry.contractType,history:{},quote:null};
+ try{const q=await catalogueFeed.latest(symbol,AbortSignal.timeout(10000),{allowStale:true});assert.equal(q.providerSymbol,symbol);evidence.quote={state:q.marketState??null,priceBasis:q.priceBasis,provider:q.provider,available:true};}catch(error){evidence.quote={available:false,error:error.message};}
+ for(const resolution of extraMajors.includes(symbol)?['1','5','15','30','60','240','D']:['1']){
+  try{const bars=await catalogueFeed.candles(symbol,resolution,20,AbortSignal.timeout(10000));assert.ok(bars.length);assert.ok(bars.every((b,i)=>b.providerSymbol===symbol&&b.low>0&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close)&&(i===0||b.openTime>bars[i-1].openTime)));evidence.history[resolution]={available:true,bars:bars.length};}catch(error){evidence.history[resolution]={available:false,error:error.message};}
+ }
+ priorityEvidence.push(evidence);
+}
+console.log('STEP08 ACTUAL PRIORITY EVIDENCE',JSON.stringify(priorityEvidence));
+catalogue.dispose();await catalogueFeed.dispose();
 // Keep real streaming assertions, choosing a currently open instrument.
 const goldResponse=await fetch('https://biquote.io/api/XAUUSD',{signal:AbortSignal.timeout(15000)});
 assert.ok(goldResponse.ok,'Gold market-state endpoint unavailable');

@@ -124,6 +124,68 @@ function retryDelayMs(header,status,now){
 function restError(status,retryAt,message){
  const e=new Error(message||'Biquote request failed: '+status);e.status=status;e.retryAt=retryAt;return e;
 }
+
+// Provider-qualified identities; listing is not a quote, stream, session or contract verification.
+const catalogueMajors=new Set(['EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD']);
+const catalogueCurrencies=new Set(['USD','EUR','GBP','JPY','AUD','CAD','CHF','NZD']);
+function catalogueCategory(symbol,type){
+ const t=type.trim().toLowerCase().replace(/[^a-z]/g,'');
+ if(['metal','metals','preciousmetal','preciousmetals'].includes(t)||['commodity','commodities','forex','fx'].includes(t)&&/^(XAU|XAG|XPT|XPD)[A-Z]{3}$/.test(symbol))return 'metals';
+ if(['forex','fx','currency','currencies','forexmajor','forexminors','forexminor','forexmajors','forexcross','forexexotic'].includes(t)){
+  if(/^(XAU|XAG|XPT|XPD)[A-Z]{3}$/.test(symbol))return 'metals';
+  if(catalogueMajors.has(symbol))return 'forex-majors';
+  if(/^[A-Z]{6}$/.test(symbol)&&catalogueCurrencies.has(symbol.slice(0,3))&&catalogueCurrencies.has(symbol.slice(3)))return 'forex-crosses';
+  return /^[A-Z]{6}$/.test(symbol)?'forex-exotics':'other';
+ }
+ if(['index','indices','indexes','stockindex','stockindices'].includes(t))return 'indices';
+ if(['commodity','commodities','energy','energies','oil'].includes(t))return 'commodities';
+ if(['crypto','cryptocurrency','cryptocurrencies','cryptos'].includes(t))return 'crypto';
+ return 'other';
+}
+function validateCatalogue(raw){
+ if(!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error('Invalid symbol catalogue');
+ const seen=new Set();
+ return raw.map(row=>{
+  if(!row||typeof row.name!=='string'||! /^[A-Z0-9._-]{1,32}$/.test(row.name)||seen.has(row.name)||row.type!=null&&typeof row.type!=='string'||row.description!=null&&typeof row.description!=='string')throw Error('Invalid or duplicate catalogue record');
+  seen.add(row.name);
+  return {symbol:row.name,description:(row.description||row.name).slice(0,240),type:(row.type||'').slice(0,80),exchange:typeof row.exchange==='string'?row.exchange.slice(0,100):null,upstreamSource:typeof row.source==='string'?row.source.slice(0,100):null,brokerActive:typeof row.isActive==='boolean'?row.isActive:null};
+ });
+}
+function createInstrumentCatalogue({load,clock=Date.now,minimumRefreshMs=60000}={}){
+ if(typeof load!=='function'||!Number.isFinite(minimumRefreshMs)||minimumRefreshMs<1000)throw Error('Invalid catalogue loader');
+ let entries=new Map(),verifiedAt=null,attemptedAt=null,inflight=null,disposed=false,abort=null,removed=new Set(),lastFailure=false;
+ function get(symbol){return entries.get(symbol)??null;}
+ function snapshot(){return {verifiedAt,listed:entries.size,removed:[...removed]};}
+ const searchKey=s=>String(s).toUpperCase().replace(/[\s/._-]/g,'');
+ function search(query='',category='all'){
+  const key=searchKey(String(query).slice(0,160));
+  return [...entries.values()].filter(x=>(category==='all'||x.category===category)&&(!key||searchKey(x.symbol).includes(key)||searchKey(x.description).includes(key))).sort((a,b)=>a.symbol.localeCompare(b.symbol));
+ }
+ async function refresh(){
+  if(disposed)throw Error('Catalogue disposed');
+  if(inflight)return inflight;
+  if(attemptedAt!==null&&clock()-attemptedAt<minimumRefreshMs){if(verifiedAt===null||lastFailure)throw Error('Catalogue refresh cooldown');return snapshot();}
+  attemptedAt=clock();abort=new AbortController();
+  const signal=abort.signal;
+  inflight=(async()=>{
+   const rows=await load(signal);
+   if(disposed||signal.aborted)throw Error('Catalogue cancelled');
+   if(!Array.isArray(rows)||!rows.length||rows.length>4096)throw Error('Invalid catalogue');
+   const next=new Map(),at=clock();
+   for(const row of rows){
+    if(!row||typeof row.symbol!=='string'||! /^[A-Z0-9._-]{1,32}$/.test(row.symbol)||next.has(row.symbol)||row.provider!=='biquote'||row.providerSymbol!==row.symbol||row.instrument!=='BIQUOTE:'+row.symbol||typeof row.type!=='string'||typeof row.description!=='string')throw Error('Invalid catalogue identity');
+    const category=catalogueCategory(row.symbol,row.type),currencyPair=/^[A-Z]{6}$/.test(row.symbol)&&(category.startsWith('forex-')||category==='metals');
+    const base=currencyPair?row.symbol.slice(0,3):null,quote=currencyPair?row.symbol.slice(3):null;
+    next.set(row.symbol,Object.freeze({id:row.instrument,symbol:row.symbol,provider:row.provider,providerSymbol:row.providerSymbol,description:row.description,type:row.type,category,listed:true,verifiedAt:at,exchange:row.exchange??null,upstreamSource:row.upstreamSource??null,brokerActive:row.brokerActive??null,recentlyQuoted:row.recentlyQuoted===true?true:null,baseCurrency:base,quoteCurrency:quote,pipConvention:category.startsWith('forex-')&&quote?(quote==='JPY'?0.01:0.0001):null,contractType:null,pricePrecision:null,minimumIncrement:null,session:null,timezone:null,quoteAvailable:null,streamingAvailable:null,historicalAvailable:null}));
+   }
+   removed=new Set([...entries.keys()].filter(k=>!next.has(k)));entries=next;verifiedAt=at;return snapshot();
+  })();
+  try{const result=await inflight;lastFailure=false;return result;}catch(e){lastFailure=true;throw e;}finally{inflight=null;abort=null;}
+ }
+ function dispose(){disposed=true;abort?.abort();entries.clear();removed.clear();}
+ return Object.freeze({refresh,get,search,snapshot,dispose});
+}
+
 function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
  const base='https://biquote.io';
  let blockedUntil=0,blockedStatus=0;
@@ -140,10 +202,9 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
   const data=await res.json();if(signal?.aborted)throw new Error('Cancelled');return data;
  }
  async function latest(symbol,signal,{allowStale=false}={}){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol)+(allowStale?'?allowStale=true':''),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
- async function active(signal){
-  const rows=await json('/api/active',signal);
-  if(!Array.isArray(rows))throw new Error('Invalid symbol catalogue');
-  return rows.filter(x=>typeof x.name==='string'&&/^[A-Z0-9._-]{1,32}$/.test(x.name)).map(x=>({symbol:x.name,description:String(x.description||x.name),type:String(x.type||'')}));
+ async function active(signal,{recent=false}={}){
+  const rows=await json(recent?'/api/symbols?quotedWithinDays=7':'/api/active',signal);
+  return validateCatalogue(rows).map(row=>({...row,recentlyQuoted:recent?true:null}));
  }
  async function candles(symbol,resolution,count=500,signal){
   symbolName(symbol);const interval=timeframe(resolution);
@@ -206,7 +267,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
  };
 }
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,validateCatalogue,createInstrumentCatalogue,catalogueCategory,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
 })();
 
 /* Common market-data protocol and adapter lifecycle. No private keys, new provider endpoints or activation switches. */
@@ -322,7 +383,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  }
  async function latest(symbol,signal,options){const ctx=context(symbol);return request('quote',signal,async s=>{const raw=await driver.latest(symbol,s,options);const value=normalizeEvent(raw,ctx,{receivedAt:clock()});received=value.receivedAt;return value;});}
  async function candles(symbol,resolution,count,signal){const ctx=context(symbol,resolution);if(!TF[resolution]||!ctx.resolution)throw fail('UNSUPPORTED_CAPABILITY','Unsupported timeframe');return request('history',signal,async s=>{const raw=await driver.candles(symbol,resolution,count,s),rows=history(raw,ctx,{now:clock()}).rows;if(raw.quality)Object.defineProperty(rows,'quality',{value:raw.quality,enumerable:false});return rows;});}
- async function active(signal){return request('catalogue',signal,async s=>(await driver.active(s)).map(row=>({...row,...context(row.symbol)})));}
+ async function active(signal,options){return request('catalogue',signal,async s=>(await driver.active(s,options)).map(row=>({...row,...context(row.symbol)})));}
  async function marketStatus(symbol,signal){support('marketStatus');return (await latest(symbol,signal)).marketState;}
  function connect(){alive();if(state==='authentication-required')return Promise.reject(fail('AUTHENTICATION_REQUIRED'));if(state==='disconnected'||state==='unavailable'||state==='degraded'||state==='rate-limited')set('connecting');return Promise.resolve();}
  async function stopRecord(rec){if(rec.stopPromise)return rec.stopPromise;rec.abort.abort();rec.window.clear();rec.stopPromise=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{subscriptions.delete(rec.key);if(rec.external)rec.external.removeEventListener('abort',rec.externalAbort);if(!disposed&&!subscriptions.size&&state!=='authentication-required'&&state!=='rate-limited'&&state!=='unavailable')set('disconnected');});return rec.stopPromise;}
@@ -358,7 +419,7 @@ function createExistingBiquoteAdapter({fetcher=fetch,signalR,clock=Date.now,auto
  const core=globalThis.PSPBiquoteCore,rest=core.createBiquoteRest({fetcher,clock}),subscribe=core.createBiquoteStream({signalR,clock,automaticReconnect});
  const knownTypes=new Map();
  const contextFor=(symbol,resolution)=>{core.symbolName(symbol);if(resolution!=null)core.timeframe(resolution);return {provider:'biquote',providerSymbol:symbol,instrument:'BIQUOTE:'+symbol,assetClass:knownTypes.get(symbol)??null,resolution,priceBasis:'provider-ohlc',sourceProvenance:'biquote-provider'};};
- return createAdapter({id:'biquote',caps:biquoteCapabilities,clock,contextFor,driver:{...rest,subscribe,async active(signal){const rows=await rest.active(signal);knownTypes.clear();for(const row of rows.slice(0,4096))if(row.type)knownTypes.set(row.symbol,row.type);return rows;}}});
+ return createAdapter({id:'biquote',caps:biquoteCapabilities,clock,contextFor,driver:{...rest,subscribe,async active(signal,options){const rows=await rest.active(signal,options);if(options?.recent)knownTypes.clear();for(const row of rows)if(row.type)knownTypes.set(row.symbol,row.type);return rows;}}});
 }
 Object.defineProperty(globalThis,'PSPMarketData',{value:Object.freeze({TF,WIDTH,STATES,capabilities,checkState,timestamp,normalizeEvent,candle,history,storageKey,createEventWindow,classify,validateAdapter,createAdapter,createExistingBiquoteAdapter,biquoteCapabilities}),configurable:false,writable:false});
 })();
@@ -499,7 +560,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   id,subscribe:async(symbol,opts)=>{check();return subscribe(id,symbol,opts);},retain:symbol=>{check();return retain(id,symbol);},
   latest:async(symbol,signal,options)=>{check();return request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options));},
   candles:async(symbol,resolution,count,signal)=>{check();return request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s),count,resolution);},
-  active:async signal=>{check();return request(id,'catalogue',null,signal,(a,s)=>a.active(s));},
+  active:async (signal,options)=>{check();return request(id,'catalogue',null,signal,(a,s)=>a.active(s,options));},
   restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
   dispose:()=>{if(closing)return closing;closed=true;closing=disconnect(id);return closing;},health:()=>health()
  });}
@@ -513,7 +574,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
 function createExistingBiquoteManager(options={}){
  // Only the existing read-only Biquote scope. No fixture registrations in this factory.
  const core=globalThis.PSPBiquoteCore,known=new Set(['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','BTCUSD','ETHUSD']);
- return createManager({clock:options.clock??Date.now,definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:(symbol,use)=>{core.symbolName(symbol);if(use==='stream'&&!known.has(symbol))throw err('UNSUPPORTED_INSTRUMENT','Unverified Biquote symbol');return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>{const a=m.createExistingBiquoteAdapter(options);return Object.freeze({...a,async active(signal){const rows=await a.active(signal);known.clear();for(const s of ['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','BTCUSD','ETHUSD'])known.add(s);for(const row of rows.slice(0,4096))known.add(row.symbol);return rows;}});}});
+ return createManager({clock:options.clock??Date.now,definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:(symbol,use)=>{core.symbolName(symbol);if(use==='stream'&&!known.has(symbol))throw err('UNSUPPORTED_INSTRUMENT','Unverified Biquote symbol');return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>{const a=m.createExistingBiquoteAdapter(options);return Object.freeze({...a,async active(signal,options){const rows=await a.active(signal,options);if(options?.recent)known.clear();for(const row of rows){if(row.brokerActive===false)known.delete(row.symbol);else known.add(row.symbol);}return rows;}});}});
 }
 Object.defineProperty(globalThis,'PSPParallelMarket',{value:Object.freeze({createManager,createExistingBiquoteManager,defaultLimits}),configurable:false,writable:false});
 })();
@@ -711,7 +772,7 @@ function createRouter({manager,candidatesFor,authorize,configuration={},clock=Da
    void Promise.allSettled(others);await selectedStart;return stop;
   }catch(e){await stop();throw e;}
  }
- return Object.freeze({latest,candles,subscribe,retain:symbol=>{const x=source(symbol);return view(x.provider).retain(x.alias);},active:signal=>{const x=source(null);return view(x.provider).active(signal);},restBlockedUntil:()=>Math.max(0,...[...views.values()].map(v=>v.restBlockedUntil())),selection:symbol=>choose(symbol).decision,health:()=>manager.health(),observations:()=>manager.observations(),decisions:selector.decisions,async dispose(){if(disposed)return;disposed=true;await Promise.allSettled([...active].map(fn=>fn()));selector.dispose();await manager.dispose();}});
+ return Object.freeze({latest,candles,subscribe,retain:symbol=>{const x=source(symbol);return view(x.provider).retain(x.alias);},active:(signal,options)=>{const x=source(null);return view(x.provider).active(signal,options);},restBlockedUntil:()=>Math.max(0,...[...views.values()].map(v=>v.restBlockedUntil())),selection:symbol=>choose(symbol).decision,health:()=>manager.health(),observations:()=>manager.observations(),decisions:selector.decisions,async dispose(){if(disposed)return;disposed=true;await Promise.allSettled([...active].map(fn=>fn()));selector.dispose();await manager.dispose();}});
 }
 function createExistingBiquoteRouter(options={}){
  const manager=globalThis.PSPParallelMarket.createExistingBiquoteManager(options);
