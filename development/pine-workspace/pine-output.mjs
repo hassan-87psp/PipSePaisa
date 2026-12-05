@@ -22,7 +22,7 @@ function graphics(kind,row,candles){
 export function validatePineOutput(output,candles){
  if(!Array.isArray(output)||!output.length||output.length>32)fail();
  const times=new Set(candles.map(c=>Math.floor(c.openTime/1000)));
- let objectCount=0,fillCount=0;
+ let objectCount=0,fillCount=0,cellCount=0;
  return output.map(p=>{
   const title=string(p.title,120);
   if(p.kind==='graphics'){
@@ -35,6 +35,22 @@ export function validatePineOutput(output,candles){
     if(!times.has(b.time))fail();
     return {time:b.time,upper:b.upper==null?null:num(b.upper),lower:b.lower==null?null:num(b.lower),color:color(b.color,'#00000000')};
    })};
+  }
+  if(p.kind==='tables'){
+   if(!Array.isArray(p.tables)||p.tables.length>9)fail();
+   return {kind:'tables',title,tables:p.tables.map(t=>{
+    const columns=t.columns,rows=t.rows;
+    if(!Number.isInteger(columns)||columns<1||columns>20||!Number.isInteger(rows)||rows<1||rows>40||(cellCount+=columns*rows)>800)fail();
+    if(!Array.isArray(t.cells)||t.cells.length!==rows||t.cells.some(row=>!Array.isArray(row)||row.length!==columns))fail();
+    const cells=t.cells.map(row=>row.map(c=>c===null?null:{text:string(c.text,512),color:color(c.color,'#000000'),bg:color(c.bg,'#00000000'),size:enumValue(c.size,['auto','tiny','small','normal','large','huge']),align:enumValue(c.align,['left','center','right']),valign:enumValue(c.valign,['top','center','bottom'])}));
+    return {columns,rows,cells,position:enumValue(t.position,['top_left','top_center','top_right','middle_left','middle_center','middle_right','bottom_left','bottom_center','bottom_right']),bg:color(t.bg,'#00000000'),border:color(t.border,'#00000000'),frame:color(t.frame,'#00000000'),borderWidth:width(t.borderWidth+1)-1,frameWidth:width(t.frameWidth+1)-1};
+   })};
+  }
+  if(p.kind==='candle-colors'){
+   if(!Array.isArray(p.colors)||p.colors.length>candles.length)fail();
+   const colors=p.colors.map(c=>{if(!times.has(c.time))fail();return {time:c.time,color:color(c.color,'#00000000')};});
+   if(colors.some((v,i)=>i&&v.time<=colors[i-1].time))fail();
+   return {kind:'candle-colors',title,colors};
   }
   if(p.kind==='markers'){
    if(!Array.isArray(p.markers)||p.markers.length>candles.length)fail();
@@ -55,6 +71,13 @@ export function normalizePineOutput(plots,candles){
   if(key.startsWith('__')){
    const rows=(data.at(-1)?.value||[]).filter(x=>!x._deleted);
    if(!rows.length)continue;
+   if(key==='__tables__'){
+    const tables=rows.map(t=>{
+     if(t.merges?.length||t.cells.some(row=>row.some(c=>c?._merged||c?.width||c?.height)))throw Error('Unsupported Pine table layout');
+     return {columns:t.columns,rows:t.rows,position:t.position,bg:t.bgcolor,border:t.border_color,frame:t.frame_color,borderWidth:t.border_width,frameWidth:t.frame_width,cells:t.cells.map(row=>row.map(c=>c?{text:c.text,color:c.text_color,bg:c.bgcolor,size:c.text_size,align:c.text_halign,valign:c.text_valign}:null))};
+    });
+    result.push({kind:'tables',title,tables});continue;
+   }
    if(!names[key])throw Error('Unsupported Pine drawing: '+key);
    if(p.options?.overlay===false)throw Error('Separate indicator panes not supported');
    const objects=rows.map(o=>{
@@ -72,6 +95,9 @@ export function normalizePineOutput(plots,candles){
    const first=new Map(a.data.map(x=>[x.time,x.value])),second=new Map(b.data.map(x=>[x.time,x.value]));
    result.push({kind:'fill',title,bands:data.map(x=>({time:Math.floor(x.time/1000),upper:Number.isFinite(first.get(x.time))?first.get(x.time):null,lower:Number.isFinite(second.get(x.time))?second.get(x.time):null,color:color(x.options?.color??p.options.color,'#00000000')}))});
    continue;
+  }
+  if(style==='barcolor'){
+   result.push({kind:'candle-colors',title,colors:data.filter(x=>x.value===true&&x.options?.color).map(x=>({time:Math.floor(x.time/1000),color:x.options.color}))});continue;
   }
   if(style==='shape'){
    const shapes={shape_triangle_up:'arrowUp',shape_triangle_down:'arrowDown',shape_arrow_up:'arrowUp',shape_arrow_down:'arrowDown',shape_circle:'circle',shape_square:'square'};

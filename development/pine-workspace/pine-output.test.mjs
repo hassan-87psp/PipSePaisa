@@ -32,3 +32,13 @@ test('dynamic plot colors are retained per candle',async()=>{
  assert.equal(out.find(p=>p.title==='Dynamic').points[0].color,'#F23645');
  assert.equal(out.find(p=>p.title==='Dynamic').points[1].color,'#4CAF50');
 });
+
+test('native table cells, position changes and clear operations retain actual runtime state',async()=>{
+ const out=await run('var t=table.new(position.top_right,2,2,bgcolor=color.white)\nif barstate.islast\n    table.cell(t,0,0,"Old")\n    table.clear(t,0,0,1,1)\n    table.cell(t,1,1,str.tostring(close),text_color=color.white,bgcolor=color.red,text_size=size.small)\n    table.set_position(t,position.bottom_left)');
+ const table=out.find(x=>x.kind==='tables').tables[0];
+ assert.equal(table.position,'bottom_left');assert.equal(table.cells[0][0],null);assert.equal(table.cells[1][1].text,'124');assert.equal(table.cells[1][1].bg,'#F23645');assert.deepEqual(validatePineOutput(out,candles),out);
+});
+test('native barcolor preserves candle colors',async()=>{
+ const out=await run('barcolor(close>open?color.green:color.red)');
+ assert.equal(out.find(x=>x.kind==='candle-colors').colors[0].color,'#4CAF50');
+});
