@@ -31,15 +31,23 @@ jobs:
           cp "$GITHUB_WORKSPACE/supabase/sql/521_private_chart_drawings.sql" supabase/migrations/20261205000200_private_drawings.sql
           npx --yes supabase@2.39.2 start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,supavisor
           npx --yes supabase@2.39.2 status -o env > "$RUNNER_TEMP/psp-private-auth.env"
+      - name: Install pinned browser and Supabase test dependencies
+        working-directory: development/pine-workspace
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1 @supabase/supabase-js@2.49.4
+          npx playwright install --with-deps chromium
       - name: Test actual Auth tokens and Data API
         working-directory: development/pine-workspace
         run: |
           set -euo pipefail
-          npm install --no-save --ignore-scripts --no-audit --no-fund @supabase/supabase-js@2.49.4
           set -a
           source "$RUNNER_TEMP/psp-private-auth.env"
           set +a
           node supabase-auth-api.test.mjs
+          node pine-auth-api.test.mjs
+          node --test drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
+          node cloud-drawing-browser-test.mjs
+          node dashboard-drawing-auth-browser-test.mjs
       - name: Stop isolated stack
         if: always()
         run: |

@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+// Confirm the already deployed Batch 1 static assets before browser acceptance.
+const site='https://www.pipsepaisa.com';
+for(const path of ['/development/pine-workspace/drawing-frame-bridge.mjs','/development/pine-workspace/drawing-port.mjs','/development/pine-workspace/drawing-store.mjs']){
+ const response=await fetch(site+path,{cache:'no-store',signal:AbortSignal.timeout(30000)});
+ assert.ok(response.ok,'Production module missing: '+path);
+ assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i,'Incorrect module MIME: '+path);
+ assert.match(await response.text(),/export /);
+}
 const browser=await chromium.launch({headless:true});
 try{
  for(const [timezoneId,viewport] of [['Asia/Kuala_Lumpur',{width:1440,height:900}],['Asia/Karachi',{width:390,height:844}]]){
@@ -14,7 +22,11 @@ try{
   const first=await page.locator('#price').innerText();
   let moved=false;for(let i=0;i<60;i++){await page.waitForTimeout(500);if((await page.locator('#price').innerText())!==first){moved=true;break;}}
   assert.ok(moved,'Deployed live quote must change');assert.ok(await page.locator('#chart canvas').count(),'Deployed canvas absent');
-  assert.deepEqual(errors,[]);console.log('PASS deployed public chart',timezoneId,viewport.width);
+  assert.equal(await page.locator('#chart a[href*="tradingview.com"],#chart #tv-attr-logo').count(),0,'Canvas attribution logo still rendered');
+  const attribution=page.locator('.foot a[href="https://www.tradingview.com/"]');
+  assert.ok(await attribution.isVisible(),'Required attribution link not visible');
+  assert.match(await page.locator('.foot').innerText(),/Lightweight Charts/);
+  assert.deepEqual(errors,[]);console.log('PASS deployed public chart and attribution',timezoneId,viewport.width);
   await page.close();
  }
  const guest=await browser.newPage();

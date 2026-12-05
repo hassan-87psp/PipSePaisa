@@ -38,3 +38,5 @@ test('mount only one sandboxed chart per active dashboard tab and tear down on n
  context.pspSetAdvancedPreviewActive(true);assert.equal(frames.length,2);
  assert.notEqual(frames[0],frames[1]);
 });
+
+test('Advanced Charts canvas logo disabled, attribution preserved',()=>{assert.match(fs.readFileSync('advanced-chart-preview/preview.js','utf8'),/attributionLogo:false/);assert.match(fs.readFileSync('advanced-chart-preview/index.html','utf8'),/href="https:\/\/www\.tradingview\.com\/"/);});

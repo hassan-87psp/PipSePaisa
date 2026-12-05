@@ -149,7 +149,7 @@ function applyTick(previous,tick,resolution){
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
-  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:true},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},rightPriceScale:{borderColor:'#e0e3eb'},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#e0e3eb',rightOffset:8,barSpacing:8}});
+  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:false},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},rightPriceScale:{borderColor:'#e0e3eb'},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#e0e3eb',rightOffset:8,barSpacing:8}});
   const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
