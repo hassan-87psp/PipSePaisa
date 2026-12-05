@@ -1,6 +1,6 @@
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
 import '../../advanced-chart-preview/chart-core.js';
-const {normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds}=globalThis.PSPChartCore;
+const {normalizeChartCandle,normalizeChartCandles,createFrameScheduler,projectChartPoint,chartPaneBounds}=globalThis.PSPChartCore;
 import {createChart,CandlestickSeries,LineSeries,createSeriesMarkers} from 'lightweight-charts';
 import {mountPineTables} from './pine-table-overlay.mjs';
 import {createGraphicsOverlay} from './pine-graphics-overlay.mjs';
@@ -13,7 +13,8 @@ export function createPineChart(root){
   let disposed=false;
   let lastTime=-Infinity,baseCandles=[];
   function colored(row){let color;for(const layer of active){const c=layer.colors.get(row.time);if(c)color=c;}return color?{...row,color,borderColor:color,wickColor:color}:row;}
-  function syncCandleColors(){candleSeries.setData(baseCandles.map(colored));}
+  const frames=createFrameScheduler({set:values=>candleSeries.setData(values.map(colored)),update:value=>candleSeries.update(colored(value)),onError:e=>console.warn('Chart render:',e.message)});
+  function syncCandleColors(){frames.reset(baseCandles);}
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
     const values=normalizeChartCandles(rows);
@@ -22,7 +23,7 @@ export function createPineChart(root){
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
     const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
-    if(value.time===lastTime)baseCandles[baseCandles.length-1]=value;else baseCandles.push(value);candleSeries.update(colored(value));lastTime=value.time;
+    if(value.time===lastTime)baseCandles[baseCandles.length-1]=value;else{baseCandles.push(value);if(baseCandles.length>1000)baseCandles.splice(0,100);}frames.push(value);lastTime=value.time;
   }
   function add(id,plots,settings={}){
     if(disposed)throw new Error('Chart closed');
@@ -46,9 +47,9 @@ export function createPineChart(root){
     }catch(e){for(const line of series)chart.removeSeries(line);if(graphicsLayer)graphics.remove(graphicsLayer);unmountTables?.();syncMarkers();if(colors.size)syncCandleColors();throw e;}
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);if(layer.graphicsLayer)graphics.remove(layer.graphicsLayer);layer.unmountTables?.();syncMarkers();if(layer.colors.size)syncCandleColors();}
-  function dispose(){if(disposed)return;disposed=true;for(const layer of active)layer.unmountTables?.();active.clear();graphics.dispose();markers.detach();chart.remove();}
+  function dispose(){if(disposed)return;disposed=true;frames.dispose();for(const layer of active)layer.unmountTables?.();active.clear();graphics.dispose();markers.detach();chart.remove();}
   function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
   function paneBounds(){return chartPaneBounds(root,chart);}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,layerCount:()=>active.size};
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,renderMetrics:frames.metrics,layerCount:()=>active.size};
 }

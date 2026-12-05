@@ -43,11 +43,51 @@ function normalizeHistory(raw,interval,now){
  const rows=[...unique.values()].sort((a,b)=>a.openTime-b.openTime);Object.defineProperty(rows,'quality',{value:Object.freeze({rawCount:raw.length,rejected,duplicates}),enumerable:false});return rows;
 }
 // Mid-price candle aggregation, no synthetic bars across gaps.
+// Midpoint candles use only genuine accepted quotes. Provider-reported volume stays separate.
 function applyTick(previous,tick,resolution){
- const interval=timeframe(resolution),width=durations[interval],openTime=Math.floor(tick.time/width)*width;
- if(previous&&(openTime<previous.openTime||(openTime===previous.openTime&&!previous.isOpen)||previous.provider&&tick.provider&&previous.provider!==tick.provider||previous.instrument&&tick.instrument&&previous.instrument!==tick.instrument))return previous;
- if(!previous||openTime>previous.openTime)return {openTime,closeTime:openTime+width-1,open:tick.mid,high:tick.mid,low:tick.mid,close:tick.mid,volume:1,isOpen:true,partial:true,...(tick.provider?{provider:tick.provider,instrument:tick.instrument,providerSymbol:tick.providerSymbol,symbol:tick.symbol,resolution,timeframe:globalThis.PSPMarketData.TF[resolution],priceBasis:'midpoint-derived',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:'local-midpoint-observations',completion:'open'}:{})};
- return {...previous,high:Math.max(previous.high,tick.mid),low:Math.min(previous.low,tick.mid),close:tick.mid,volume:previous.volume+1,isOpen:true,partial:true,...(tick.provider?{priceBasis:previous.priceBasis==='provider-ohlc'?'unknown':'midpoint-derived',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:previous.priceBasis==='provider-ohlc'?'provider-bar-with-local-midpoint-updates':'local-midpoint-observations',completion:'open'}:{})};
+ const width=durations[timeframe(resolution)],openTime=Math.floor(tick.time/width)*width;
+ if(!Number.isSafeInteger(tick.time)||!Number.isFinite(tick.mid)||tick.mid<=0||tick.priceBasis!=null&&tick.priceBasis!=='midpoint-derived'||tick.stale||tick.marketState!=null&&tick.marketState!=='open'&&tick.marketState!=='tradeable')return previous;
+ if(previous&&(openTime<previous.openTime||openTime===previous.openTime&&!previous.isOpen||previous.provider&&tick.provider&&previous.provider!==tick.provider||previous.instrument&&tick.instrument&&previous.instrument!==tick.instrument||previous.providerSymbol&&tick.providerSymbol&&previous.providerSymbol!==tick.providerSymbol||previous.resolution&&previous.resolution!==resolution||previous.priceBasis&&!['provider-ohlc','midpoint-derived','unknown'].includes(previous.priceBasis)))return previous;
+ const identity=tick.provider?{provider:tick.provider,instrument:tick.instrument,providerSymbol:tick.providerSymbol,symbol:tick.symbol,resolution,timeframe:globalThis.PSPMarketData.TF[resolution],priceBasis:'midpoint-derived',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:'local-midpoint-observations',completion:'open'}:{};
+ if(!previous||openTime>previous.openTime)return {openTime,closeTime:openTime+width-1,open:tick.mid,high:tick.mid,low:tick.mid,close:tick.mid,volume:1,localObservationCount:1,isOpen:true,partial:true,...identity};
+ const localObservationCount=(previous.localObservationCount??0)+1;
+ const mixed=previous.priceBasis==='provider-ohlc'||previous.aggregationProvenance==='provider-bar-with-local-midpoint-updates';
+ // For a provider history seed, volume remains provider-reported (not incremented).
+ // Preserve both provenance and locally observed counts; never call these executed volume.
+ return {...previous,high:Math.max(previous.high,tick.mid),low:Math.min(previous.low,tick.mid),close:tick.mid,volume:mixed?previous.volume:localObservationCount,localObservationCount,isOpen:true,partial:true,...(tick.provider?{priceBasis:mixed?'unknown':'midpoint-derived',volumeType:mixed?previous.volumeType:'local-observation',tickVolume:mixed?previous.tickVolume:null,actualVolume:mixed?previous.actualVolume:null,aggregationProvenance:mixed?'provider-bar-with-local-midpoint-updates':'local-midpoint-observations',completion:'open'}:{})};
+}
+// Each chart/session owns this bounded state. No timers, network, persistence or script execution.
+function createIncrementalEngine({symbol,resolution,limit=historyCaps[timeframe(resolution)]}={}){
+ symbolName(symbol);const width=durations[timeframe(resolution)];if(!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('Invalid candle limit');
+ let rows=[],provider=null,instrument=null,providerSymbol=null,lastTick=-Infinity,lastProviderOpen=null,lastSequence=null,disposed=false;
+ const counts={accepted:0,rejected:0,older:0,closed:0,duplicate:0,rollovers:0,corrections:0};let lastFingerprint=null;
+ function replace(incoming){
+  if(disposed)throw Error('Disposed candle engine');
+  if(!Array.isArray(incoming)||incoming.length>5000)throw Error('Invalid history');
+  const next=incoming.slice(-limit);
+  let prior=-Infinity;const first=next[0];
+  for(const r of next){if(!Number.isSafeInteger(r.openTime)||r.openTime%width!==0||r.openTime<=prior||r.closeTime!=null&&r.closeTime!==r.openTime+width-1||![r.open,r.high,r.low,r.close].every(Number.isFinite)||r.low>Math.min(r.open,r.close)||r.high<Math.max(r.open,r.close,r.low)||r.provider!==first.provider||r.instrument!==first.instrument||r.providerSymbol!==first.providerSymbol||r.symbol!=null&&r.symbol!==symbol||r.resolution!=null&&r.resolution!==resolution)throw Error('Invalid candle history');prior=r.openTime;}
+  rows=next;provider=first?.provider??null;instrument=first?.instrument??null;providerSymbol=first?.providerSymbol??null;lastProviderOpen=null;for(const r of rows)if(!r.partial)lastProviderOpen=r.openTime;
+  lastTick=-Infinity;lastSequence=null;lastFingerprint=null;return rows;
+ }
+ function ingest(q,{transport='stream'}={}){
+  if(disposed||!q||q.symbol!==symbol||provider&&q.provider!==provider||instrument&&q.instrument!==instrument||providerSymbol&&q.providerSymbol!==providerSymbol||!Number.isSafeInteger(q.time)||!Number.isFinite(q.mid)||q.mid<=0||q.priceBasis!=null&&q.priceBasis!=='midpoint-derived'||q.stale||q.marketState!=null&&!['open','tradeable'].includes(q.marketState)){counts.rejected++;return null;}
+  const bucket=Math.floor(q.time/width)*width,prior=rows.at(-1);
+  if(q.time<lastTick||typeof q.sequence==='number'&&typeof lastSequence==='number'&&q.sequence<lastSequence){counts.older++;return null;}
+  // Adapter owns stream deduplication. Only suppress identical unsequenced REST/stream echoes here;
+  // distinct explicit sequence IDs and same-price events remain valid.
+  const echo=lastFingerprint&&q.sequence==null&&lastFingerprint.sequence==null&&q.time===lastFingerprint.time&&q.mid===lastFingerprint.mid&&q.bid===lastFingerprint.bid&&q.ask===lastFingerprint.ask&&(transport==='rest'||lastFingerprint.transport==='rest');
+  if(echo||q.sequence!=null&&q.sequence===lastSequence){counts.duplicate++;return null;}
+  if(prior&&(bucket<prior.openTime||bucket===prior.openTime&&!prior.isOpen)){counts.closed++;return null;}
+  const next=applyTick(prior,q,resolution);if(!next||next===prior){counts.rejected++;return null;}
+  provider=provider??q.provider??null;instrument=instrument??q.instrument??null;providerSymbol=providerSymbol??q.providerSymbol??null;lastTick=q.time;lastSequence=q.sequence??null;lastFingerprint={time:q.time,mid:q.mid,bid:q.bid,ask:q.ask,sequence:q.sequence,transport};
+  if(prior&&bucket===prior.openTime)rows[rows.length-1]=next;
+  else{if(prior?.isOpen)rows[rows.length-1]={...prior,isOpen:false,completion:'closed'};rows.push(next);if(rows.length>limit)rows.shift();counts.rollovers++;}
+  counts.accepted++;return next;
+ }
+ function gap(quoteTime){return rows.length>0&&(lastProviderOpen===null||Math.floor(quoteTime/width)*width-lastProviderOpen>width);}
+ function dispose(){disposed=true;rows=[];lastFingerprint=null;}
+ return Object.freeze({replace,ingest,gap,rows:()=>rows,counts:()=>({...counts}),dispose});
 }
 
 
@@ -143,7 +183,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
  };
 }
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,retryDelayMs,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
 })();
 
 /* Common market-data protocol and adapter lifecycle. No private keys, new provider endpoints or activation switches. */

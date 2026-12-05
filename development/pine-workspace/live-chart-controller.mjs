@@ -1,6 +1,7 @@
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
 import {applyTick,isFreshQuote} from './biquote-feed.mjs';
+const {createIncrementalEngine}=globalThis.PSPBiquoteCore;
 export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
  let session=null,disposed=false;const listeners=new Set();
  function notify(s,kind){if(!current(s))return;for(const fn of listeners){try{fn({kind,symbol:s.symbol,resolution:s.resolution});}catch{}}}
@@ -8,21 +9,15 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  function current(s){return !disposed&&session===s&&!s.abort.signal.aborted;}
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
  async function close(s){
-  if(!s)return;s.abort.abort();clearInterval(s.watch);
+  if(!s)return;s.abort.abort();s.engine.dispose();clearInterval(s.watch);
   if(s.stop)await s.stop().catch(()=>{});
  }
  function tick(s,q){
   if(!current(s)||q.symbol!==s.symbol||s.source&&q.provider&&q.provider!==s.source||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(q.time<s.lastTick||!isFreshQuote({...q,marketState:q.marketState??null,quoteAgeSeconds:q.quoteAgeSeconds??null},now(),staleMs))return;
-  if(s.loading){if(s.pending.length>=5000){s.overflow=true;s.pending.shift();}s.pending.push(q);return;}
-  s.lastTick=q.time;s.received=now();const prior=s.rows.at(-1);
-  // Do not mutate provider history with ticks older than the current bar.
-  const next=applyTick(prior,q,s.resolution);
-  if(next!==prior){
-   if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
-   else{s.rows.push(next);if(s.rows.length>1000)s.rows.shift();}
-   chart.updateCandle(next);notify(s,'candle');
-  }
+  if(s.loading){if(s.pending.length>=5000){s.overflow=true;return;}s.pending.push(q);return;}
+  s.lastTick=q.time;s.received=now();const next=s.engine.ingest(q);s.rows=s.engine.rows();
+  if(next){chart.updateCandle(next);notify(s,'candle');}
   onQuote({symbol:s.symbol,mid:q.mid,bid:q.bid,ask:q.ask,providerTime:q.time,ageMs:now()-q.time});
   status(s,'live');
  }
@@ -35,7 +30,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
    const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
    if(!current(s)||epoch!==s.sourceEpoch)return;
    if(!rows.length||s.overflow||s.source&&rows.some(r=>r.provider&&r.provider!==s.source))throw new Error('Incomplete history window');
-   s.source=rows[0].provider??s.source;s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
+   s.source=rows[0].provider??s.source;s.rows=s.engine.replace(rows);s.lastTick=-Infinity;chart.setCandles(s.rows);
    const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
    s.pending=[];s.loading=false;
    status(s,'awaiting-tick');notify(s,'history');
@@ -45,13 +40,13 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  function transition(s,t){
   if(!current(s)||t.instrument!==s.symbol||t.resolution!==s.resolution||!t.rows?.length||t.rows.some(r=>r.provider!==t.provider||r.instrument!==t.providerInstrument)||s.source&&s.source!==t.previous)return false;
   const rows=t.rows.slice(-1000);try{chart.setCandles(rows);}catch{return false;}
-  s.sourceEpoch++;s.source=t.provider;s.rows=rows;s.pending=[];s.loading=false;s.overflow=false;s.lastTick=-Infinity;s.received=0;
+  s.sourceEpoch++;s.source=t.provider;s.rows=s.engine.replace(rows);s.pending=[];s.loading=false;s.overflow=false;s.lastTick=-Infinity;s.received=0;
   // Existing data subscribers invalidate obsolete indicator snapshots on source transition.
   try{notify(s,'source-transition');status(s,'awaiting-tick');}catch{}return true;
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
-  const old=session;const s={symbol,resolution,source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
+  const old=session;const s={symbol,resolution,engine:createIncrementalEngine({symbol,resolution,limit:1000}),source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
   session=s;await close(old);
   if(!current(s))return;
   chart.setCandles([]);status(s,'connecting');

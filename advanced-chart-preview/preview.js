@@ -2,7 +2,7 @@
 const status=document.getElementById('status'),error=document.getElementById('error'),price=document.getElementById('price'),symbol=document.getElementById('symbol'),resolution=document.getElementById('resolution');
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
-const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
+const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
 function createBiquoteFeed(options={}){return globalThis.PSPProviderSelection.createExistingBiquoteRouter(options);}
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
@@ -10,10 +10,10 @@ function reconcileHistory(previous,incoming,resolution){
  for(const row of incoming){
   const local=byTime.get(row.openTime);
   if(local?.providerClosed)continue;
-  if(!local||!row.isOpen){byTime.set(row.openTime,row);continue;}
+  if(!local||!row.isOpen){byTime.set(row.openTime,local&&!row.isOpen&&!local.isOpen&&['open','high','low','close'].some(k=>local[k]!==row[k])?{...row,correctionProvenance:'provider-history-revision'}:row);continue;}
   if(!local.isOpen){continue;}
   if(local.partial){
-   byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:Math.max(row.volume,local.volume),partial:true,priceBasis:'unknown',volumeType:'local-observation',tickVolume:null,actualVolume:null,aggregationProvenance:'provider-bar-with-local-midpoint-updates'});
+   byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:row.volume,localObservationCount:local.localObservationCount??0,partial:true,priceBasis:'unknown',volumeType:row.volumeType,tickVolume:row.tickVolume,actualVolume:row.actualVolume,aggregationProvenance:'provider-bar-with-local-midpoint-updates'});
   }else{byTime.set(row.openTime,row);}
  }
  return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
@@ -23,7 +23,7 @@ function reconcileClosedCandle(previous,row,resolution){
  const width=durations[timeframe(resolution)];
  if(!row.providerClosed||row.isOpen||row.closeTime!==row.openTime+width-1)return previous;
  const byTime=new Map(previous.map(c=>[c.openTime,c]));
- byTime.set(row.openTime,row);
+ const prior=byTime.get(row.openTime);byTime.set(row.openTime,prior&&!prior.isOpen&&['open','high','low','close'].some(k=>prior[k]!==row[k])?{...row,correctionProvenance:'provider-closed-candle-revision'}:row);
  return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
 }
 function historyHasGap(rows,resolution,quoteTime){
@@ -34,7 +34,7 @@ function historyHasGap(rows,resolution,quoteTime){
  return !last||bucket-last.openTime>width;
 }
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
-const {normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds,drawChartGeometry}=globalThis.PSPChartCore;
+const {normalizeChartCandle,normalizeChartCandles,createFrameScheduler,projectChartPoint,chartPaneBounds,drawChartGeometry}=globalThis.PSPChartCore;
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
@@ -43,15 +43,16 @@ function createPineChart(root){
   const active=new Set();
   let disposed=false;
   let lastTime=-Infinity;
+  const frames=createFrameScheduler({set:values=>candleSeries.setData(values),update:value=>candleSeries.update(value),onError:e=>console.warn('Chart render:',e.message)});
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
     const values=normalizeChartCandles(rows);
-    const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
+    const first=lastTime===-Infinity;frames.reset(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
     const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
-    candleSeries.update(value);lastTime=value.time;
+    frames.push(value);lastTime=value.time;
   }
   function add(id,plots){
     if(disposed)throw new Error('Chart closed');
@@ -65,7 +66,7 @@ function createPineChart(root){
     }catch(e){for(const line of series)chart.removeSeries(line);throw e;}
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
-  function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
+  function dispose(){if(disposed)return;disposed=true;frames.dispose();active.clear();chart.remove();}
   function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=e=>{const rect=root.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;const bounds=paneBounds();if(x<0||y<0||x>=bounds.width||y>=bounds.height)return;const scale=chart.timeScale(),logical=scale.coordinateToLogical(x);if(!Number.isFinite(logical))return;const i=Math.round(logical),nearest=candleSeries.dataByIndex(i,-1)||candleSeries.dataByIndex(i,1);const time=nearest?.time,price=candleSeries.coordinateToPrice(y);if(Number.isSafeInteger(time)&&Number.isFinite(price)&&price>0)fn({time,price});};root.addEventListener('click',cb,true);return ()=>root.removeEventListener('click',cb,true);}
   function paneBounds(){return chartPaneBounds(root,chart);}
@@ -78,7 +79,7 @@ function createPineChart(root){
     scale.setVisibleLogicalRange({from:center-width/2,to:center+width/2});
   }
   function fit(){if(!disposed&&lastTime!==-Infinity)chart.timeScale().fitContent();}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,layerCount:()=>active.size};
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,renderMetrics:frames.metrics,layerCount:()=>active.size};
 }
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
@@ -86,24 +87,19 @@ function createPineChart(root){
 function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000,random=Math.random}){
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
- function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
+ function status(s,state){if(current(s)&&s.displayState!==state){s.displayState=state;onStatus({state,symbol:s.symbol,resolution:s.resolution});}}
  function historyStatus(s,state){if(current(s))onHistory(state,{available:s.rows.length,limit:historyCaps[timeframe(s.resolution)],first:s.rows[0]?.openTime??null,last:s.rows.at(-1)?.closeTime??null});}
- function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();s.releaseHandoff?.();}
+ function close(s){if(!s)return;s.abort.abort();s.engine.dispose();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();s.releaseHandoff?.();}
  function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||s.source&&q.provider&&q.provider!==s.source||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
   if(q.time<s.lastTick)return;
   if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
-  if(q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
+  if(source==='rest'&&q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.lastBid=q.bid;s.lastAsk=q.ask;s.received=now();
   if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000){s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'history-error');return;}onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
-  const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
-  if(next!==prior){
-   if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
-   else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false,completion:'closed'};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
-   chart.updateCandle(next);
-  }
-  const bucket=Math.floor(q.time/durations[timeframe(s.resolution)]);if(s.gapBucket!==bucket){s.gapBucket=bucket;s.historyGap=historyHasGap(s.rows,s.resolution,q.time);historyStatus(s,s.historyGap?'gap':'available');}
+  const next=s.engine.ingest(q,{transport:source});s.rows=s.engine.rows();if(next)chart.updateCandle(next);
+  const bucket=Math.floor(q.time/durations[timeframe(s.resolution)]);if(s.gapBucket!==bucket){s.gapBucket=bucket;s.historyGap=s.engine.gap(q.time);historyStatus(s,s.historyGap?'gap':'available');}
   onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
   status(s,source==='stream'?'live':'polling');
  }
@@ -112,8 +108,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
   const merged=reconcileClosedCandle(s.rows,row,s.resolution);
   if(merged===s.rows)return;
-  chart.setCandles(merged);s.rows=merged;s.gapBucket=null;
-  s.historyGap=Number.isFinite(s.lastTick)&&historyHasGap(s.rows,s.resolution,s.lastTick);
+  chart.setCandles(merged);s.rows=s.engine.replace(merged);s.gapBucket=null;
+  s.historyGap=Number.isFinite(s.lastTick)&&s.engine.gap(s.lastTick);
   historyStatus(s,s.historyGap?'gap':'available');
  }
  async function refresh(s){
@@ -127,9 +123,9 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
    s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
-   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;s.gapBucket=null;
+   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=s.engine.replace(merged);s.ready=true;s.gapBucket=null;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
-   s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
+   s.historyGap=fresh&&s.engine.gap(s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
    if(!wasReady){const pending=s.pending.splice(0);s.lastTick=-Infinity;s.lastMid=null;for(const q of pending)tick(s,q,q.transport);for(const row of s.pendingClosed.values())closedCandle(s,row);s.pendingClosed.clear();}
   }catch(e){if(current(s)&&epoch===s.sourceEpoch){s.nextHistoryAt=Math.max(e.retryAt||0,now()+Math.min(60000,5000*2**Math.min(s.historyFailures++,4)));onDiagnostic('History',e.message);if(!s.ready){historyStatus(s,'unavailable');if(!s.marketClosed)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}}
@@ -155,7 +151,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!current(s)||t.instrument!==s.symbol||t.resolution!==s.resolution||!t.rows?.length||t.rows.some(r=>r.provider!==t.provider||r.instrument!==t.providerInstrument)||s.source&&s.source!==t.previous)return false;
   const rows=t.rows.slice(-historyCaps[timeframe(s.resolution)]);
   try{chart.setCandles(rows);}catch{return false;}
-  s.sourceEpoch++;s.source=t.provider;s.rows=rows;s.pending=[];s.pendingClosed.clear();s.pendingOverflow=false;s.ready=true;s.lastTick=-Infinity;s.lastMid=null;s.lastBid=null;s.lastAsk=null;s.received=0;s.streamReceived=0;s.marketClosed=false;s.gapBucket=null;s.historyGap=false;
+  s.sourceEpoch++;s.source=t.provider;s.rows=s.engine.replace(rows);s.pending=[];s.pendingClosed.clear();s.pendingOverflow=false;s.ready=true;s.lastTick=-Infinity;s.lastMid=null;s.lastBid=null;s.lastAsk=null;s.received=0;s.streamReceived=0;s.marketClosed=false;s.gapBucket=null;s.historyGap=false;
   try{historyStatus(s,'available');onQuote({symbol:s.symbol,mid:rows.at(-1).close,providerTime:rows.at(-1).openTime,provider:t.provider,live:false});status(s,'snapshot');}catch{}
   return true;
  }
@@ -172,7 +168,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   try{
    if(s.stop){const stop=s.stop;s.stop=null;await stop();}
    if(!valid())return;
-   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,historyCount:historyCaps[timeframe(s.resolution)],onTransition:t=>valid()&&transition(s,t),onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onOverflow:()=>{if(!valid())return;s.streamFault=true;s.ready=false;s.pending=[];historyStatus(s,'gap');status(s,'history-error');schedule(s);},onStatus:v=>{
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,historyCount:historyCaps[timeframe(s.resolution)],onTransition:t=>valid()&&transition(s,t),onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onOverflow:()=>{if(!valid())return;s.streamFault=true;s.ready=false;s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'history-error');schedule(s);},onStatus:v=>{
     if(!valid())return;
     if(v==='candle-unavailable'){onDiagnostic('Candle stream','Provider candle subscription unavailable; using tick aggregation and REST history');return;}
     if(v==='unavailable'){s.streamFault=true;status(s,s.ready?'snapshot':'connection-error');return;}
@@ -191,7 +187,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(disposed)throw new Error('Controller closed');
   const releaseHandoff=session?.symbol===symbol&&feed.retain?feed.retain(symbol):()=>{};
   close(session);
-  const s={symbol,resolution,source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
+  const s={symbol,resolution,engine:createIncrementalEngine({symbol,resolution}),source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
   s.releaseHandoff=releaseHandoff;session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
@@ -260,7 +256,7 @@ function mountSessionDrawings(root,chart,session){
  document.getElementById('draw-undo').addEventListener('click',()=>{session.undo();sync();});
  document.getElementById('draw-cancel').addEventListener('click',()=>{session.cancel();sync();});
  const off=chart.onAnchor(p=>{session.add(p);sync();});
- let frame=0,closed=false;
+ let frame=0,closed=false,lastGeometry=null;
  function render(){
   if(closed)return;
   if(shownRevision!==session.revision())sync();
@@ -268,8 +264,7 @@ function mountSessionDrawings(root,chart,session){
   if(width>0&&height>0&&ctx){
    const w=Math.round(width*ratio),h=Math.round(height*ratio);
    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;canvas.style.width=width+'px';canvas.style.height=height+'px';}
-   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';
-   drawChartGeometry(ctx,session.rows(),chart.project,width,.12);
+   const rows=session.rows(),geometry=JSON.stringify([width,height,ratio,session.revision(),rows.map(r=>r.points.map(chart.project))]);if(geometry!==lastGeometry){lastGeometry=geometry;ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';drawChartGeometry(ctx,rows,chart.project,width,.12);}
   }
   frame=requestAnimationFrame(render);
  }
@@ -298,9 +293,10 @@ document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawin
 const feed=createBiquoteFeed({signalR:window.signalR});
 // Read-only source identity. No comparative ranking is shown for the only eligible provider.
 status.dataset.provider='biquote';
+const priceFormatter=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;const formatted=priceFormatter.format(q.mid);if(price.textContent!==formatted)price.textContent=formatted;price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
 const timeframeButtons=[...document.querySelectorAll('[data-resolution]')];
 function syncTimeframeButtons(){for(const b of timeframeButtons)b.setAttribute('aria-pressed',String(b.dataset.resolution===resolution.value));}
 for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.value===b.dataset.resolution)return;resolution.value=b.dataset.resolution;void open();});
