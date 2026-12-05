@@ -1839,6 +1839,40 @@
     const impactRank = { Low: 1, Medium: 2, High: 3 };
     return (impactRank[eventImpact] || 0) >= (impactRank[selectedImpact] || Infinity);
   }
+  function pspCalendarFlag(currency){
+    if(currency==='USD')return '<svg class="psp-cal-flag" viewBox="0 0 24 16" aria-label="United States flag" role="img"><rect width="24" height="16" fill="#fff"/><path d="M0 1h24M0 3.5h24M0 6h24M0 8.5h24M0 11h24M0 13.5h24M0 15h24" stroke="#be3547" stroke-width="1.25"/><rect width="10" height="8.5" fill="#244c86"/><path d="M2 2h1m2 0h1m2 0h1M3 4h1m2 0h1M2 6h1m2 0h1m2 0h1" stroke="white" stroke-width=".8"/></svg>';
+    return pspCalendarEscapeV519(FLAG_MAP[currency]||'🌐');
+  }
+  function pspCalendarShiftWeek(direction){
+    const today=pspCalendarDayKey(new Date(),newsState.timezone);
+    const wd=new Date(today+'T12:00:00Z').getUTCDay();
+    const monday=pspCalendarAddDay(today,-(wd===0?6:wd-1));
+    let from=newsState.time==='custom'&&newsState.customFrom?newsState.customFrom:pspCalendarAddDay(monday,newsState.time==='nextweek'?7:0);
+    from=pspCalendarAddDay(from,direction*7);
+    const current=from===monday,next=from===pspCalendarAddDay(monday,7);
+    const btn=document.querySelector('#page-news .news-filter-group:first-of-type [onclick*="'+(current?"'week'":"'nextweek'")+'"]');
+    if((current||next)&&btn){setNewsTime(current?'week':'nextweek',btn);return;}
+    newsState.time='custom';newsState.customFrom=from;newsState.customTo=pspCalendarAddDay(from,6);
+    document.querySelectorAll('#page-news .news-filter-group:first-of-type .filter-btn').forEach(b=>b.classList.remove('active'));
+    const custom=document.getElementById('customDateBtn');if(custom)custom.classList.add('active');
+    renderNews(_newsIsLive);
+  }
+  function pspCalendarSummary(rows,now){
+    const host=document.getElementById('pspCalendarSummary');if(!host)return;
+    const e=rows.filter(x=>x.impact==='High'&&Date.parse(x.date)>now).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date))[0];
+    const esc=pspCalendarEscapeV519;
+    host.hidden=false;
+    host.innerHTML='<div class="psp-cal-stat"><small>Events in selection</small><strong>'+rows.length+'</strong></div><div class="psp-cal-stat"><small>High impact</small><strong style="color:var(--red)">'+rows.filter(x=>x.impact==='High').length+'</strong></div><div class="psp-cal-stat"><small>Medium impact</small><strong style="color:var(--gold)">'+rows.filter(x=>x.impact==='Medium').length+'</strong></div><div class="psp-cal-next"><div><small>Next major event</small><strong>'+(e?pspCalendarFlag(e.country)+' '+esc(e.title):'No upcoming high-impact event')+'</strong>'+(e?'<small>'+esc(new Date(e.date).toLocaleString('en-GB',{timeZone:newsState.timezone,weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))+'</small>':'')+'</div>'+(e?'<span class="psp-cal-clock" data-psp-countdown="'+Date.parse(e.date)+'"></span>':'')+'</div>';
+    pspCalendarTick();
+    if(!window._pspCalendarPremiumTick)window._pspCalendarPremiumTick=setInterval(pspCalendarTick,1000);
+  }
+  function pspCalendarTick(){
+    if(document.hidden||!document.getElementById('page-news')?.classList.contains('active'))return;
+    document.querySelectorAll('#pspCalendarSummary [data-psp-countdown]').forEach(el=>{
+      const ms=Math.max(0,Number(el.dataset.pspCountdown)-Date.now()),n=Math.floor(ms/1000);
+      el.textContent=ms===0?'Due now':(Math.floor(n/86400)?Math.floor(n/86400)+'d ':'')+String(Math.floor(n/3600)%24).padStart(2,'0')+':'+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+    });
+  }
   function renderNews(isLive) {
     pspNewsRefreshZoneLabel();
     const container = document.getElementById('newsListContainer');
@@ -1880,7 +1914,7 @@
       newsState.time==='tomorrow'?'Tomorrow: '+pspCalendarRangeLabel(tomorrowKey,tomorrowKey):
       newsState.time==='upcoming'?'Upcoming releases only':'';
 
-    let filtered = newsRawData.filter(n => {
+    let dateRows = newsRawData.filter(n => {
       const eventDate = new Date(n.date);
       const evKey = nzKey(eventDate);
       
@@ -1896,7 +1930,7 @@
           (evKey < newsState.customFrom || evKey > newsState.customTo)) return false;
       
       // Impact filter
-      if (!pspCalendarMatchesImpact(n.impact, newsState.impact)) return false;
+      // Apply the cumulative impact filter after date and currency summary.
       
       // Currency filter
       if (newsState.currency !== 'all' && n.country !== newsState.currency) return false;
@@ -1907,14 +1941,16 @@
       return true;
     });
     
+    pspCalendarSummary(dateRows,now.getTime());
+    let filtered=dateRows.filter(n=>{ if (!pspCalendarMatchesImpact(n.impact, newsState.impact)) return false; return true; });
     // Sort by date
     filtered.sort((a, b) => new Date(a.date) - new Date(b.date));
     
     let html = '';
     
     // Count line — always shown, no banner regardless of data source
-    html += `<div style="margin-bottom: 12px; font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
-      <span>📊 <strong>${filtered.length}</strong> events ${rangeCaption ? ' · '+rangeCaption : (newsState.time==='custom' && newsState.customFrom ? '('+pspCalendarEscapeV519(newsState.customFrom)+' to '+pspCalendarEscapeV519(newsState.customTo)+')' : '')}</span>
+    html += `<div class="psp-cal-range">
+      <span class="psp-cal-nav">${['week','nextweek','custom'].includes(newsState.time)?'<button type="button" onclick="pspCalendarShiftWeek(-1)" aria-label="Previous week">‹</button><button type="button" onclick="pspCalendarShiftWeek(1)" aria-label="Following week">›</button>':''} <strong>${filtered.length}</strong> events ${rangeCaption ? ' · '+rangeCaption : (newsState.time==='custom' && newsState.customFrom ? '('+pspCalendarEscapeV519(newsState.customFrom)+' to '+pspCalendarEscapeV519(newsState.customTo)+')' : '')}</span>
       <span>Times shown in ${pspNewsTimeZoneLabel(newsState.timezone)}</span>
     </div>`;
     
@@ -1950,13 +1986,13 @@
       const d = new Date(dateKey + 'T12:00:00');
       const dateLabel = isToday ? '📅 Today' : (isTomorrow ? '📅 Tomorrow' : '📅 ' + d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }));
       
-      html += `<div data-calendar-date="${dateKey}" style="margin-top: 16px; margin-bottom: 8px; padding: 8px 12px; background: var(--bg-elevated); border-left: 3px solid var(--gold); border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--gold);">${dateLabel}</div>`;
+      html += `<div data-calendar-date="${dateKey}" class="psp-cal-date"><span>${dateLabel}</span><span>${grouped[dateKey].length} events</span></div><div class="psp-cal-columns" aria-hidden="true"><span>Time</span><span></span><span>Cur.</span><span>Event / impact</span><span>Forecast</span><span>Previous</span><span>Actual</span><span>AI</span></div>`;
       
       grouped[dateKey].forEach(n => {
         const eventTime = new Date(n.date);
         const timeStr = eventTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: newsState.timezone });
         const impactClass = n.impact === 'High' ? 'high' : (n.impact === 'Medium' ? 'med' : 'low');
-        const flag = FLAG_MAP[n.country] || '🌐';
+        const flag = pspCalendarFlag(n.country);
         
         html += `<div class="news-item">
           <div class="news-time">${timeStr}<span class="evcd" data-evt="${eventTime.getTime()}" data-act="${n.actual && n.timeRole!=='auction-close' ? 1 : 0}" data-role="${pspCalendarEscapeV519(n.timeRole||'')}" style="display:block;font-size:9px;font-weight:800;margin-top:2px;"></span></div>
@@ -1966,14 +2002,15 @@
             <span class="badge ${impactClass}" style="margin-right: 8px;">${n.impact}</span>
             ${pspCalendarEscapeV519(n.title)}${n.status==='estimated'?'<span style="display:inline-block;margin-left:6px;font-size:9px;font-weight:800;color:var(--text-muted)">Estimated time</span>':''}
           </div>
-          <div class="news-value" ${n.forecastSnapshot ? 'title="Snapshot 27 Oct 2026 — market forecast may change before release"' : ''}><div class="news-value-label">Forecast${n.forecastSnapshot ? '*' : ''}</div><div class="news-value-num" title="${n.forecast ? 'Forecast reported by the source' : 'Forecast not supplied by free data provider'}">${pspCalendarEscapeV519(n.forecast || '—')}</div></div>
-          <div class="news-value" ${n.forecastSnapshot ? 'title="Snapshot 27 Oct 2026 — previous figures may be revised"' : ''}><div class="news-value-label">Previous${n.forecastSnapshot ? '*' : ''}</div><div class="news-value-num" title="${n.previous ? 'Previous figure reported by the source' : 'Previous figure not supplied by free data provider'}">${pspCalendarEscapeV519(n.previous || '—')}</div></div>
+          <div class="news-value" ${n.forecastSnapshot ? 'title="Snapshot 27 Oct 2026 — market forecast may change before release"' : ''}><div class="news-value-label">Forecast${n.forecastSnapshot ? '*' : ''}</div><div class="news-value-num" title="${n.forecast ? pspCalendarEscapeV519((n.forecastKind||'Forecast reported by the source')+(n.forecastPublishedAt?' · '+n.forecastPublishedAt:'')+(n.forecastSource?' · '+n.forecastSource:'')) : 'Forecast not supplied by data provider'}">${pspCalendarEscapeV519(n.forecast || '—')}${n.forecastPublishedAt?'<sup title="Dated published forecast, not live consensus" style="color:var(--gold)">*</sup>':''}</div></div>
+          <div class="news-value" ${n.forecastSnapshot ? 'title="Snapshot 27 Oct 2026 — previous figures may be revised"' : ''}><div class="news-value-label">Previous${n.forecastSnapshot ? '*' : ''}</div><div class="news-value-num" title="${n.previous ? pspCalendarEscapeV519((n.previousKind||'Previous figure reported by the source')+(n.previousSource?' · '+n.previousSource:'')) : 'Previous figure not supplied by data provider'}">${pspCalendarEscapeV519(n.previous || '—')}</div></div>
           <div class="news-value"><div class="news-value-label">Actual</div><div class="news-value-num" title="${n.actual ? 'Recorded actual: '+pspCalendarEscapeV519(n.actualSource||n.source||'data source') : (eventTime.getTime()<=Date.now() ? 'Actual not recorded by free provider' : 'Release not yet due')}" style="color: ${n.actual ? 'var(--gold)' : 'var(--text-muted)'};">${pspCalendarEscapeV519(n.actual || (eventTime.getTime()<=Date.now() ? (pspCalendarHasNumericActual(n.title) ? 'Not reported' : '—') : '—'))}</div></div>
           ${(n.forecast || n.impact === 'High' || n.impact === 'Medium') ? `<button onclick="aiEventAnalyze(${newsRawData.indexOf(n)})" style="background:linear-gradient(135deg,var(--gold),var(--gold-dark));color:#0a0e1a;border:none;border-radius:8px;padding:6px 11px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;">🤖 AI</button>` : '<div></div>'}
         </div>`;
       });
     });
     
+    if(filtered.some(n=>n.forecastPublishedAt))html+='<div style="margin-top:7px;font-size:10px;color:var(--text-muted)">* Dated published forecast, not live consensus. Hover over values for source details.</div>';
     const missingActual=filtered.filter(n=>Date.parse(n.date)<Date.now()&&!n.actual&&pspCalendarHasNumericActual(n.title)).length;
     if(missingActual) html += '<div style="margin-top:10px;font-size:10px;color:var(--text-muted)">Not reported = the free data provider has not published this result. This does not mean the release was cancelled.</div>';
     if(filtered.some(n=>n.forecastSnapshot)){
@@ -5412,7 +5449,7 @@
       '<div style="font-size:11px;color:var(--text-muted);margin-top:10px;text-align:center;border-top:1px solid var(--border);padding-top:8px;">'+(fromCache?'📁 Saved analysis · ':'')+'⚠️ AI cannot predict the future — probability-based fundamental analysis, not financial advice.</div>';
   }
   function eventModalShell(ev,cached){
-    return '<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)closeEventAI()"><div style="background:var(--bg-card);border:1px solid var(--gold);border-radius:18px;max-width:660px;width:100%;max-height:90vh;overflow-y:auto;padding:20px;">'+
+    return '<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:stretch;justify-content:flex-end;padding:10px;" onclick="if(event.target===this)closeEventAI()"><div role="dialog" aria-modal="true" aria-label="PipSePaisa AI Analysis" style="background:var(--bg-card);border:1px solid var(--gold);border-radius:14px;max-width:480px;width:100%;max-height:100%;overflow-y:auto;padding:16px;">'+
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px;"><div><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;">'+(FLAG_MAP[ev.country]||'🌐')+' '+vEsc(ev.country)+' · '+vEsc(ev.impact)+' impact</div><div style="font-size:17px;font-weight:800;margin-top:2px;">'+vEsc(ev.title)+'</div></div><div style="display:flex;gap:6px;flex:0 0 auto;">'+(cached?'<button onclick="aiEventAnalyze('+(newsRawData.indexOf(ev))+',true)" title="Regenerate" style="background:rgba(255,255,255,.06);border:none;color:var(--text);height:32px;padding:0 12px;border-radius:9px;cursor:pointer;font-size:13px;font-weight:700;">🔄</button>':'')+'<button onclick="closeEventAI()" style="background:rgba(255,255,255,.06);border:none;color:var(--text);width:32px;height:32px;border-radius:9px;cursor:pointer;font-size:16px;">✕</button></div></div>'+
       '<div style="display:flex;gap:8px;margin:10px 0 14px;flex-wrap:wrap;">'+
         '<div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:9px;padding:7px 12px;"><span style="font-size:10px;color:var(--text-muted);">FORECAST</span><div style="font-weight:800;color:var(--gold);">'+vEsc(ev.forecast||'-')+'</div></div>'+

@@ -50,7 +50,7 @@ html.psp-v20-booting body::after{content:"";position:fixed;left:50%;top:50%;z-in
   window.PSP_PORTAL_MODE = (new URLSearchParams(location.search).get('portal') === 'mentor') ? 'mentor' : 'user';
 </script>
 <!-- Fast startup: download existing core while HTML renders; execution/order unchanged. -->
-<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261206-calendar-coverage">
+<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261206-calendar-premium-v2">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#f59e0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1924,6 +1924,35 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
  }
 }
 </style>
+          <style id="psp-calendar-premium-v2">
+#page-news .psp-calendar-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(235px,1.8fr);gap:8px;margin:0 0 12px}
+#page-news .psp-cal-stat,#page-news .psp-cal-next{background:var(--bg-elevated);border:1px solid var(--border);border-radius:10px;padding:9px 12px;min-width:0}
+#page-news .psp-cal-stat small,#page-news .psp-cal-next small{display:block;color:var(--text-secondary);font-size:10px;font-weight:600}
+#page-news .psp-cal-stat strong{display:block;font-size:21px;line-height:1.15;margin-top:4px;font-variant-numeric:tabular-nums}
+#page-news .psp-cal-next{border-color:var(--gold);display:flex;gap:8px;justify-content:space-between;align-items:center}
+#page-news .psp-cal-next strong{display:block;font-size:13px;margin:3px 0;line-height:1.3}
+#page-news .psp-cal-clock{font-size:12px;font-weight:800;color:var(--gold);white-space:nowrap;font-variant-numeric:tabular-nums}
+#page-news .psp-cal-date{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--border);border-left:3px solid var(--gold);border-radius:8px;background:var(--gold-bg);padding:7px 10px;margin:10px 0 3px;color:var(--gold);font-weight:750;font-size:12px}
+#page-news .psp-cal-columns{display:none}
+#page-news .psp-cal-flag{width:24px;height:16px;display:inline-block;vertical-align:middle;border-radius:3px;overflow:hidden;border:1px solid var(--border)}
+#page-news .news-value-num{font-variant-numeric:tabular-nums}
+#page-news .psp-cal-range{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 7px;font-size:11px;color:var(--text-secondary)}
+#page-news .psp-cal-nav{display:flex;align-items:center;gap:6px}
+#page-news .psp-cal-nav button{background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border);border-radius:6px;width:26px;height:26px;cursor:pointer;font-size:16px}
+#page-news .news-item button{min-width:42px}
+@media(min-width:821px){
+#page-news .news-item,#page-news .psp-cal-columns{display:grid!important;grid-template-columns:65px 30px 48px minmax(130px,1fr) 78px 78px 78px 48px!important;gap:8px!important;align-items:center;padding:7px 9px!important}
+#page-news .psp-cal-columns{font-size:10px;color:var(--text-muted);font-weight:700;background:var(--bg-elevated);border-radius:6px;text-align:center}
+#page-news .psp-cal-columns span:nth-child(1),#page-news .psp-cal-columns span:nth-child(4){text-align:left}
+#page-news .news-item .news-value-label{display:none}
+#page-news .news-title{font-weight:650;line-height:1.4}
+#page-news .news-flag{text-align:center}
+#page-news .news-value-num{font-size:12px;margin:0}
+}
+@media(max-width:1050px){#page-news .psp-calendar-summary{grid-template-columns:repeat(3,minmax(0,1fr))}#page-news .psp-cal-next{grid-column:1/-1}}
+@media(max-width:820px){#page-news .psp-calendar-summary{gap:5px;margin-bottom:8px}#page-news .psp-cal-stat{padding:7px 8px}#page-news .psp-cal-stat strong{font-size:18px}#page-news .psp-cal-next{padding:8px}#page-news .psp-cal-stat small{font-size:9px}}
+</style>
+          <div id="pspCalendarSummary" class="psp-calendar-summary" hidden></div>
           <div class="news-filters">
             <div class="news-filter-group" data-psp-date-filters="true">
               
@@ -3347,7 +3376,7 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
   </div>
 </div>
 
-<script src="user-app-core-v29.js?v=20261206-calendar-coverage"></script>
+<script src="user-app-core-v29.js?v=20261206-calendar-premium-v2"></script>
 
 <script id="mentorPortalAiJs">
 (function(){
