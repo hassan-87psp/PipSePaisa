@@ -1,17 +1,10 @@
-# Private Pine workspace — internal prototype only
+# Private Pine workspace — storage-only production boundary and internal runtime prototype
 
-The current live TradingView widget remains unchanged. The prototype is not linked to production pages. Do not deploy, expose to customers or run customer scripts before release acceptance.
+As of 2026-12-05, main 2b93e402 contains the separately merged storage-only release (PR #88). Production SQL 520 and 521 are applied; both tables have owner-only RLS and deny anonymous CRUD grants. Actual isolated Supabase Auth/PostgREST and browser tests passed, while two-account authenticated production acceptance remains outstanding. Do not conflate repository merge, database migration and browser verification.
 
-- SQL 520 stages owner-only Pine v5/v6 storage with authenticated CRUD and RLS. It is not applied.
-- Private store checks session identity and scopes requests to the signed-in owner.
-- Editor provides Create, Save, Add to Chart, Hide, Delete, and list/edit behavior.
-- Workspace passes original Pine source to an injected runtime, validates bounded numeric plot output, and removes layers on disposal. The chart adapter must be implemented against a controllable chart; the TradingView iframe cannot accept these plots.
-- Internal CI uses pinned PineTS 0.13.1 with synthetic fixtures only. No live data or customer secrets. This is not a sandbox or full compatibility test.
-
-Release blockers:
-1. Confirm PineTS commercial or AGPL licensing compliance, including source obligations; don't redistribute the runtime until resolved.
-2. Supply a licensed streaming feed with correct XAUUSD spot OHLCV and a separate controllable chart (not a cross-origin embed).
-3. Implement and independently attack-test an isolated runtime with no network, secrets or same-origin storage, hard time/resource limits and strict message schema. Do not run untrusted source in the main app or ordinary same-origin worker.
-4. Apply the schema first to isolated test DB; test two real account tokens, anon, cross-account spoofing, account-switch, quota and staff policies. Confirm live storage privacy. Enable cloud save only after acceptance.
-5. Implement real chart rendering adapter, plot types/panes, settings, saved activation state and restore, streaming recomputation, and browser tests. Unsupported Pine functions must show an error, never pretend they worked.
-6. Validate licensing and test representative user indicators before production release. Pin and lock production dependencies.
+- The original Live Charts tab remains separate. The existing Biquote Advanced Charts preview is not replaced by this prototype.
+- Production storage-only editor supports private source CRUD; runtime controls remain absent and no customer Pine code runs.
+- `storage-only.mjs` uses the private store and account guard. Source never enters the sandboxed market-data iframe.
+- Internal PR #80 contains generic runtime, historical archive, independent indicator state, refresh scheduler and Pine output/chart adapters. PineTS 0.13.1 is internal only; 67/67 unit tests plus disposable Docker/browser/provider acceptance passed in run 47502339358.
+- `window.__pspPrivateScriptsEnabled=false` and `window.__pspCloudDrawingsEnabled=false` are independent UI rollback switches on remount, not authorization controls. Database RLS stays authoritative. Do not delete records to roll back.
+- See [release gates](RELEASE-GATES.md), [baseline](../chart-v2-tracking/STEP-01-BASELINE.md), and the linked 9/75 trackers. No customer runtime activation or new provider activation until exact licensing, provider permissions, isolated hosting/security and real authenticated production acceptance pass. No paid service approved.

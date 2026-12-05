@@ -71,6 +71,34 @@ try{
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await page.reload();frame=await ready(page);
  assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ // Explicit feature-level rollback in the actual dashboard mount, not a production toggle.
+ async function remount(tab){
+  await tab.getByRole('button',{name:'Original Live Charts'}).click();
+  assert.equal(await tab.locator('iframe').count(),0);
+  assert.ok(await tab.locator('#original').isVisible());
+  await tab.locator('[data-page="advancedcharts"]').click();
+ }
+ await page.evaluate(()=>{window.__pspPrivateScriptsEnabled=false;});
+ await remount(page);frame=await ready(page);
+ assert.equal(await page.getByRole('region',{name:'Private Pine scripts'}).count(),0);
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await page.evaluate(()=>{window.__pspPrivateScriptsEnabled=true;window.__pspCloudDrawingsEnabled=false;});
+ await remount(page);frame=page.frameLocator('iframe[title="Advanced Charts live market preview"]');
+ await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});
+ await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:45000});
+ await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+ assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ // Session-only drawing remains usable while cloud persistence is disabled.
+ await frame.locator('[data-drawing="horizontal"]').click();
+ await frame.locator('#chart').click({position:{x:160,y:100}});
+ await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await page.evaluate(()=>{window.__pspCloudDrawingsEnabled=true;});
+ await remount(page);frame=await ready(page);
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+ console.log('PASS independent script-storage and drawing-persistence rollback switches; chart history, session drawing, stored source and cloud records preserved');
  await page.getByRole('button',{name:'Original Live Charts'}).click();assert.equal(await page.locator('iframe').count(),0);assert.ok(await page.locator('#original').isVisible());
  await page.locator('[data-page="advancedcharts"]').click();frame=await ready(page);
  await page.evaluate(()=>window.fixtureLogout());assert.equal(await page.locator('iframe').count(),0);
