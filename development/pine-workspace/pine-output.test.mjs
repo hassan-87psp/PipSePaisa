@@ -42,3 +42,10 @@ test('native barcolor preserves candle colors',async()=>{
  const out=await run('barcolor(close>open?color.green:color.red)');
  assert.equal(out.find(x=>x.kind==='candle-colors').colors[0].color,'#4CAF50');
 });
+
+test('native line width survives normalization and explicit invalid widths reject',async()=>{
+ const out=await run('plot(close,"Wide",linewidth=4,color=color.green)');
+ const line=out.find(p=>p.title==='Wide');assert.equal(line.lineWidth,4);
+ assert.equal(validatePineOutput(out,candles)[0].lineWidth,4);
+ assert.throws(()=>validatePineOutput([{...line,lineWidth:20}],candles),/Invalid/);
+});

@@ -27,3 +27,13 @@ test('native Pine security uses supplied higher-timeframe candles without networ
  assert.ok(rows.slice(0,11).every(p=>!Number.isFinite(p.value)||p.value<=higher[0].close));
  console.log('PASS native request.security with bounded offline provider');
 });
+
+test('native Pine constant and input timeframe calculations use exact supplied hourly close',async()=>{
+ const {Indicator}=await import('pinets');
+ const {discoverPineDependencies}=await import('./pine-dependencies.mjs');
+ const source='//@version=6\nindicator("Input timeframe",overlay=true)\nconst string TF = "60"\nchosen = input.timeframe("60","Higher",options=["60","240"])\nplot(request.security(syminfo.tickerid,TF,close,lookahead=barmerge.lookahead_off),"Constant")\nplot(request.security(syminfo.tickerid,chosen,close,lookahead=barmerge.lookahead_off),"Input")';
+ assert.deepEqual(discoverPineDependencies({source,resolution:'5'}).resolutions,['60']);
+ const {provider,chartTf}=createSnapshotProvider(config);
+ const {plots}=await new PineTS(provider,'TEST',chartTf,candles.length).run(new Indicator(source,{Higher:'60'}));
+ for(const name of ['Constant','Input']){assert.equal(plots[name].data.at(-1).value,104);assert.equal(plots[name].data[11].value,101);}
+});

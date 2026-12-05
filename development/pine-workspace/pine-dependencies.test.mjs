@@ -12,3 +12,17 @@ test('unsupported dynamic requests and external symbols explicitly reject',()=>{
  assert.deepEqual(run('request.security(syminfo.tickerid,"W",close)').resolutions,['W']);
  assert.deepEqual(run('plot(close)').resolutions,[]);
 });
+
+test('constant and timeframe-input dependencies resolve defaults, overrides and literal branches',()=>{
+ const src='const string TF = "60"\nchosen=input.timeframe("240","Higher",options=["60","240"])\nplot(request.security(syminfo.tickerid,TF,close))\nplot(request.security(syminfo.tickerid,chosen,close))';
+ assert.deepEqual(run(src).resolutions,['60','240']);
+ assert.deepEqual(discover({source:src,resolution:'5',inputOverrides:{Higher:'60'}}).resolutions,['60']);
+ assert.throws(()=>discover({source:src,resolution:'5',inputOverrides:{Higher:'D'}}),/Invalid timeframe input/);
+ assert.deepEqual(run('plot(request.security(syminfo.tickerid,close>open?"60":"240",close))').resolutions,['60','240']);
+ assert.throws(()=>run('const string TF = "60"\nTF := "240"\nplot(request.security(syminfo.tickerid,TF,close))'),/requires/);
+});
+test('timeframe and session inputs expose scalar settings without rewriting source',async()=>{
+ const {describePineInputs}=await import('./pine-input-schema.mjs');
+ const rows=describePineInputs('tf=input.timeframe("60","Timeframe",options=["60","240"])\nsess=input.session("0930-1600","Session")');
+ assert.deepEqual(rows.map(({type,variable,value})=>({type,variable,value})),[{type:'timeframe',variable:'tf',value:'60'},{type:'session',variable:'sess',value:'0930-1600'}]);
+});

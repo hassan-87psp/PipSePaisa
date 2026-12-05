@@ -24,7 +24,7 @@ export function describePineInputs(source){
  if(typeof source!=='string'||source.length>262144)return [];
  const result=[],seen=new Set();
  // Only inspect actual assignment statements, never comments or quoted examples.
- const re=/^\s*(?:var\s+)?(?:bool|int|float|string|color)?\s*([A-Za-z_]\w*)\s*=\s*input\.(bool|int|float|string|color)\s*\(/gm;
+ const re=/^\s*(?:var\s+)?(?:bool|int|float|string|color)?\s*([A-Za-z_]\w*)\s*=\s*input\.(bool|int|float|string|color|timeframe|session)\s*\(/gm;
  for(const m of source.matchAll(re)){
   let i=m.index+m[0].length,depth=1,q=null,esc=false;
   for(;i<source.length&&depth;i++){
@@ -40,7 +40,7 @@ export function describePineInputs(source){
   const optionsText=named.get('options');let options;
   if(optionsText){if(!optionsText.startsWith('[')||!optionsText.endsWith(']'))continue;options=splitArgs(optionsText.slice(1,-1)).map(literal);if(options.some(x=>typeof x!==typeof value)||!options.includes(value))continue;}
   const min=literal(named.get('minval')),max=literal(named.get('maxval')),step=literal(named.get('step'));
-  seen.add(title);result.push({title,type,value,options,min,max,step});if(result.length>=64)break;
+  seen.add(title);result.push({title,type,value,options,min,max,step,...(['timeframe','session'].includes(type)?{variable:m[1]}:{})});if(result.length>=64)break;
  }
  return result;
 }
