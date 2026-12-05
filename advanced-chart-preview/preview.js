@@ -314,15 +314,15 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
 function createDrawingSession(){
- const books=new Map();let key=null,kind=null,points=[],cloud=null,ready=true,sequence=0,id=0;
+ const books=new Map();let key=null,kind=null,points=[],cloud=null,ready=true,awaitingCloud=false,sequence=0,id=0;
  function open(symbol,resolution){
   const request=++sequence;key=JSON.stringify([symbol,resolution]);kind=null;points=[];
-  if(!cloud){ready=true;return;}
+  if(!cloud){ready=!awaitingCloud;return;}
   ready=false;books.set(key,[]);
   void cloud.open(symbol,resolution).then(rows=>{if(request!==sequence)return;books.set(key,rows);ready=true;}).catch(()=>{});
  }
- function setCloud(value){cloud=value;if(key){const [s,r]=JSON.parse(key);open(s,r);}}
- function suspend(){ready=false;}
+ function setCloud(value){cloud=value;awaitingCloud=false;if(key){const [s,r]=JSON.parse(key);open(s,r);}}
+ function suspend(){awaitingCloud=true;ready=false;cancel();}
  function select(next){if(!ready||!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];}
  function cancel(){kind=null;points=[];}
  function rows(){return (books.get(key)||[]).map(r=>({...r,points:r.points.map(p=>({...p}))}));}
