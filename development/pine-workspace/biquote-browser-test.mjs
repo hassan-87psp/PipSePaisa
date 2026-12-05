@@ -4,6 +4,11 @@ import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 import {PineTS} from 'pinets';
+const goldResponse=await fetch('https://biquote.io/api/XAUUSD',{signal:AbortSignal.timeout(15000)});
+if(!goldResponse.ok)throw new Error('Gold market-state request failed');
+const goldQuote=await goldResponse.json();
+const liveSymbol=String(goldQuote.marketState).toLowerCase()==='closed'?'BTCUSD':'XAUUSD';
+console.log('Selected actual live instrument',liveSymbol,'Gold market state',goldQuote.marketState);
 const source=`
 import * as signalR from '@microsoft/signalr';
 import {createBiquoteFeed} from './biquote-feed.mjs';
@@ -15,7 +20,7 @@ const controller=createLiveChartController({feed:createBiquoteFeed({signalR}),ch
 window.snapshot=()=>controller.candles();
 window.addFixture=plots=>{chart.add('trusted-fixture',plots);return chart.layerCount();};
 window.finish=async()=>{await controller.dispose();chart.dispose();};
-controller.open('XAUUSD','1').catch(e=>{window.metrics.error=e.message;});
+controller.open(${JSON.stringify(liveSymbol)},'1').catch(e=>{window.metrics.error=e.message;});
 `;
 const bundle=await build({stdin:{contents:source,resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'browser'});
 const server=createServer((req,res)=>{
