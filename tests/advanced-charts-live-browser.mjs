@@ -6,7 +6,8 @@ import vm from 'node:vm';
 // Deterministic provider candle acceptance uses the actual production functions.
 const source=await readFile('advanced-chart-preview/preview.js','utf8');
 const context=vm.createContext({fetch,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
-const core=source.slice(source.indexOf('const intervals='),source.indexOf('// Controllable chart adapter'));
+vm.runInContext(await readFile('advanced-chart-preview/biquote-core.js','utf8'),context);
+const core=source.slice(source.indexOf('const {intervals,durations,historyCaps,'),source.indexOf('// Controllable chart adapter'));
 const {createBiquoteFeed,reconcileClosedCandle,reconcileHistory}=vm.runInContext(core+'\n;({createBiquoteFeed,reconcileClosedCandle,reconcileHistory})',context);
 const clock=Date.parse('2026-12-04T15:31:15Z'), calls=[], handlers=new Map();
 const connection={on:(name,fn)=>handlers.set(name,fn),onclose:()=>{},start:async()=>{},invoke:async(...args)=>{calls.push(args);},stop:async()=>{}};
@@ -53,7 +54,7 @@ const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<iframe title="Advanced" sandbox="allow-scripts" src="/advanced-chart-preview/" style="width:100%;height:700px"></iframe>');}
-  if(['/advanced-chart-preview/','/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js'].includes(path)){
+  if(['/advanced-chart-preview/','/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js'].includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':'text/html');
    return res.end(await readFile(path.endsWith('.js')?path.slice(1):'advanced-chart-preview/index.html'));
   }res.statusCode=404;res.end();

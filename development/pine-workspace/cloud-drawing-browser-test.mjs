@@ -24,7 +24,7 @@ const server=createServer(async(req,res)=>{
  if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><html><body><script type="module" src="/fixture.js"></script></body></html>');}
  if(path==='/fixture.js'){res.setHeader('Content-Type','application/javascript');return res.end(parent);}
  if(path==='/advanced-chart-preview/'){res.setHeader('Content-Type','text/html');return res.end(await readFile('../../advanced-chart-preview/index.html'));}
- if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('../..'+path));}
+ if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('../..'+path));}
  if(/^\/development\/pine-workspace\/[a-z-]+\.mjs$/.test(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('.'+path.slice('/development/pine-workspace'.length)));}
  res.statusCode=404;res.end();
  }catch(e){res.statusCode=500;res.end();}

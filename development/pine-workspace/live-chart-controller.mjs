@@ -1,6 +1,6 @@
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
-import {applyTick} from './biquote-feed.mjs';
+import {applyTick,isFreshQuote} from './biquote-feed.mjs';
 export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
  let session=null,disposed=false;const listeners=new Set();
  function notify(s,kind){if(!current(s))return;for(const fn of listeners){try{fn({kind,symbol:s.symbol,resolution:s.resolution});}catch{}}}
@@ -13,7 +13,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  }
  function tick(s,q){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
-  if(q.time<s.lastTick||q.time>now()+10000||now()-q.time>staleMs)return;
+  if(q.time<s.lastTick||!isFreshQuote({...q,marketState:q.marketState??null,quoteAgeSeconds:q.quoteAgeSeconds??null},now(),staleMs))return;
   if(s.loading){if(s.pending.length>=5000){s.overflow=true;s.pending.shift();}s.pending.push(q);return;}
   s.lastTick=q.time;s.received=now();const prior=s.rows.at(-1);
   // Do not mutate provider history with ticks older than the current bar.
