@@ -2,6 +2,7 @@ name: Advanced Charts Supabase Auth API Acceptance
 on:
   pull_request:
     paths:
+      - 'advanced-chart-preview/**'
       - 'development/pine-workspace/**'
       - 'supabase/sql/520_private_pine_scripts.sql'
       - 'supabase/sql/521_private_chart_drawings.sql'

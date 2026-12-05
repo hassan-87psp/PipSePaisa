@@ -1,7 +1,26 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import { chromium } from 'playwright';
 // Confirm already released drawing and private Pine storage assets before browser acceptance.
 const site='https://www.pipsepaisa.com';
+ // The production release contract is pinned to the deployed Pages revision.
+ // Update expected blob IDs only when another independently accepted chart release is deployed.
+ const deployedBlobs={
+  'advanced-chart-preview/biquote-core.js':'501d7937c9686fbfd45778e09d3430a832c9f08f',
+  'advanced-chart-preview/chart-core.js':'260406fc6b59f86d58117b976c23c69a457c87bb',
+  'advanced-chart-preview/index.html':'65cde2a5bc54288280726e1a1948e49b9014a2b5',
+  'advanced-chart-preview/preview.js':'485559fba2072bb34349d75f2bd2c3065a6bcb3c'
+ };
+ for(const [path,expected] of Object.entries(deployedBlobs)){
+  const response=await fetch(site+'/'+path+'?psp-release=0d5c9629',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  assert.ok(response.ok,'Deployed chart asset unavailable: '+path);
+  if(path.endsWith('.js'))assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i);
+  const bytes=Buffer.from(await response.arrayBuffer());
+  const actual=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+  assert.equal(actual,expected,'Deployed chart asset differs from approved release: '+path);
+ }
+ console.log('PASS four actual deployed chart assets match Git blob identities of production release 0d5c9629');
+
 for(const path of ['/development/pine-workspace/drawing-frame-bridge.mjs','/development/pine-workspace/drawing-port.mjs','/development/pine-workspace/drawing-store.mjs','/development/pine-workspace/storage-only.mjs','/development/pine-workspace/private-store.mjs','/development/pine-workspace/editor.mjs']){
  const response=await fetch(site+path,{cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.ok(response.ok,'Production module missing: '+path);
@@ -41,4 +60,24 @@ try{
  assert.equal(await guest.locator('#pspAdvancedLiveHost iframe').count(),0,'Unauthenticated dashboard must not mount private workspace');
  console.log('PASS production guest route isolation; authenticated acceptance remains separate');
  await guest.close();
+ // Public UI regression only: do not submit production login, signup, recovery or admin requests.
+ const publicUi=await browser.newPage({viewport:{width:390,height:844}});
+ const signIn=await publicUi.goto(site+'/sign-in/',{waitUntil:'domcontentloaded',timeout:30000});
+ assert.ok(signIn?.ok());await publicUi.locator('#landingLoginEmail').waitFor({state:'visible',timeout:20000});
+ assert.ok(await publicUi.locator('#landingLoginPassword').isVisible());
+ await publicUi.getByRole('button',{name:'Forgot Password?',exact:true}).click();
+ await publicUi.locator('#landingForgotEmail').waitFor({state:'visible'});
+ assert.ok(await publicUi.locator('#landingForgotBtn').isVisible());
+ await publicUi.getByRole('button',{name:'Back to Login →',exact:true}).click();
+ await publicUi.locator('#landingSignupTab').click();
+ await publicUi.locator('#landingSignupEmail').waitFor({state:'visible'});
+ for(const selector of ['#landingSignupName','#landingSignupPhone','#landingSignupPassword','#landingSignupPassword2','#landingSignupBtn'])assert.ok(await publicUi.locator(selector).isVisible(),selector);
+ const courses=await publicUi.goto(site+'/courses/',{waitUntil:'domcontentloaded',timeout:30000});
+ assert.ok(courses?.ok());assert.match(await publicUi.title(),/course/i);
+ const admin=await publicUi.goto(site+'/admin/',{waitUntil:'domcontentloaded',timeout:30000});
+ assert.ok(admin?.ok());await publicUi.locator('#adminEmail').waitFor({state:'visible',timeout:20000});
+ assert.ok(await publicUi.locator('#adminPassword').isVisible());
+ await publicUi.close();
+ console.log('PASS actual production public login/signup/password-recovery forms, courses and admin guest login; no authentication or email delivery claimed');
+
 }finally{await browser.close();}
