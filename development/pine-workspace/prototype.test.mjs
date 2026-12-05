@@ -66,3 +66,12 @@ test('combined chart session rejects incomplete release approvals before touchin
  await assert.rejects(mountPrivateChartSession({approval:{license:true,runtimeIsolation:false,databaseIsolation:true,dataPermission:true}}),/release gates/);
  await assert.rejects(mountPrivateChartSession({approval:{license:true,runtimeIsolation:true,databaseIsolation:true,dataPermission:true}}),/Isolated runtime/);
 });
+
+test('private store refuses writes if account changed before database request',async()=>{
+ let uid='B',requests=0;
+ const store=createPrivatePineStore({auth:{getUser:async()=>({data:{user:{id:uid}}})},from(){requests++;throw Error('Unexpected request');}});
+ await assert.rejects(store.save({name:'Private',source:sample},'A'),/Account changed/);
+ await assert.rejects(store.setEnabled('owned',true,'A'),/Account changed/);
+ await assert.rejects(store.remove('owned','A'),/Account changed/);
+ assert.equal(requests,0);
+});

@@ -18,15 +18,20 @@ export function createPrivatePineStore(client) {
     if(!match)throw new Error('Paste Pine Script beginning with //@version=5 or //@version=6.');
     return {name:name.trim(),source,pine_version:Number(match[1])};
   }
+  async function expectedIdentity(expectedOwner){
+    const uid=await owner();
+    if(expectedOwner!==undefined&&uid!==expectedOwner)throw new Error('Account changed.');
+    return uid;
+  }
   async function list(){
     const uid=await owner();
     const result=unwrap(await client.from('psp_private_pine_scripts').select('id,name,source,pine_version,enabled,display_settings,updated_at').eq('user_id',uid).order('updated_at',{ascending:false}).limit(100));
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
-  async function save({id,name,source,display_settings}){
+  async function save({id,name,source,display_settings},expectedOwner){
     const values=validate(name,source);
-    const uid=await owner();
+    const uid=await expectedIdentity(expectedOwner);
     const table=client.from('psp_private_pine_scripts');
     const fields={...values,display_settings:validateDisplaySettings(display_settings),updated_at:new Date().toISOString(),enabled:false};
     const query=id?table.update(fields).eq('id',id).eq('user_id',uid):table.insert({...fields,user_id:uid});
@@ -34,14 +39,14 @@ export function createPrivatePineStore(client) {
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
-  async function remove(id){
-    const uid=await owner();
+  async function remove(id,expectedOwner){
+    const uid=await expectedIdentity(expectedOwner);
     const result=unwrap(await client.from('psp_private_pine_scripts').delete().eq('user_id',uid).eq('id',id).select('id').single());
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;
   }
-  async function setEnabled(id,enabled){
-    const uid=await owner();
+  async function setEnabled(id,enabled,expectedOwner){
+    const uid=await expectedIdentity(expectedOwner);
     const result=unwrap(await client.from('psp_private_pine_scripts').update({enabled:enabled===true,updated_at:new Date().toISOString()}).eq('id',id).eq('user_id',uid).select('id,enabled').single());
     if(await owner()!==uid)throw new Error('Account changed.');
     return result;

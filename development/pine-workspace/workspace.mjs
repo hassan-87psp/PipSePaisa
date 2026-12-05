@@ -19,7 +19,7 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     ensure();const request=epoch;
     if(draft.id&&!scripts.has(draft.id))throw new Error('Indicator not found in your workspace.');
     if(draft.id)bump(draft.id);
-    return write(async()=>{guard(request);await checkOwner();guard(request);const row=await store.save(draft);guard(request);await checkOwner();guard(request);bump(row.id);clearLayer(row.id);scripts.set(row.id,row);return row;});
+    return write(async()=>{guard(request);await checkOwner();guard(request);const row=await store.save(draft,owner);guard(request);await checkOwner();guard(request);bump(row.id);clearLayer(row.id);scripts.set(row.id,row);return row;});
   }
   async function addToChart(id,candles,{persist=true}={}){
     ensure();const row=scripts.get(id);
@@ -45,7 +45,7 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
       guard(request,id,revision);await checkOwner();guard(request,id,revision);
       const layer=chart.add(id,safe,row.display_settings);
       try{
-        if(persist)await store.setEnabled(id,true);
+        if(persist)await store.setEnabled(id,true,owner);
         guard(request,id,revision);await checkOwner();guard(request,id,revision);
       }catch(e){chart.remove(layer);throw e;}
       clearLayer(id);layers.set(id,layer);scripts.set(id,{...row,enabled:true});return safe;
@@ -64,12 +64,12 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
   async function remove(id){
     ensure();if(!scripts.has(id))throw new Error('Indicator not found in your workspace.');
     const request=epoch,revision=bump(id);
-    return write(async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.remove(id);guard(request,id,revision);clearLayer(id);scripts.delete(id);});
+    return write(async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.remove(id,owner);guard(request,id,revision);clearLayer(id);scripts.delete(id);});
   }
   async function hide(id){
     ensure();const row=scripts.get(id);if(!row)throw new Error('Indicator not found in your workspace.');
     const request=epoch,revision=bump(id);
-    return write(async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.setEnabled(id,false);guard(request,id,revision);clearLayer(id);scripts.set(id,{...row,enabled:false});});
+    return write(async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.setEnabled(id,false,owner);guard(request,id,revision);clearLayer(id);scripts.set(id,{...row,enabled:false});});
   }
   // Invalidate pending calculations before a symbol/timeframe switch without dropping saved scripts.
   function chartChanged(){
