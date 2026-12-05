@@ -26,7 +26,7 @@ function boundary(c,row){
 }
 function normalize(raw,c,at){
  if(raw?.provider!==c.provider||raw.instrument!==c.instrument||raw.providerSymbol!==c.providerSymbol||raw.priceBasis!==c.priceBasis||raw.resolution!==c.resolution||raw.contract!==c.contract)throw Error('Invalid provider candle identity');
- const row=M.candle(raw,c,{now:at,alignment:'provider',futureToleranceMs:0});
+ let row;try{row=M.candle(raw,c,{now:at,alignment:'provider',futureToleranceMs:0});}catch(e){throw Error('Invalid provider candle: '+e.message,{cause:e});}
  if(!boundary(c,row)||row.openTime<0||row.openTime>at||!row.isOpen&&row.closeTime>=at||row.partial||row.volumeType==='local-observation')throw Error('Invalid provider candle');
  return {...row,contract:c.contract,assetClass:c.assetClass??null,session:c.session??null,sourceProvenance:raw.sourceProvenance??c.sourceProvenance??'provider-history',aggregationProvenance:raw.aggregationProvenance??null};
 }
@@ -38,11 +38,11 @@ function securePath(filename){
  else{const fd=openSync(path,'wx',0o600);closeSync(fd);}
  return path;
 }
-function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=256*1024*1024,reserveBytes=32*1024*1024,maxPages=8,maxPending=8,maxConcurrent=2,ttlMs=30000,clockBudget=()=>null,fixture=false}){
- if(typeof readPage!=='function'||!Array.isArray(series)||!series.length||series.length>256||!bounded(maxBytes,65536,2**31)||!bounded(reserveBytes,0,2**31)||!bounded(maxPages,1,32)||!bounded(maxPending,1,32)||!bounded(maxConcurrent,1,2)||!bounded(ttlMs,0,120000))throw Error('Invalid archive configuration');
+function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=256*1024*1024,reserveBytes=32*1024*1024,maxPages=8,maxPending=8,maxConcurrent=2,ttlMs=30000,clockBudget=()=>null,requestTimeoutMs=10000,fixture=false}){
+ if(typeof readPage!=='function'||!Array.isArray(series)||!series.length||series.length>256||!bounded(maxBytes,65536,2**31)||!bounded(reserveBytes,0,2**31)||!bounded(maxPages,1,32)||!bounded(maxPending,1,32)||!bounded(maxConcurrent,1,2)||!bounded(ttlMs,0,120000)||!bounded(requestTimeoutMs,10,30000))throw Error('Invalid archive configuration');
  const definitions=new Map();
  for(const input of series){const c=context(input),key=archiveKey(c),target=input.target??targets[c.resolution],retention=input.retention??target,pageSize=input.pageSize??500;if(!bounded(target,1,12000)||!bounded(retention,target,12000)||!bounded(pageSize,1,1000)||definitions.has(key))throw Error('Invalid retention configuration');authorize(c);definitions.set(key,Object.freeze({...c,target,retention,pageSize,pagination:input.pagination===true}));}
- const path=securePath(filename),db=new DatabaseSync(path),pending=new Map(),queue=[],current=new Map(),freshness=new Map(),controllers=new Set();let closed=false,active=0,blockedUntil=0;
+ const path=securePath(filename),db=new DatabaseSync(path),pending=new Map(),queue=[],current=new Map(),freshness=new Map(),controllers=new Set(),transport=new Set();let closed=false,active=0,blockedUntil=0;
  try{
   db.exec('PRAGMA busy_timeout=2500; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
   const ver=db.prepare('PRAGMA user_version').get().user_version;if(ver>2)throw Error('Unsupported archive schema version');
@@ -80,7 +80,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
   return {provider:d.provider,instrument:d.instrument,resolution:d.resolution,target:d.target,retention:d.retention,available,complete,incomplete:current.has(k)?1:0,first:v.first,last:v.last,latest:v.latest,shortfall,possibleGaps:gaps.length,gaps:gaps.slice(0,1000),gapsTruncated:gaps.length>1000,lastSync:s.last_success,lastAttempt:s.last_attempt,stale:!freshness.has(k)||now()-freshness.get(k)>120000,state:s.state,revision:s.revision,detail:s.detail,retryAt:s.retry_at,permission:fixture?'isolated-fixture-only':'authorized',cursor:s.cursor};
  }
  function store(k,d,rows,at){
-  authorize(d);capacity(rows.length);let changed=0;db.exec('BEGIN IMMEDIATE');
+  authorize(d);if(!fixture&&rows.some(r=>r.aggregationProvenance))requireEligible(d.provider,{use:'derived',instrument:d.instrument});capacity(rows.length);let changed=0;db.exec('BEGIN IMMEDIATE');
   try{for(const row of rows){if(row.isOpen)continue;const dataHash=hash(row),old=existing.get(k,row.openTime);if(old&&(old.data_hash===dataHash||old.synced_at>at))continue;
     if(old)correction.run(k,row.openTime,at,old.data_hash,dataHash,'provider-history-revision');
     const payload=old?{...row,correctionProvenance:'provider-history-revision',correctedAt:at}:row;
@@ -96,13 +96,20 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
   const at=now(),s=stateStmt.get(k);if(at<Math.max(blockedUntil,s.retry_at??0))throw Error('Provider cooldown');
   if(!force&&freshness.has(k)&&at-freshness.get(k)<ttlMs)return coverage(k);
   progress.run('synchronizing',at,null,s.cursor,null,null,0,k);
-  let cursor=s.state==='recovery-required'?s.cursor:null,seen=new Set(),changed=0,exhausted=false;
+  let cursor=['recovery-required','partial-coverage','storage-constrained'].includes(s.state)?s.cursor:null,seen=new Set(),changed=0,exhausted=false;
   try{
    for(let page=0;page<maxPages;page++){
     if(signal.aborted||closed)throw Error('History cancelled');authorize(d);const v=countStmt.get(k);
     // A provider without documented pagination receives only its existing latest-window request.
-    const request={context:d,limit:d.pageSize,signal,...(d.pagination?{cursor,after:page===0&&!cursor?v.latest:null,before:cursor?null:page>0?v.first:null}: {})};
-    const reply=await readPage(request);if(signal.aborted||closed)throw Error('History cancelled');authorize(d);
+    const gap=d.pagination?gapsStmt.all(k)[0]:null;
+    const recoveringGap=gap&&!cursor&&page===0;
+    const backfill=!cursor&&!recoveringGap&&(s.state==='partial-coverage'||page>0)&&v.n<d.target;
+    const request={context:d,limit:d.pageSize,...(d.pagination?{cursor,after:!cursor&&!backfill&&!recoveringGap&&page===0?v.latest:null,before:recoveringGap?gap.before:backfill?v.first:null,from:recoveringGap?gap.after+1:null}: {})};
+    if(transport.size>=maxConcurrent)throw Error('Provider request still draining');
+    const timeout=AbortSignal.timeout(requestTimeoutMs),pageSignal=AbortSignal.any([signal,timeout]);request.signal=pageSignal;
+    let work;try{work=Promise.resolve(readPage(request));}catch(e){work=Promise.reject(e);}transport.add(work);void work.then(()=>transport.delete(work),()=>transport.delete(work));
+    let cancel;const aborted=new Promise((_,reject)=>{cancel=()=>reject(pageSignal.reason??Error('History cancelled'));pageSignal.addEventListener('abort',cancel,{once:true});if(pageSignal.aborted)cancel();});
+    let reply;try{reply=await Promise.race([work,aborted]);}finally{pageSignal.removeEventListener('abort',cancel);}if(signal.aborted||closed)throw Error('History cancelled');authorize(d);
     if(!reply||!Array.isArray(reply.rows)||reply.rows.length>d.pageSize+1)throw Error('Invalid provider history');
     const rows=reply.rows.map(row=>normalize(row,d,now())).sort((a,b)=>a.openTime-b.openTime);
     if(rows.some((r,i)=>i&&r.openTime<=rows[i-1].closeTime)||rows.some((r,i)=>r.isOpen&&i!==rows.length-1))throw Error('Invalid provider history ordering');
@@ -114,7 +121,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
     progress.run('synchronizing',at,null,cursor,null,null,0,k);
     if(!d.pagination||exhausted||!cursor||countStmt.get(k).n>=d.target)break;
    }
-   const n=countStmt.get(k).n,st=n>=d.target?'target-achieved':exhausted?'provider-history-exhausted':'partial-coverage';
+   const n=countStmt.get(k).n,hasGap=gapsStmt.all(k).length>0,st=n>=d.target?(hasGap?'gap-detected':'target-achieved'):exhausted?'provider-history-exhausted':'partial-coverage';
    progress.run(st,at,now(),cursor,null,null,changed?1:0,k);freshness.set(k,now());return coverage(k);
   }catch(e){const retry=e.status===429||e.status===503?Math.max(now()+1000,e.retryAt??now()+60000):now()+1000;if(e.status===429||e.status===503)blockedUntil=Math.max(blockedUntil,retry);
    if(!closed)progress.run(failState(e),at,null,cursor,retry,String(e.message).slice(0,160),changed?1:0,k);throw e;
@@ -129,7 +136,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
   return new Promise((resolve,reject)=>{const abort=()=>reject(Error('History cancelled'));signal.addEventListener('abort',abort,{once:true});job.promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));});
  }
  async function backupTo(destination){if(closed||path===':memory:'||pending.size)throw Error('Archive backup unavailable');for(const d of definitions.values())authorize(d);const dest=securePath(destination);if(dest===path||statSync(dest).size!==0)throw Error('Backup destination must be new');await backup(db,dest);chmodSync(dest,0o600);const check=new DatabaseSync(dest,{readOnly:true});try{if(check.prepare('PRAGMA integrity_check').get().integrity_check!=='ok')throw Error('Backup integrity failure');return {bytes:statSync(dest).size,records:check.prepare('SELECT COUNT(*) AS n FROM archive_candles').get().n};}finally{check.close();}}
- function metrics(){const d=disk();return {...d,records:db.prepare('SELECT COUNT(*) AS n FROM archive_candles').get().n,corrections:db.prepare('SELECT COUNT(*) AS n FROM archive_corrections').get().n,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,active,pending:pending.size};}
+ function metrics(){const d=disk();return {...d,records:db.prepare('SELECT COUNT(*) AS n FROM archive_candles').get().n,corrections:db.prepare('SELECT COUNT(*) AS n FROM archive_corrections').get().n,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,active,pending:pending.size,drainingRequests:transport.size};}
  async function close(){if(closed)return;closed=true;for(const job of pending.values())job.ac.abort();for(const job of queue.splice(0))job.reject(Error('History cancelled'));await Promise.allSettled([...pending.values()].map(j=>j.promise));pending.clear();current.clear();freshness.clear();db.close();}
  return Object.freeze({load,coverage,synchronize,backupTo,metrics,close,contexts:()=>[...definitions.values()]});
 }
@@ -149,7 +156,7 @@ export function createFixtureHistoryArchive({filename,approved=false,retention=1
  if(!approved||typeof fetcher!=='function')throw Error('Historical retention permission required');
  const series=symbols.flatMap(symbol=>Object.entries(B.intervals).map(([resolution,interval])=>({provider:'fixture-biquote',instrument:'FIXTURE:'+symbol,providerSymbol:symbol,contract:'fixture-only',resolution,priceBasis:'provider-ohlc',target:retention,retention,pageSize:B.historyCaps[interval],session:'UTC-24x7'})));
  const archive=createFixtureArchive({filename,series,now,readPage:async({context:c,signal,limit})=>{
-  const response=await fetcher('https://biquote.io/api/'+encodeURIComponent(c.providerSymbol)+'/ohlc?'+new URLSearchParams({interval:B.intervals[c.resolution],limit:String(limit)}),{signal,redirect:'error',credentials:'omit',cache:'no-store'});
+  const response=await fetcher('fixture://biquote/api/'+encodeURIComponent(c.providerSymbol)+'/ohlc?'+new URLSearchParams({interval:B.intervals[c.resolution],limit:String(limit)}),{signal,redirect:'error',credentials:'omit',cache:'no-store'});
   if(!response.ok){const e=Error(response.status===429||response.status===503?'Provider cooldown':'Provider history unavailable');e.status=response.status;e.retryAt=now()+Math.max(1000,Number(response.headers.get('Retry-After')??60)*1000);throw e;}
   const data=await response.json();if(data.symbol!==c.providerSymbol||data.interval!==B.intervals[c.resolution]||!Array.isArray(data.bars)||!data.bars.length)throw Error('Unexpected provider history');
   return {rows:data.bars.map(raw=>{if(typeof raw.isOpen!=='boolean'||!Number.isFinite(raw.tickVolume))throw Error('Invalid provider candle');return {...B.bar(raw,B.intervals[c.resolution]),...c,symbol:c.providerSymbol};})};

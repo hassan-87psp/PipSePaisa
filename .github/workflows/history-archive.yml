@@ -23,6 +23,8 @@ jobs:
         with:
           node-version: '22'
       - working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund pinets@0.13.1
+      - working-directory: development/pine-workspace
         run: |
           node --test history-archive.test.mjs archive-integration.test.mjs daily-aggregation.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs live-chart-controller.test.mjs provider-registry.test.mjs
           node archive-capacity.mjs
