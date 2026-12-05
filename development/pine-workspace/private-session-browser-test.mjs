@@ -35,7 +35,7 @@ window.mount=async()=>{
  await session.open('XAUUSD','1');
 };
 window.layers=()=>chart.layerCount();window.switchAccount=async next=>{uid=next;authFn?.('SIGNED_IN',{user:{id:uid}});await window.mount()};window.remount=async()=>{await session.flushDrawings();session.dispose();await window.mount()};
-window.saved=()=>db.psp_private_pine_scripts.map(({user_id,name,enabled})=>({user_id,name,enabled}));
+window.saved=()=>db.psp_private_pine_scripts.map(({user_id,name,enabled,display_settings})=>({user_id,name,enabled,display_settings}));
 `;
 const bundle=await build({stdin:{contents:source,resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'browser'});
 const server=createServer((req,res)=>{if(req.url==='/bundle.js'){res.setHeader('Content-Type','application/javascript');return res.end(bundle.outputFiles[0].text)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><body><div id="draw"></div><div id="chart" style="width:100%;height:500px"></div><div id="editor"></div><script src="/bundle.js"></script></body></html>')});
@@ -45,16 +45,21 @@ try{
  browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port);await page.evaluate(()=>window.mount());
  await page.getByRole('textbox',{name:'Indicator name'}).fill('Owner A');
+ await page.getByLabel('Indicator line color').fill('#2468ac');
+ await page.getByLabel('Indicator line width').selectOption('4');
  await page.getByRole('button',{name:'Add to Chart',exact:true}).click();
  await page.waitForFunction(()=>window.layers()===1);
  assert.equal((await page.evaluate(()=>window.saved()))[0].enabled,true);
- await page.evaluate(()=>window.remount());await page.waitForFunction(()=>window.layers()===1);
- assert.equal(await page.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),2);
+ assert.deepEqual((await page.evaluate(()=>window.saved()))[0].display_settings,{lineColor:'#2468ac',lineWidth:4});
+ await page.getByRole('button',{name:'Create New',exact:true}).click();await page.getByRole('textbox',{name:'Indicator name'}).fill('Owner A second');await page.getByRole('button',{name:'Add to Chart',exact:true}).click();await page.waitForFunction(()=>window.layers()===2);
+ await page.evaluate(()=>window.remount());await page.waitForFunction(()=>window.layers()===2);
+ assert.equal(await page.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),3);
  await page.evaluate(()=>window.switchAccount('B'));assert.equal(await page.evaluate(()=>window.layers()),0);
  assert.equal(await page.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),1);
- await page.evaluate(()=>window.switchAccount('A'));await page.waitForFunction(()=>window.layers()===1);
+ await page.evaluate(()=>window.switchAccount('A'));await page.waitForFunction(()=>window.layers()===2);
  await page.getByRole('combobox',{name:'Saved indicators'}).selectOption({label:'Owner A'});
- await page.getByRole('button',{name:'Hide',exact:true}).click();await page.waitForFunction(()=>window.layers()===0);
- await page.evaluate(()=>window.remount());assert.equal(await page.evaluate(()=>window.layers()),0);
+ assert.equal(await page.getByLabel('Indicator line color').inputValue(),'#2468ac');assert.equal(await page.getByLabel('Indicator line width').inputValue(),'4');
+ await page.getByRole('button',{name:'Hide',exact:true}).click();await page.waitForFunction(()=>window.layers()===1);
+ await page.evaluate(()=>window.remount());assert.equal(await page.evaluate(()=>window.layers()),1);
  assert.deepEqual(errors,[]);console.log('PASS private editor save/add/restore/hide and two-account browser lifecycle (fixture only)');
 }finally{if(browser)await browser.close();server.close();}
