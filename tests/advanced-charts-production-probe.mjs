@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import { chromium } from 'playwright';
 // Confirm already released drawing and private Pine storage assets before browser acceptance.
 const site='https://www.pipsepaisa.com';
@@ -31,6 +31,24 @@ const homepage=await fetch(site+'/',{cache:'no-store',signal:AbortSignal.timeout
 assert.ok(homepage.ok,'Public homepage unavailable');
 assert.match(await homepage.text(),/PipSePaisa/i,'Unexpected homepage content');
 console.log('PASS public homepage and deployed drawing/private Pine storage module availability (not authenticated CRUD)');
+ // Actual anonymous Data API denial, with a fresh nonexistent owner and record ID.
+ // Public publishable key only; no customer IDs or authenticated credentials are read.
+ const loginHtml=await (await fetch(site+'/sign-in/',{signal:AbortSignal.timeout(30000)})).text();
+ const api=loginHtml.match(/LANDING_SUPABASE_URL\s*=\s*['"]([^'"]+)['"]/)?.[1];
+ const publicKey=loginHtml.match(/LANDING_SUPABASE_KEY\s*=\s*['"]([^'"]+)['"]/)?.[1];
+ assert.equal(api,'https://etfolhinohgmskbfjoyh.supabase.co');assert.ok(publicKey?.startsWith('sb_publishable_'),'Published anon configuration unavailable');
+ const nonexistentOwner=randomUUID(),nonexistentId=randomUUID();
+ for(const table of ['psp_private_pine_scripts','psp_private_chart_drawings']){
+  const script=table.endsWith('scripts'),filter='?user_id=eq.'+nonexistentOwner+(script?'&id=eq.'+nonexistentId:'&symbol=eq.XAUUSD&resolution=eq.1');
+  const payload=script?{user_id:nonexistentOwner,id:nonexistentId,name:'Anonymous acceptance only',source:'//@version=6\nindicator("Anon")\nplot(close)',pine_version:6,enabled:false}:{user_id:nonexistentOwner,symbol:'XAUUSD',resolution:'1',drawings:[]};
+  for(const method of ['GET','POST','PATCH','DELETE']){
+   const target=api+'/rest/v1/'+table+(method==='POST'?'':filter);
+   const response=await fetch(target,{method,headers:{apikey:publicKey,'Content-Type':'application/json',Prefer:'return=representation'},...(['POST','PATCH'].includes(method)?{body:JSON.stringify(method==='POST'?payload:script?{name:'Anonymous denied'}:{drawings:[]})}:{}),signal:AbortSignal.timeout(30000)});
+   assert.ok([401,403].includes(response.status),table+' anonymous '+method+' must be denied; HTTP '+response.status);
+  }
+ }
+ console.log('PASS actual production anonymous read/insert/update/delete denial for private scripts and drawings (synthetic nonexistent IDs only)');
+
 const browser=await chromium.launch({headless:true});
 try{
  for(const [timezoneId,viewport] of [['Asia/Kuala_Lumpur',{width:1440,height:900}],['Asia/Karachi',{width:390,height:844}]]){
