@@ -48,6 +48,9 @@ jobs:
       - name: Install Chromium
         working-directory: development/pine-workspace
         run: npx playwright install --with-deps chromium
+      - name: Measured multi-indicator Pine and browser rendering benchmark
+        working-directory: development/pine-workspace
+        run: timeout 120s node performance-browser-test.mjs
       - name: Real browser chart fixture
         working-directory: development/pine-workspace
         run: |
