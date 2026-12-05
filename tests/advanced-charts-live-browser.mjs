@@ -185,7 +185,18 @@ try{
  assert.ok(mobileLayout.width<=mobileLayout.viewport+1&&mobileLayout.height<=mobileLayout.viewportHeight+1&&mobileLayout.chart>300,'Chart must fit mobile without scrolling');
  await matrixFrame.locator('#fit-chart').click();
  assert.deepEqual(matrixErrors,[]);await matrixPage.close();
- const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
+ // Additional emulated mobile and tablet layouts; genuine history, quote and physical socket closure on navigation.
+ for(const viewport of [{width:360,height:800},{width:768,height:1024}]){
+  const mobile=await browser.newPage({viewport,timezoneId:'Asia/Kuala_Lumpur'});const opened=[],closed=new Set(),errors=[];mobile.on('pageerror',e=>errors.push(e.message));mobile.on('websocket',ws=>{if(ws.url().startsWith('wss://biquote.io/hubs/tick')){opened.push(ws);ws.on('close',()=>closed.add(ws));}});
+  await mobile.goto('http://127.0.0.1:'+server.address().port);const f=mobile.frameLocator('iframe');if(goldClosed)await f.locator('#symbol').selectOption(liveSymbol);
+  await f.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:45000});await f.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
+  const layout=await f.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,chart:document.getElementById('chart').getBoundingClientRect().height}));assert.ok(layout.width<=layout.viewport+1&&layout.chart>300);assert.ok(opened.length>0);const liveSocket=opened.at(-1);
+  await mobile.goto('about:blank');for(let i=0;i<40&&!closed.has(liveSocket);i++)await new Promise(r=>setTimeout(r,100));assert.ok(closed.has(liveSocket),'Navigation must close the live chart socket');assert.deepEqual(errors,[]);await mobile.close();console.log('PASS actual advanced chart emulated viewport and socket navigation cleanup',viewport.width);
+ }
+ const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');console.log('PASS snapshot is not falsely labelled live');
+ if(goldClosed){await offline.route('https://biquote.io/api/'+liveSymbol,r=>r.abort());await stale.locator('#symbol').selectOption(liveSymbol);await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:30000});}
+ await offline.unroute('https://biquote.io/hubs/**');await offline.unroute('https://biquote.io/api/XAUUSD');if(goldClosed)await offline.unroute('https://biquote.io/api/'+liveSymbol);
+ await offline.context().setOffline(true);await offline.context().setOffline(false);await stale.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:45000});await offline.close();console.log('PASS actual browser network restoration resumes same selected symbol');
  console.log('PASS Pakistan timezone actual changing REST quotes when streaming negotiation is blocked');
  // Use the actual embedded provider, initialization, resize, navigation re-entry and reconnect.
  // The cross-origin widget's internal drawing/price state is deliberately not read.

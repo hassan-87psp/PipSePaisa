@@ -297,8 +297,12 @@ document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
 async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
-window.addEventListener('online',()=>controller.resume());
-window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
+const resumeChart=()=>controller.resume();
+window.addEventListener('online',resumeChart);
+let lastVisibleResume=0;const visibilityResume=()=>{if(!document.hidden&&Date.now()-lastVisibleResume>=5000){lastVisibleResume=Date.now();resumeChart();}};
+document.addEventListener('visibilitychange',visibilityResume);
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();

@@ -430,15 +430,17 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   const combined=AbortSignal.any([s.scope.signal,...(signal?[signal]:[])]);
   return Promise.resolve().then(()=>fn(s.adapter,combined)).catch(e=>{if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldownStatus=e.status;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
  }
- function view(id){return Object.freeze({
-  id,subscribe:(symbol,opts)=>subscribe(id,symbol,opts),retain:symbol=>retain(id,symbol),
-  latest:(symbol,signal,options)=>request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options)),
-  candles:(symbol,resolution,count,signal)=>request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s)),
-  active:signal=>request(id,'catalogue',null,signal,(a,s)=>a.active(s)),
+ function view(id){if(!defs.has(id))throw err('UNKNOWN_PROVIDER');let closed=false,closing;
+  function check(){if(closed)throw err('DISPOSED');alive();}
+  return Object.freeze({
+  id,subscribe:async(symbol,opts)=>{check();return subscribe(id,symbol,opts);},retain:symbol=>{check();return retain(id,symbol);},
+  latest:async(symbol,signal,options)=>{check();return request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options));},
+  candles:async(symbol,resolution,count,signal)=>{check();return request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s));},
+  active:async signal=>{check();return request(id,'catalogue',null,signal,(a,s)=>a.active(s));},
   restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
-  dispose:()=>dispose(),health:()=>health()
+  dispose:()=>{if(closing)return closing;closed=true;closing=disconnect(id);return closing;},health:()=>health()
  });}
- function health(){return {limits:L,activeProviders:[...slots.values()].filter(s=>s.records.size).length,connections:connectionCount(),subscriptions:total,pendingRequests:requests,...metrics,providers:[...slots.values()].map(s=>({id:s.id,state:s.state,connections:s.records.size,consumers:[...s.records.values()].reduce((n,r)=>n+r.consumers.size,0),queue:[...s.records.values()].reduce((n,r)=>n+[...r.consumers.values()].reduce((a,c)=>a+c.queue.length,0),0),...s.metrics,adapter:s.adapter.health()}))};}
+ function health(){return {limits:L,activeProviders:[...slots.values()].filter(s=>s.records.size).length,connections:connectionCount(),subscriptions:total,pendingRequests:requests,...metrics,providers:[...slots.values()].map(s=>({id:s.id,state:s.state,connections:s.records.size,subscribed:[...s.records.values()].filter(r=>r.state==='subscribed').length,instruments:[...s.records.values()].map(r=>({instrument:r.mapped.instrument,providerSymbol:r.mapped.providerSymbol,state:r.state,consumers:r.consumers.size,resolutions:resolutions(r)})),consumers:[...s.records.values()].reduce((n,r)=>n+r.consumers.size,0),queue:[...s.records.values()].reduce((n,r)=>n+[...r.consumers.values()].reduce((a,c)=>a+c.queue.length,0),0),...s.metrics,adapter:s.adapter.health()}))};}
  async function disconnect(id){const s=slots.get(id);if(!s)return;if(s.stopping)return s.stopping;s.scope.abort();s.stopping=Promise.all([...s.records.values()].map(closeRecord)).then(()=>s.adapter.dispose()).finally(()=>{s.requestTimes.length=0;slots.delete(id);});return s.stopping;}
  let disposal;
  function dispose(){if(disposal)return disposal;disposed=true;disposal=Promise.all([...slots.keys()].map(disconnect)).then(()=>{});return disposal;}
