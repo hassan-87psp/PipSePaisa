@@ -387,8 +387,7 @@
       const isCurrent=()=>frame.isConnected&&host.querySelector('iframe')===frame&&currentUser?.id===owner;
       import('/development/pine-workspace/drawing-frame-bridge.mjs').then(mod=>{
         if(!isCurrent())return;
-        frame.src=original;
-        const bridge=mod.prepareDrawingFrame({frame,client:sb,owner,isCurrent});
+        const bridge=mod.prepareDrawingFrame({frame,client:sb,owner,isCurrent,sourceUrl:original});
         const observer=new MutationObserver(()=>{if(!isCurrent()){bridge.dispose();observer.disconnect();}});
         observer.observe(document.body,{childList:true,subtree:true});
         window.addEventListener('pagehide',()=>{bridge.dispose();observer.disconnect();},{once:true});
