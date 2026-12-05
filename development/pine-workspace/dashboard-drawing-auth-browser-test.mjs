@@ -71,10 +71,50 @@ try{
  await root.getByRole('button',{name:'Duplicate',exact:true}).click();await root.getByRole('status').filter({hasText:'Private script duplicated.'}).waitFor();
  const duplicateId=await root.getByRole('combobox',{name:'Saved indicators'}).inputValue();assert.notEqual(duplicateId,savedId);
  await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ // Real storage-only editor controls and failed-edit protection.
+ const sourceBox=root.getByRole('textbox',{name:'Pine Script source'});
+ await root.locator('.pine-highlight span').first().waitFor({state:'attached'});
+ await root.getByRole('textbox',{name:'Find in Pine source'}).fill('Private draft');
+ await root.getByRole('button',{name:'Find next'}).click();
+ assert.equal(await sourceBox.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),'Private draft');
+ const changed=privateSource+'\n// unsaved edit';
+ await sourceBox.fill(changed);await root.getByRole('button',{name:'Undo edit'}).click();
+ assert.equal(await sourceBox.inputValue(),privateSource);
+ await root.getByRole('button',{name:'Redo edit'}).click();assert.equal(await sourceBox.inputValue(),changed);
+ await sourceBox.fill('not a versioned Pine script');await root.getByRole('button',{name:'Save Script'}).click();
+ await root.getByRole('status').filter({hasText:'Paste Pine Script beginning'}).waitFor();
+ const untouched=await admin.from('psp_private_pine_scripts').select('source').eq('user_id',A.id).eq('id',savedId).single();
+ assert.ifError(untouched.error);assert.equal(untouched.data.source,privateSource);
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(duplicateId);
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+ assert.equal(await sourceBox.inputValue(),privateSource);
+ console.log('PASS real storage-only editor highlighting, search, undo/redo and failed-edit protection');
+
 
  await frame.locator('[data-drawing="horizontal"]').click();await frame.locator('#chart').click({position:{x:160,y:100}});
  await page.waitForFunction(async()=> (await window.fixtureRows()).length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
+ const initialDrawing=(await page.evaluate(()=>window.fixtureRows()))[0];
+ for(const [i,kind] of ['trendline','rectangle','fibonacci'].entries()){
+  await frame.locator('[data-drawing="'+kind+'"]').click();
+  await frame.locator('#chart').click({position:{x:145,y:95}});await frame.locator('#chart').click({position:{x:230,y:155}});
+  await page.waitForFunction(async n=>(await window.fixtureRows()).length===n,i+2);
+ }
+ const allDrawings=await page.evaluate(()=>window.fixtureRows());
+ assert.deepEqual(allDrawings.map(x=>x.kind).sort(),['fibonacci','horizontal','rectangle','trendline']);
+ await page.reload();frame=await ready(page);
+ for(const item of allDrawings)await frame.locator('#draw-select option[value="'+item.id+'"]').waitFor({state:'attached'});
+ const trend=allDrawings.find(x=>x.kind==='trendline');
+ await frame.locator('#draw-select').selectOption(trend.id);await frame.locator('#draw-color').fill('#2468ac');
+ await page.waitForFunction(async id=>(await window.fixtureRows()).find(x=>x.id===id)?.color==='#2468ac',trend.id);
+ await frame.locator('#draw-edit').click();await frame.locator('#chart').click({position:{x:180,y:130}});await frame.locator('#chart').click({position:{x:260,y:180}});
+ await page.waitForFunction(async old=>JSON.stringify((await window.fixtureRows()).find(x=>x.id===old.id)?.points)!==JSON.stringify(old.points),trend);
+ for(const item of allDrawings.filter(x=>x.id!==initialDrawing.id)){
+  await frame.locator('#draw-select').selectOption(item.id);await frame.locator('#draw-delete').click();
+  await page.waitForFunction(async id=>!(await window.fixtureRows()).some(x=>x.id===id),item.id);
+ }
+ assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),[initialDrawing]);
+ console.log('PASS real cloud database drawing types, edit, color, delete and reload restoration');
  await page.reload();frame=await ready(page);
  assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
  // Explicit feature-level rollback in the actual dashboard mount, not a production toggle.
@@ -166,6 +206,16 @@ try{
  await phone.evaluate(()=>window.fixtureLogout());await login(phone,B);mobileFrame=await ready(phone);
  assert.deepEqual(await phone.evaluate(()=>window.fixtureRows()),[]);
  await mobileEditor.getByRole('button',{name:'Save Script'}).waitFor();assert.equal(await mobileEditor.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),1);
+ await mobileEditor.getByRole('textbox',{name:'Indicator name'}).fill('Private draft B');
+ await mobileEditor.getByRole('textbox',{name:'Pine Script source'}).fill('//@version=6\nindicator("Account B")\nplot(open)');
+ await mobileEditor.getByRole('button',{name:'Save Script'}).click();await mobileEditor.getByRole('status').filter({hasText:'Private script saved.'}).waitFor();
+ await mobileFrame.locator('[data-drawing="horizontal"]').click();await mobileFrame.locator('#chart').click({position:{x:110,y:110}});
+ await phone.waitForFunction(async()=> (await window.fixtureRows()).length===1);
+ const bDrawing=(await phone.evaluate(()=>window.fixtureRows()))[0];
+ const aRows=await admin.from('psp_private_chart_drawings').select('drawings').eq('user_id',A.id).eq('symbol','XAUUSD').eq('resolution','1').single();
+ assert.ifError(aRows.error);assert.equal(aRows.data.drawings.length,1);assert.notEqual(aRows.data.drawings[0].id,bDrawing.id);
+ console.log('PASS both real isolated accounts independently create scripts and drawings without cross-account overwrite');
+
  const {data:privateRows,error:privateError}=await admin.from('psp_private_pine_scripts').select('id,source,enabled').eq('user_id',A.id);assert.ifError(privateError);assert.equal(privateRows.length,1);assert.equal(privateRows[0].id,duplicateId);assert.equal(privateRows[0].source,privateSource);assert.equal(privateRows[0].enabled,false);
  console.log('PASS storage-only actual authenticated desktop/mobile source save, duplicate, edit, delete, reload and cross-account isolation; no execution controls');
  const {data,error}=await admin.from('psp_private_chart_drawings').select('drawings').eq('user_id',A.id).eq('symbol','XAUUSD').eq('resolution','1').single();assert.ifError(error);assert.equal(data.drawings.length,1);

@@ -19,3 +19,5 @@ Last explicitly recorded official comprehensive completion: **0/9**, not a reset
 Successor evidence: shared Biquote protocol and 69/69 unit tests at 34796a23, runs 47503626104 and 47503626156 PASS; isolated feature switches 47502856458 PASS; production public smoke 47502945123 PASS. This does not close any of the nine comprehensive Pine checkpoints. Existing storage-only production is preserved; no customer execution activation.
 
 Further successor: shared REST/SignalR protocol and generic chart geometry, 75/75 unit acceptance (47504633662 prototype job); previous deployed release rollback and actual provider fault injection on real isolated Auth/DB (47504334303 PASS). No comprehensive original Pine checkpoint closes without its own gates; production storage remains independent and runtime is inactive.
+
+V2 1.3 accepted in development on ffdb91f032fed63781493fd9a1c4e6526184da6f; five integrated workflows passed. Historical catalogue 47503530595: 3017/3017. Original Pine remains 0/9, no production execution activated.
