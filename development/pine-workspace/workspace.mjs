@@ -43,7 +43,7 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     });
     return write(async()=>{
       guard(request,id,revision);await checkOwner();guard(request,id,revision);
-      const layer=chart.add(id,safe);
+      const layer=chart.add(id,safe,row.display_settings);
       try{
         if(persist)await store.setEnabled(id,true);
         guard(request,id,revision);await checkOwner();guard(request,id,revision);
@@ -52,8 +52,9 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     });
   }
   async function restore(candles){
-    ensure();const failures=[];
-    for(const row of scripts.values()){
+    ensure();const failures=[],request=epoch;
+    for(const row of [...scripts.values()]){
+      if(disposed||request!==epoch)break;
       if(!row.enabled)continue;
       try{await addToChart(row.id,candles,{persist:false});}catch(e){failures.push({id:row.id,message:e.message});}
       if(disposed)break;
