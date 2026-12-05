@@ -23,6 +23,9 @@ jobs:
       - name: Test-only PineTS dependency (no customer scripts or credentials)
         working-directory: development/pine-workspace
         run: npm install --ignore-scripts --no-audit --no-fund --no-save pinets@0.13.1
+      - name: Build private licensing review package (no upload)
+        working-directory: development/pine-workspace
+        run: node runtime-package.mjs "$RUNNER_TEMP/psp-runtime-license-review"
       - name: Verify fixture execution and account lifecycle
         working-directory: development/pine-workspace
         run: |

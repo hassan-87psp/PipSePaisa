@@ -1,5 +1,6 @@
 // Trusted API boundary. No token, account identifier or credential reaches a runner.
 import {createServer} from 'node:http';
+import {createReadStream,statSync} from 'node:fs';
 import {validateSnapshotBars,createSnapshotProvider} from './snapshot-provider.mjs';
 import {validateInputOverrides} from './input-overrides.mjs';
 const MAX_BODY=2*1024*1024,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,7 +35,7 @@ async function readBody(req){
  for await(const chunk of req){bytes+=chunk.length;if(bytes>MAX_BODY)throw Error('Body too large');chunks.push(chunk);}
  return parseRequest(JSON.parse(Buffer.concat(chunks).toString('utf8')));
 }
-export function createRuntimeService({broker,verify,origin,enabled=false,ratePerMinute=30,now=Date.now}){
+export function createRuntimeService({broker,verify,origin,enabled=false,ratePerMinute=30,now=Date.now,sourceArchive=null}){
  if(!/^https:\/\/[^/]+$/.test(origin)||!Number.isInteger(ratePerMinute)||ratePerMinute<1||ratePerMinute>120)throw Error('Invalid service configuration');
  const jobs=new Map(),rates=new Map();let incoming=0,closed=false;
  function rate(account){
@@ -49,6 +50,10 @@ export function createRuntimeService({broker,verify,origin,enabled=false,ratePer
   res.setHeader('Vary','Origin');
   if(requestOrigin&&requestOrigin!==origin){fail(403,'Origin not allowed');return;}
   if(requestOrigin===origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Methods','POST, DELETE, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');}
+  if(req.method==='GET'&&req.url==='/source'){
+   if(!enabled||!sourceArchive){fail(404,'Not found');return;}
+   try{const info=statSync(sourceArchive);if(!info.isFile())throw Error('Unavailable');res.writeHead(200,{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="psp-pine-runtime-source.tar.gz"','Content-Length':info.size,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});const stream=createReadStream(sourceArchive);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);}catch{fail(503,'Source unavailable');}return;
+  }
   if(req.method==='GET'&&req.url==='/health'){const ready=enabled&&!closed&&!broker.stats().closed;send(ready?200:503,{ready});return;}
   const route=/^\/v1\/jobs\/([0-9a-f-]{36})$/i.exec(req.url||'');
   if(!route||!UUID.test(route[1])){fail(404,'Not found');return;}
