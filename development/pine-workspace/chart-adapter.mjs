@@ -24,12 +24,12 @@ export function createPineChart(root){
     const value=normalize(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
     candleSeries.update(value);lastTime=value.time;
   }
-  function add(id,plots){
+  function add(id,plots,settings={}){
     if(disposed)throw new Error('Chart closed');
     const series=[];
     try{
       for(const [i,plot] of plots.entries()){
-        const line=chart.addSeries(LineSeries,{title:plot.title,color:palette[i%palette.length],lineWidth:2,priceLineVisible:false});
+        const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||palette[i%palette.length],lineWidth:settings.lineWidth||2,priceLineVisible:false});
         series.push(line);line.setData(plot.points);
       }
       const layer={id,series};active.add(layer);return layer;
