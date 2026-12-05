@@ -15,12 +15,12 @@ async function user(client){
  const made=await admin.auth.admin.createUser({email,password,email_confirm:true});assert.ifError(made.error);ids.push(made.data.user.id);
  const login=await client.auth.signInWithPassword({email,password});assert.ifError(login.error);return {id:made.data.user.id,token:login.data.session.access_token};
 }
-const rpc=async(client,value)=>{const r=await client.rpc('psp_private_chart_access_v1');assert.ifError(r.error);assert.equal(r.data,value);};
+const rpc=async(client,value)=>{let r;for(let i=0;i<25;i++){r=await client.rpc('psp_private_chart_access_v1');if(r.error?.code!=='PGRST202')break;await new Promise(resolve=>setTimeout(resolve,200));}assert.ifError(r.error);assert.equal(r.data,value);};
 try{
  const owner=await user(a),other=await user(b);
  const drawing={id:'retained-h1',kind:'rectangle',points:[{time:1704067200,price:2000},{time:1704070800,price:2010}],color:'#2962ff'};
  const initial=await admin.from('psp_private_chart_drawings').insert([{user_id:owner.id,symbol:'XAUUSD',resolution:'1',drawings:[]},{user_id:owner.id,symbol:'XAUUSD',resolution:'60',drawings:[drawing]},{user_id:other.id,symbol:'XAUUSD',resolution:'1',drawings:[]}]);assert.ifError(initial.error);
- sql(await readFile(new URL('../../supabase/sql/522_private_chart_owner_gate.sql',import.meta.url),'utf8'));
+ sql(await readFile(new URL('../../supabase/sql/522_private_chart_owner_gate.sql',import.meta.url),'utf8'));sql("notify pgrst, 'reload schema';");
  await rpc(a,false);await rpc(b,false);
  sql("insert into psp_chart_security.owner_config(singleton,user_id) values(true,'"+owner.id+"');");
  await rpc(a,true);await rpc(b,false);const guestRpc=await guest.rpc('psp_private_chart_access_v1');assert.ok(guestRpc.error);
