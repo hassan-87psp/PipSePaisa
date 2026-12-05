@@ -378,8 +378,23 @@
     frame.title='Advanced Charts live market preview';
     frame.setAttribute('sandbox','allow-scripts');
     frame.referrerPolicy='no-referrer';
-    frame.src='/advanced-chart-preview/?v=20261204-rest';
+    frame.src='/advanced-chart-preview/?v=20261205-batch1';
     frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#fff;';
+    // Default off until storage, security and authenticated browser release acceptance.
+    if(typeof window!=='undefined'&&window.__pspCloudDrawingsEnabled===true&&currentUser?.id&&sb){
+      const owner=currentUser.id,original=frame.src;
+      frame.src='about:blank';host.append(frame);
+      const isCurrent=()=>frame.isConnected&&host.querySelector('iframe')===frame&&currentUser?.id===owner;
+      import('/development/pine-workspace/drawing-frame-bridge.mjs').then(mod=>{
+        if(!isCurrent())return;
+        const bridge=mod.prepareDrawingFrame({frame,client:sb,owner,isCurrent,sourceUrl:original});
+        const observer=new MutationObserver(()=>{if(!isCurrent()){bridge.dispose();observer.disconnect();}});
+        observer.observe(document.body,{childList:true,subtree:true});
+        window.addEventListener('pagehide',()=>{bridge.dispose();observer.disconnect();},{once:true});
+        frame.src=bridge.url;
+      }).catch(()=>{if(isCurrent())frame.src=original;});
+      return;
+    }
     host.append(frame);
   }
 
