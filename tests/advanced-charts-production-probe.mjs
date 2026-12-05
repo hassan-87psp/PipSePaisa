@@ -6,20 +6,20 @@ const site='https://www.pipsepaisa.com';
  // The production release contract is pinned to the deployed Pages revision.
  // Update expected blob IDs only when another independently accepted chart release is deployed.
  const deployedBlobs={
-  'advanced-chart-preview/biquote-core.js':'501d7937c9686fbfd45778e09d3430a832c9f08f',
+  'advanced-chart-preview/biquote-core.js':'abecd2f82c832175b06659c4e3835cd49d3ed22f',
   'advanced-chart-preview/chart-core.js':'260406fc6b59f86d58117b976c23c69a457c87bb',
-  'advanced-chart-preview/index.html':'65cde2a5bc54288280726e1a1948e49b9014a2b5',
-  'advanced-chart-preview/preview.js':'485559fba2072bb34349d75f2bd2c3065a6bcb3c'
+  'advanced-chart-preview/index.html':'0a859dbb7b199520b4ae39701dc99a3eb9d61934',
+  'advanced-chart-preview/preview.js':'277c3b134e051668fe4b4e2cd9036320f9a7c5cb'
  };
  for(const [path,expected] of Object.entries(deployedBlobs)){
-  const response=await fetch(site+'/'+path+'?psp-release=0d5c9629',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  const response=await fetch(site+'/'+path+'?psp-release=3e03f3b4',{cache:'no-store',signal:AbortSignal.timeout(30000)});
   assert.ok(response.ok,'Deployed chart asset unavailable: '+path);
   if(path.endsWith('.js'))assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i);
   const bytes=Buffer.from(await response.arrayBuffer());
   const actual=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
   assert.equal(actual,expected,'Deployed chart asset differs from approved release: '+path);
  }
- console.log('PASS four actual deployed chart assets match Git blob identities of production release 0d5c9629');
+ console.log('PASS four actual deployed chart assets match Git blob identities of production release 3e03f3b4');
  const metadataResponse=await fetch(site+'/advanced-chart-preview/provider-capabilities.json?psp-release=7a3cc477',{cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.ok(metadataResponse.ok,'Provider capability metadata unavailable');
  const metadataBytes=Buffer.from(await metadataResponse.arrayBuffer());
@@ -66,6 +66,11 @@ try{
   const page=await browser.newPage({timezoneId,viewport});const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto('https://www.pipsepaisa.com/advanced-chart-preview/',{waitUntil:'domcontentloaded',timeout:30000});
+  await page.waitForFunction(()=>typeof window.PSPMarketData?.createExistingBiquoteAdapter==='function',{},{timeout:20000});
+  const protocol=await page.evaluate(()=>({capabilities:window.PSPMarketData.biquoteCapabilities,states:window.PSPMarketData.STATES}));
+  assert.equal(protocol.capabilities.stream,true);assert.equal(protocol.capabilities.actualVolume,false);assert.equal(protocol.capabilities.tradedPrice,false);assert.equal(protocol.capabilities.pagination,false);assert.ok(protocol.states.includes('disposed'));
+  console.log('PASS deployed common normalized adapter runtime',viewport.width);
+
   // Crypto avoids treating a normal weekend forex closure as a transport failure.
   const history=page.waitForResponse(r=>r.url().startsWith('https://biquote.io/api/BTCUSD/ohlc?')&&r.ok(),{timeout:45000});
   await page.locator('#symbol').selectOption('BTCUSD');await history;
