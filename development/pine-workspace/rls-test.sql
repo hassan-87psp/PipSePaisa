@@ -13,6 +13,13 @@ insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('0000000
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
 insert into public.psp_private_pine_scripts(id,name,source,pine_version) values ('10000000-0000-0000-0000-000000000001','A','//@version=6',6);
+do $$ begin
+ update public.psp_private_pine_scripts set source='//@version=6'||chr(10)||'// '||repeat('x',120224) where name='A';
+ if not found then raise exception 'large source rejected'; end if;
+ begin
+ update public.psp_private_pine_scripts set source=repeat('x',262145) where name='A';
+ raise exception 'oversize accepted'; exception when check_violation then null; end;
+end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',false);
 insert into public.psp_private_pine_scripts(id,name,source,pine_version) values ('10000000-0000-0000-0000-000000000002','B','//@version=5',5);
 do $$ begin

@@ -20,6 +20,11 @@ try{
  const ownerA=await login(a,'a'),ownerB=await login(b,'b');
  const sa=createPrivatePineStore(a),sb=createPrivatePineStore(b);
  const da=createDrawingStore(a),db=createDrawingStore(b);
+ const longSource=source+'\n// '+'x'.repeat(120224);
+ const large=await sa.save({name:'Large synthetic source',source:longSource},ownerA);
+ assert.equal(large.source,longSource);
+ assert.equal((await sa.list()).find(x=>x.id===large.id).source,longSource);
+ await sa.remove(large.id,ownerA);
  const first=await sa.save({name:'A only',source,display_settings:{lineColor:'#2468ac',lineWidth:4}},ownerA);
  await sa.setEnabled(first.id,true,ownerA);
  const second=await sb.save({name:'B only',source},ownerB);

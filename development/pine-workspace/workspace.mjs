@@ -1,3 +1,4 @@
+import {validatePineOutput} from './pine-output.mjs';
 // Prototype only. Requires a licensed, isolated runtime and a controllable chart.
 export function createPrivatePineWorkspace({store,runtime,chart}) {
   let epoch=0,disposed=false,owner=null,scripts=new Map(),layers=new Map(),revisions=new Map(),writes=Promise.resolve();
@@ -28,19 +29,9 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw new Error('Invalid candle window.');
     const request=epoch,revision=bump(id);
     await checkOwner();guard(request,id,revision);
-    const plots=await runtime.run({source:row.source,candles});
+    const plots=await runtime.run({source:row.source,candles,inputOverrides:row.input_overrides||{}});
     guard(request,id,revision);await checkOwner();guard(request,id,revision);
-    if(!Array.isArray(plots)||!plots.length||plots.length>32)throw new Error('Unsupported or empty plot output.');
-    const allowedTimes=new Set(candles.map(c=>Math.floor(c.openTime/1000)));
-    const safe=plots.map(plot=>{
-      if(typeof plot.title!=='string'||!Array.isArray(plot.points)||plot.points.length>candles.length)throw new Error('Invalid plot.');
-      const points=plot.points.map(p=>{
-        if(!Number.isSafeInteger(p.time)||!allowedTimes.has(p.time)||!Number.isFinite(p.value))throw new Error('Invalid plot point.');
-        return {time:p.time,value:p.value};
-      });
-      if(points.some((p,i)=>i&&p.time<=points[i-1].time))throw new Error('Plot times must increase.');
-      return {title:plot.title.slice(0,120),points};
-    });
+    const safe=validatePineOutput(plots,candles);
     return write(async()=>{
       guard(request,id,revision);await checkOwner();guard(request,id,revision);
       const layer=chart.add(id,safe,row.display_settings);

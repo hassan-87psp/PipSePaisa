@@ -4,7 +4,7 @@ create table public.psp_private_pine_scripts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name text not null check (char_length(btrim(name)) between 1 and 120),
-  source text not null check (octet_length(source) between 1 and 65536),
+  source text not null check (octet_length(source) between 1 and 262144),
   pine_version smallint not null check (pine_version in (5,6)),
   display_settings jsonb not null default '{"lineColor":"#f59e0b","lineWidth":2}'::jsonb check (
     jsonb_typeof(display_settings)='object'
@@ -14,6 +14,7 @@ create table public.psp_private_pine_scripts (
     and jsonb_typeof(display_settings->'lineWidth')='number'
     and (display_settings->>'lineWidth') in ('1','2','3','4')
   ),
+  input_overrides jsonb not null default '{}'::jsonb check (jsonb_typeof(input_overrides)='object' and octet_length(input_overrides::text)<=16384),
   enabled boolean not null default false,
   updated_at timestamptz not null default now()
 );
