@@ -79,6 +79,7 @@ try{
  const sockets=[], providerCandles=[];await page.routeWebSocket('wss://biquote.io/hubs/tick**',ws=>{const upstream=ws.connectToServer();sockets.push({ws,upstream});upstream.onMessage(message=>{for(const part of String(message).split('\x1e')){try{const event=JSON.parse(part);if(event.target?.toLowerCase()==='receivecandle')providerCandles.push(event.arguments?.[0]);}catch{}}ws.send(message);});});
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
+ await frame.locator('#status[data-provider="biquote"]').waitFor({state:'attached',timeout:30000});
  if(goldClosed){
   await frame.locator('#status').filter({hasText:/^Market closed$/}).waitFor({timeout:30000});
   assert.equal(await frame.locator('#price').getAttribute('title'),'Last market quote (market closed)');

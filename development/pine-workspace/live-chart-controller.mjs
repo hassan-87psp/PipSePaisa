@@ -12,7 +12,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   if(s.stop)await s.stop().catch(()=>{});
  }
  function tick(s,q){
-  if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
+  if(!current(s)||q.symbol!==s.symbol||s.source&&q.provider&&q.provider!==s.source||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(q.time<s.lastTick||!isFreshQuote({...q,marketState:q.marketState??null,quoteAgeSeconds:q.quoteAgeSeconds??null},now(),staleMs))return;
   if(s.loading){if(s.pending.length>=5000){s.overflow=true;s.pending.shift();}s.pending.push(q);return;}
   s.lastTick=q.time;s.received=now();const prior=s.rows.at(-1);
@@ -30,28 +30,35 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   if(!current(s))return;
   s.loading=true;s.pending=[];s.overflow=false;
   status(s,'syncing');
-  const started=now();
+  const started=now(),epoch=s.sourceEpoch;
   try{
    const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
-   if(!current(s))return;
-   if(!rows.length||s.overflow)throw new Error('Incomplete history window');
-   s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
+   if(!current(s)||epoch!==s.sourceEpoch)return;
+   if(!rows.length||s.overflow||s.source&&rows.some(r=>r.provider&&r.provider!==s.source))throw new Error('Incomplete history window');
+   s.source=rows[0].provider??s.source;s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
    const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
    s.pending=[];s.loading=false;
    status(s,'awaiting-tick');notify(s,'history');
    for(const q of pending)tick(s,q);
-  }catch(e){if(!current(s))return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
+  }catch(e){if(!current(s)||epoch!==s.sourceEpoch)return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
+ }
+ function transition(s,t){
+  if(!current(s)||t.instrument!==s.symbol||t.resolution!==s.resolution||!t.rows?.length||t.rows.some(r=>r.provider!==t.provider||r.instrument!==t.providerInstrument)||s.source&&s.source!==t.previous)return false;
+  const rows=t.rows.slice(-1000);try{chart.setCandles(rows);}catch{return false;}
+  s.sourceEpoch++;s.source=t.provider;s.rows=rows;s.pending=[];s.loading=false;s.overflow=false;s.lastTick=-Infinity;s.received=0;
+  // Existing data subscribers invalidate obsolete indicator snapshots on source transition.
+  try{notify(s,'source-transition');status(s,'awaiting-tick');}catch{}return true;
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
-  const old=session;const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
+  const old=session;const s={symbol,resolution,source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
   session=s;await close(old);
   if(!current(s))return;
   chart.setCandles([]);status(s,'connecting');
   try{
    let stop;
    try{
-    stop=await feed.subscribe(symbol,{signal:s.abort.signal,onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
+    stop=await feed.subscribe(symbol,{signal:s.abort.signal,resolution:s.resolution,historyCount:500,onTransition:t=>transition(s,t),onTick:q=>tick(s,q),onStatus:v=>{if(v==='reconnecting'||v==='disconnected'||v==='error'||v==='unavailable'){s.loading=true;s.pending=[];status(s,v);}},onResync:()=>refresh(s)});
    }catch{
     // A transport outage must not prevent loading valid REST history. Never label it live.
     if(!current(s))return;
