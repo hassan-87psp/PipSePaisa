@@ -1,7 +1,19 @@
-// Server-only OANDA adapter. Do not distribute prices until authorized.
+// Server-only OANDA adapter. Actual network access requires the authoritative reviewed registry.
+import {requireEligible} from './provider-registry.mjs';
 const symbols=Object.freeze({'OANDA:XAUUSD':'XAU_USD','OANDA:EURUSD':'EUR_USD','OANDA:GBPUSD':'GBP_USD','OANDA:USDJPY':'USD_JPY','OANDA:AUDUSD':'AUD_USD','OANDA:USDCAD':'USD_CAD','OANDA:USDCHF':'USD_CHF','OANDA:NZDUSD':'NZD_USD'});
 const resolutions=Object.freeze({'1':'M1','5':'M5','15':'M15','30':'M30','60':'H1','240':'H4','D':'D','W':'W'});
-export function createOandaFeed({env=process.env,fetcher=fetch}={}){
+export function createOandaFeed({env=process.env,instrument,fetcher=fetch}={}){
+ requireEligible('oanda',{use:'history',instrument});
+ requireEligible('oanda',{use:'stream',instrument});
+ requireEligible('oanda',{use:'display',instrument});
+ return createTransport({env,fetcher,authorize:(symbol,use,historyBars=1)=>{if(symbol!==instrument)throw Error('Instrument not authorized');requireEligible('oanda',{use,instrument:symbol,historyBars});}});
+}
+// Internal synthetic transport tests only. No real credentials or default network transport.
+export function createOandaFixtureFeed({env,fetcher}={}){
+ if(env?.OANDA_API_TOKEN!=='fixture-only'||env?.OANDA_ACCOUNT_ID!=='001-001-123-001'||env?.OANDA_ENVIRONMENT!=='practice'||typeof fetcher!=='function'||fetcher===globalThis.fetch)throw Error('Synthetic fixture only');
+ return createTransport({env,fetcher,authorize:()=>{}});
+}
+function createTransport({env,fetcher,authorize}){
  const token=env.OANDA_API_TOKEN,account=env.OANDA_ACCOUNT_ID,mode=env.OANDA_ENVIRONMENT;
  if(env.OANDA_REDISTRIBUTION_AUTHORIZED!=='true'||!token||!account||!['live','practice'].includes(mode))throw new Error('Authorized OANDA feed not configured');
  if(!/^[0-9-]{1,80}$/.test(account))throw new Error('Invalid account configuration');
@@ -12,6 +24,7 @@ export function createOandaFeed({env=process.env,fetcher=fetch}={}){
  async function request(url,signal){const response=await fetcher(url,{headers,signal,redirect:'error',cache:'no-store'});if(!response.ok)throw new Error('OANDA data request failed ('+response.status+')');return response;}
  async function candles(symbol,resolution,count=500,signal){
   if(!Object.hasOwn(resolutions,resolution)||!Number.isInteger(count)||count<1||count>5000)throw new Error('Invalid candle request');
+  authorize(symbol,'history',count);
   const url=new URL(api+'/v3/instruments/'+instrument(symbol)+'/candles');
   url.search=new URLSearchParams({price:'M',granularity:resolutions[resolution],count:String(count)});
   const response=await request(url,signal),data=await response.json();
@@ -25,6 +38,7 @@ export function createOandaFeed({env=process.env,fetcher=fetch}={}){
   return {symbol,resolution,mode,rows};
  }
  async function* prices(symbol,signal){
+  authorize(symbol,'stream');
   const inst=instrument(symbol);
   const url=new URL(stream+'/v3/accounts/'+account+'/pricing/stream');
   url.search=new URLSearchParams({instruments:inst,snapshot:'true'});

@@ -1901,8 +1901,8 @@ export const providerDefinitions=[
     },
     "permissions": {
       "display": {
-        "status": "unknown",
-        "evidence": null,
+        "status": "denied",
+        "evidence": "https://www.coinbase.com/legal/market_data",
         "expires": null
       },
       "cache": {
@@ -1916,18 +1916,18 @@ export const providerDefinitions=[
         "expires": null
       },
       "derived": {
-        "status": "unknown",
-        "evidence": null,
+        "status": "denied",
+        "evidence": "https://www.coinbase.com/legal/market_data",
         "expires": null
       },
       "indicator": {
-        "status": "unknown",
-        "evidence": null,
+        "status": "denied",
+        "evidence": "https://www.coinbase.com/legal/market_data",
         "expires": null
       },
       "redistribute": {
-        "status": "unknown",
-        "evidence": null,
+        "status": "denied",
+        "evidence": "https://www.coinbase.com/legal/market_data",
         "expires": null
       },
       "history": {
@@ -1943,13 +1943,13 @@ export const providerDefinitions=[
     },
     "attribution": null,
     "regions": null,
-    "agreement": "unknown",
+    "agreement": "written-consent-required",
     "technical": "documented",
     "approval": "pending",
     "activation": "disabled",
-    "permissionEvidence": null,
+    "permissionEvidence": "https://www.coinbase.com/legal/market_data",
     "contact": "https://www.coinbase.com/legal/market_data",
-    "notes": "Public candle endpoint documented; exchange spot is not a broker CFD. Market Data Terms include use restrictions and written-consent requirements; no approved display/storage grant for PSP. No data probe until purpose rights confirmed.",
+    "notes": "Public candle endpoint documented; exchange spot is not a broker CFD. Standard Market Data Terms restrict public end-user applications, third-party display/derived products and AI/automated-system development or benchmarking without prior written consent. Standard use denied; approval pending written exception. No data probe or authenticated API access attempted.",
     "sources": [
       "https://www.coinbase.com",
       "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles",

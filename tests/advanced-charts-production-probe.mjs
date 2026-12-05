@@ -20,6 +20,17 @@ const site='https://www.pipsepaisa.com';
   assert.equal(actual,expected,'Deployed chart asset differs from approved release: '+path);
  }
  console.log('PASS four actual deployed chart assets match Git blob identities of production release 0d5c9629');
+ const metadataResponse=await fetch(site+'/advanced-chart-preview/provider-capabilities.json?psp-release=7a3cc477',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+ assert.ok(metadataResponse.ok,'Provider capability metadata unavailable');
+ const metadataBytes=Buffer.from(await metadataResponse.arrayBuffer());
+ assert.equal(createHash('sha1').update('blob '+metadataBytes.length+'\0').update(metadataBytes).digest('hex'),'bd87b4b6490d931fe1aa1898d0938afb8d75a47f');
+ const metadata=JSON.parse(metadataBytes.toString('utf8'));
+ assert.equal(metadata.providers.length,15);
+ assert.equal(metadata.providers.filter(x=>x.activation==='disabled').length,14);
+ assert.equal(metadata.providers.find(x=>x.id==='biquote').activation,'existing-only');
+ for(const row of metadata.providers)assert.deepEqual(Object.keys(row).sort(),['activation','approval','assetClasses','history','id','name','streaming','technical']);
+ console.log('PASS actual deployed provider metadata matches approved Git blob, 14 disabled, Biquote existing-only, no credential fields');
+
 
 for(const path of ['/development/pine-workspace/drawing-frame-bridge.mjs','/development/pine-workspace/drawing-port.mjs','/development/pine-workspace/drawing-store.mjs','/development/pine-workspace/storage-only.mjs','/development/pine-workspace/private-store.mjs','/development/pine-workspace/editor.mjs']){
  const response=await fetch(site+path,{cache:'no-store',signal:AbortSignal.timeout(30000)});

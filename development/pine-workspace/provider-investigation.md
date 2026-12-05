@@ -103,7 +103,7 @@ Technical: research-incomplete; approval: pending; activation: disabled. Cost fi
 ## Coinbase Exchange
 Sources: https://www.coinbase.com | https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles | https://www.coinbase.com/legal/market_data
 
-Public candle endpoint documented; exchange spot is not a broker CFD. Market Data Terms include use restrictions and written-consent requirements; no approved display/storage grant for PSP. No data probe until purpose rights confirmed.
+Public candle endpoint documented; exchange spot is not a broker CFD. Standard Market Data Terms restrict public end-user applications, third-party display/derived products and AI/automated-system development or benchmarking without prior written consent. Standard use denied; approval pending written exception. No data probe or authenticated API access attempted.
 
 Technical: documented; approval: pending; activation: disabled. Cost figures are offering-specific, not negotiated pricing.
 
