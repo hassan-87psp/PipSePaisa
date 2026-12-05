@@ -326,11 +326,15 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
  function recordState(s,rec,state){rec.state=state;s.state=state;}
  function connectionCount(){let n=0;for(const s of slots.values())n+=s.records.size;return n;}
  function notePeaks(){metrics.peakConnections=Math.max(metrics.peakConnections,connectionCount());metrics.peakSubscriptions=Math.max(metrics.peakSubscriptions,total);}
+ function beginRecovery(c){
+  if(c.removed||!c.degraded||c.busy||c.recovering||!c.onResync)return;
+  c.recovering=true;Promise.resolve().then(()=>c.removed?false:c.onResync()).then(ok=>{if(ok===true&&!c.removed){c.degraded=false;safe(c.onStatus,'connected');}},()=>{}).finally(()=>{c.recovering=false;});
+ }
  function recover(c,reason){
   if(c.removed||c.degraded)return;c.degraded=true;c.queue.length=0;const {rec}=c;rec.s.metrics.overflow++;metrics.overflow++;
   safe(c.onStatus,'degraded');safe(c.onOverflow,{provider:rec.s.id,instrument:rec.mapped.instrument,reason,historyReconciliationRequired:true});
   // No silent resume after loss: consumer must explicitly confirm successful history reconciliation.
-  if(c.onResync)Promise.resolve().then(()=>c.onResync()).then(ok=>{if(ok===true&&!c.removed){c.degraded=false;safe(c.onStatus,'connected');}},()=>{});
+  beginRecovery(c);
  }
  function deliver(c,item){
   if(c.removed||c.degraded)return;
@@ -338,16 +342,17 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   const {rec}=c,sm=rec.s.metrics;let result;
   try{const start=mono();sm.lastQueueMs=Math.max(0,start-item.queued);result=item.kind==='tick'?c.onTick?.(item.value):c.onCandle?.(item.value);sm.lastDeliveryMs=Math.max(0,mono()-start);sm.lastDeliveryAt=clock();sm.delivered++;}
   catch{sm.consumerErrors++;recover(c,'consumer-error');return;}
-  if(result&&typeof result.then==='function'){c.busy=true;Promise.resolve(result).catch(()=>{sm.consumerErrors++;recover(c,'consumer-error');}).finally(()=>{c.busy=false;while(!c.removed&&!c.degraded&&!c.busy&&c.queue.length)deliver(c,c.queue.shift());});}
+  if(result&&typeof result.then==='function'){c.busy=true;Promise.resolve(result).catch(()=>{sm.consumerErrors++;recover(c,'consumer-error');}).finally(()=>{c.busy=false;if(c.degraded)beginRecovery(c);while(!c.removed&&!c.degraded&&!c.busy&&c.queue.length)deliver(c,c.queue.shift());});}
  }
  function ingest(rec,kind,value){
   if(rec.closing||rec.abort.signal.aborted)return;
   const s=rec.s,sm=s.metrics;sm.lastMessageAt=clock();
   // Adapter is responsible for normalization; validate identity and required numerical fields without re-normalizing.
   const identity=value&&value.provider===s.id&&value.instrument===rec.mapped.instrument&&value.providerSymbol===rec.mapped.providerSymbol;
-  const valid=kind==='tick'?identity&&Number.isSafeInteger(value.time)&&Number.isSafeInteger(value.receivedAt)&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].every(v=>v==null||Number.isFinite(v))&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].some(Number.isFinite):identity&&Number.isSafeInteger(value.openTime)&&Number.isSafeInteger(value.closeTime)&&value.closeTime>=value.openTime&&[value.open,value.high,value.low,value.close].every(Number.isFinite)&&value.low<=Math.min(value.open,value.close)&&value.high>=Math.max(value.open,value.close);
+  const valid=kind==='tick'?identity&&Number.isSafeInteger(value.time)&&Number.isSafeInteger(value.receivedAt)&&value.time<=value.receivedAt+10000&&(value.bid==null||value.ask==null||value.bid<=value.ask)&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].every(v=>v==null||Number.isFinite(v))&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].some(Number.isFinite):identity&&Number.isSafeInteger(value.openTime)&&Number.isSafeInteger(value.closeTime)&&value.closeTime>=value.openTime&&[value.open,value.high,value.low,value.close].every(Number.isFinite)&&value.low<=Math.min(value.open,value.close)&&value.high>=Math.max(value.open,value.close);
   if(!valid){sm.rejected++;metrics.rejected++;return;}
   if(kind==='tick'){sm.events++;sm.lastEventAt=value.receivedAt;metrics.processed++;}
+  if(Array.isArray(value.qualityFlags))Object.freeze(value.qualityFlags);Object.freeze(value);
   const item={kind,value,queued:mono()};
   for(const c of rec.consumers.values()){if(kind==='candle'&&c.resolution!==value.resolution)continue;deliver(c,item);}
  }
@@ -400,7 +405,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
    rec={s,key,mapped,abort:new AbortController(),consumers:new Map(),holds:0,start:null,stop:null,closing:null,signature:null,change:Promise.resolve(),state:'connecting',reconnectAt:null};s.records.set(key,rec);total++;notePeaks();created=true;
   }
   const ckey=consumerId??Symbol();if(rec.consumers.has(ckey))throw err('DUPLICATE_CONSUMER');if(rec.consumers.size>=L.consumersPerSubscription)throw err('CONSUMER_LIMIT');
-  const c={rec,key:ckey,resolution,signal,onTick,onCandle,onStatus,onResync,onOverflow,removed:false,busy:false,degraded:false,queue:[],releasePromise:null};rec.consumers.set(ckey,c);
+  const c={rec,key:ckey,resolution,signal,onTick,onCandle,onStatus,onResync,onOverflow,removed:false,busy:false,degraded:false,recovering:false,queue:[],releasePromise:null};rec.consumers.set(ckey,c);
   c.abort=()=>{void release(c);};if(signal){signal.addEventListener('abort',c.abort,{once:true});metrics.listenerCount++;}
   if(created)start(rec,resolution);
   try{

@@ -113,6 +113,14 @@ try{
  assert.deepEqual(errors,[]);
  console.log('PASS Malaysia timezone sandboxed Biquote live chart; changing prices and canvas verified');
  assert.ok(sockets.length>0,'Actual WebSocket must connect');
+ const retainedSocketCount=sockets.length;
+ for(const [tf,interval] of [['5','5m'],['1','1m']]){
+  const history=page.waitForResponse(r=>{const u=new URL(r.url());return u.hostname==='biquote.io'&&u.pathname==='/api/'+liveSymbol+'/ohlc'&&u.searchParams.get('interval')===interval&&r.ok();},{timeout:30000});
+  await frame.locator('[data-resolution="'+tf+'"]').click();await history;
+  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:30000});
+  assert.equal(sockets.length,retainedSocketCount,'Same symbol timeframe switch must retain actual socket');
+ }
+ console.log('PASS actual same-symbol timeframe switching retains one provider socket');
  const old=sockets.at(-1),before=sockets.length;old.ws.close({code:1011,reason:'Acceptance forced disconnect'});old.upstream.close({code:1000});
  let reconnected=false;for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,500));if(sockets.length>before&&(await frame.locator('#status').innerText())==='Live'){reconnected=true;break;}}
  assert.ok(reconnected,'Actual socket replacement must restore live streaming');

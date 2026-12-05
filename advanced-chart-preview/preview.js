@@ -83,7 +83,7 @@ function createPineChart(root){
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
-function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000}){
+function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000,random=Math.random}){
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
@@ -151,7 +151,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  }
  function schedule(s){
   if(!current(s)||s.retry||s.connecting||s.failures>=4)return;
-  const delay=Math.min(30000,Math.round(retryBaseMs*2**s.failures++*(0.9+Math.random()*0.2)));
+  const delay=Math.min(30000,Math.round(retryBaseMs*2**s.failures++*(0.9+random()*0.2)));
   s.retry=setTimeout(()=>{s.retry=null;void connect(s);},delay);
  }
  async function connect(s){
@@ -162,10 +162,10 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   try{
    if(s.stop){const stop=s.stop;s.stop=null;await stop();}
    if(!valid())return;
-   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onStatus:v=>{
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onOverflow:()=>{if(!valid())return;s.streamFault=true;s.ready=false;s.pending=[];historyStatus(s,'gap');status(s,'history-error');schedule(s);},onStatus:v=>{
     if(!valid())return;
     if(v==='candle-unavailable'){onDiagnostic('Candle stream','Provider candle subscription unavailable; using tick aggregation and REST history');return;}
-    if(v==='disconnected'||v==='error'){
+    if(v==='disconnected'||v==='error'||v==='degraded'){
      s.streamFault=true;
      if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');
      schedule(s);

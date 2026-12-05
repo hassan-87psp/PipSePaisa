@@ -54,3 +54,17 @@ test('actual accepted Biquote transport fixture uses same socket for candle subs
  let starts=0,stops=0;const calls=[],handlers={};const connection={on:(n,f)=>handlers[n]=f,onclose:f=>handlers.close=f,onreconnecting:f=>handlers.reconnecting=f,onreconnected:f=>handlers.reconnected=f,start:async()=>starts++,stop:async()=>stops++,invoke:async(...a)=>calls.push(a)};class Builder{withUrl(){return this;}withAutomaticReconnect(){return this;}build(){return connection;}}
  const m=parallel.createExistingBiquoteManager({signalR:{HubConnectionBuilder:Builder},automaticReconnect:true}),v=m.view('biquote');const off=await v.subscribe('XAUUSD',{resolution:'1'}),hold=v.retain('XAUUSD');await off();const next=await v.subscribe('XAUUSD',{resolution:'5'});hold();assert.equal(starts,1);assert.ok(calls.some(c=>c[0]==='UnsubscribeCandles'&&c[2]==='1m'));assert.ok(calls.some(c=>c[0]==='SubscribeCandles'&&c[2]==='5m'));calls.length=0;handlers.reconnecting();await handlers.reconnected();assert.deepEqual(calls,[['Subscribe',['XAUUSD']],['SubscribeCandles',['XAUUSD'],'5m']]);await next();assert.equal(stops,1);await m.dispose();
 });
+
+test('async overflow recovery waits for in-flight delivery before reconciliation; explicit successful resync restores delivery',async()=>{
+ const {manager:m,entries:e}=fixtureManager({}, {queue:1});let unblock,received=0,resync=0;const a=e.get('fixture-a');
+ await m.subscribe('fixture-a','FIXTURE',{onTick:()=>{received++;if(received===1)return new Promise(r=>unblock=r);},onResync:()=>{resync++;return true;}});
+ a.emit(1);a.emit(2);a.emit(3);assert.equal(resync,0);assert.equal(received,1);unblock();await pause(0);assert.equal(resync,1);a.emit(4);assert.equal(received,2);await m.dispose();
+});
+test('consumer cannot mutate shared normalized events before delivery to another consumer',async()=>{
+ const {manager:m,entries:e}=fixtureManager();let second;
+ await m.subscribe('fixture-a','FIXTURE',{onTick:q=>{assert.ok(Object.isFrozen(q));assert.throws(()=>q.provider='other',TypeError);}});
+ await m.subscribe('fixture-a','FIXTURE',{onTick:q=>second=q.provider});e.get('fixture-a').emit(1);assert.equal(second,'fixture-a');await m.dispose();
+});
+test('startup deadline cancels a slow independent connection while a healthy provider delivers',async()=>{
+ const {manager:m,entries:e}=fixtureManager({'fixture-a':{delay:200}},{startupMs:30});let count=0;const result=m.startMany([spec('fixture-a'),{...spec('fixture-b'),options:{onTick:()=>count++}}]);await pause(10);e.get('fixture-b').emit(1);assert.equal(count,1);const out=await result;assert.equal(out[0].status,'rejected');assert.equal(out[1].status,'fulfilled');assert.equal(m.health().connections,1);await m.dispose();
+});
