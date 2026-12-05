@@ -1,7 +1,7 @@
 // Not wired into production until licensing, data and security acceptance.
 import {pineHighlight} from './source-highlight.mjs';
 import {describePineInputs} from './pine-input-schema.mjs';
-export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,initialRecords=null}){
+export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,initialRecords=null,storageOnly=false}){
   const parseInputs=text=>{try{return JSON.parse(text||'{}');}catch(e){throw Error('Pine inputs must be valid JSON');}};
   let selected=null,busy=false,disposed=false;
   const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
@@ -18,7 +18,7 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
     else if(def.type==='bool'){field.type='checkbox';field.checked=overrides[def.title]??def.value;}
     else {field.type=def.type==='color'?'color':['int','float'].includes(def.type)?'number':'text';field.value=String(overrides[def.title]??def.value);if(Number.isFinite(def.min))field.min=String(def.min);if(Number.isFinite(def.max))field.max=String(def.max);if(field.type==='number')field.step=String(def.step??(def.type==='int'?1:'any'));}
     field.disabled=busy;
-    field.onchange=()=>{try{const next=parseInputs(inputValues.value);if(!next||typeof next!=='object'||Array.isArray(next))throw Error('Invalid inputs');if(!field.checkValidity())throw Error('Input outside allowed range');const value=def.options?def.options[Number(field.value)]:def.type==='bool'?field.checked:field.type==='number'?field.valueAsNumber:field.value;if(value===undefined||typeof value==='number'&&!Number.isFinite(value))throw Error('Invalid input');Object.defineProperty(next,def.title,{value,enumerable:true,writable:true,configurable:true});inputValues.value=JSON.stringify(next,null,2);status.textContent='Inputs changed; select Add to Chart to apply.';}catch(e){status.textContent=e.message;}};
+    field.onchange=()=>{try{const next=parseInputs(inputValues.value);if(!next||typeof next!=='object'||Array.isArray(next))throw Error('Invalid inputs');if(!field.checkValidity())throw Error('Input outside allowed range');const value=def.options?def.options[Number(field.value)]:def.type==='bool'?field.checked:field.type==='number'?field.valueAsNumber:field.value;if(value===undefined||typeof value==='number'&&!Number.isFinite(value))throw Error('Invalid input');Object.defineProperty(next,def.title,{value,enumerable:true,writable:true,configurable:true});inputValues.value=JSON.stringify(next,null,2);status.textContent=storageOnly?'Inputs changed; save the private script.':'Inputs changed; select Add to Chart to apply.';}catch(e){status.textContent=e.message;}};
     label.append(field);settings.append(label);
    }
    settings.hidden=settings.children.length===1;
@@ -41,8 +41,8 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);colorOverride=!!row?.display_settings?.lineColor;widthOverride=!!row?.display_settings?.lineWidth;color.value=row?.display_settings?.lineColor||'#2962ff';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';resetHistory();renderSettings();}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
   async function task(fn){if(busy||disposed)return;busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=false;}}
-  async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
-  async function persist(activate=false){const active=records.find(x=>x.id===selected)?.enabled===true;const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{...(colorOverride?{lineColor:color.value}:{}),...(widthOverride?{lineWidth:Number(width.value)}:{})},input_overrides:parseInputs(inputValues.value)},{activate,candles:activate||active?await getCandles():undefined});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
+  async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(!storageOnly&&restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
+  async function persist(activate=false){const active=!storageOnly&&records.find(x=>x.id===selected)?.enabled===true;const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{...(colorOverride?{lineColor:color.value}:{}),...(widthOverride?{lineWidth:Number(width.value)}:{})},input_overrides:parseInputs(inputValues.value)},{activate,candles:activate||active?await getCandles():undefined});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
   validate.onclick=()=>task(async()=>{await workspace.validateDraft({source:source.value,input_overrides:parseInputs(inputValues.value)},await getCandles());if(!disposed)status.textContent='Validation passed.';});
   list.onchange=()=>display(records.find(x=>x.id===list.value));
   newButton.onclick=()=>display(null);
@@ -77,9 +77,10 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   const advanced=node('details'),summary=node('summary','Advanced settings');advanced.append(summary,inputLabel,row(color,width,originalStyle));
   const removeFromChart=node('button','Remove from Chart');removeFromChart.type='button';removeFromChart.onclick=()=>hide.click();
   const show=node('button','Show');show.type='button';show.onclick=()=>add.click();
-  add.classList.add('pine-primary');manager.className='pine-manager';manager.append(row(title,list,newButton,duplicate,show,hide,removeFromChart,remove));
-  panel.append(row(name,search,find,undo,redo,expand),sourceWrap,settings,advanced,row(save,validate,add));
-  root.replaceChildren(style,row(editorToggle,indicatorToggle),manager,panel,status);
+  add.classList.add('pine-primary');manager.className='pine-manager';manager.append(row(title,list,newButton,duplicate,...(storageOnly?[]:[show,hide,removeFromChart]),remove));
+  panel.append(row(name,search,find,undo,redo,expand),sourceWrap,settings,advanced,row(save,...(storageOnly?[]:[validate,add])));
+  const notice=node('p','Private script storage only. Chart execution and validation are not available yet.');notice.hidden=!storageOnly;
+  root.replaceChildren(style,row(editorToggle,indicatorToggle),notice,manager,panel,status);
   const observer=new MutationObserver(lines);observer.observe(list,{childList:true});list.addEventListener('change',lines);newButton.addEventListener('click',lines);
   display(null);lines();task(refresh);
   return ()=>{disposed=true;if(highlightFrame)cancelAnimationFrame(highlightFrame);observer.disconnect();workspace.dispose();root.replaceChildren();root.classList.remove('psp-pine-editor');};

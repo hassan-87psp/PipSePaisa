@@ -380,6 +380,26 @@
     frame.referrerPolicy='no-referrer';
     frame.src='/advanced-chart-preview/?v=20261205-batch1';
     frame.style.cssText='display:block;width:100%;height:clamp(400px,72vh,900px);border:0;border-radius:10px;background:#fff;';
+    // Private source storage is independent of the unavailable Pine runtime.
+    if(typeof window!=='undefined'&&window.__pspPrivateScriptsEnabled!==false&&typeof currentUser!=='undefined'&&currentUser?.id&&!currentUser.is_anonymous&&typeof sb!=='undefined'&&sb){
+      const owner=currentUser.id,editor=document.createElement('section');
+      editor.setAttribute('aria-label','Private Pine scripts');
+      editor.style.cssText='width:100%;min-width:0;';
+      // Append only after the existing frame has been mounted. No source enters the iframe.
+      queueMicrotask(()=>{
+        if(!frame.isConnected||currentUser?.id!==owner)return;
+        host.append(editor);
+        const isCurrent=()=>editor.isConnected&&frame.isConnected&&currentUser?.id===owner&&!currentUser.is_anonymous;
+        let cleanup;
+        const observer=new MutationObserver(()=>{if(!isCurrent()){cleanup?.();observer.disconnect();editor.replaceChildren();}});
+        observer.observe(host,{childList:true});
+        import('/development/pine-workspace/storage-only.mjs?v=1').then(async mod=>{
+          if(!isCurrent())return;
+          const dispose=await mod.mountPrivateScriptStorage(editor,{client:sb,owner,isCurrent});
+          if(!isCurrent()){dispose();return;}cleanup=dispose;
+        }).catch(()=>{if(isCurrent())editor.textContent='Private script storage unavailable.';});
+      });
+    }
     // Enable cloud persistence only when the authenticated storage schema is accessible.
     // Explicit false is a rollback switch; absent schema retains existing session-only chart.
     if(typeof window!=='undefined'&&window.__pspCloudDrawingsEnabled!==false&&typeof currentUser!=='undefined'&&currentUser?.id&&!currentUser.is_anonymous&&typeof sb!=='undefined'&&sb){

@@ -49,8 +49,23 @@ try{
  const page=await desktop.newPage(),phone=await mobile.newPage();
  for(const tab of [page,phone])tab.on('pageerror',e=>console.log('Browser error:',e.message));
  async function login(tab,account){await tab.goto(site);await tab.waitForFunction(()=>typeof window.fixtureLogin==='function');await tab.evaluate(async x=>{await window.fixtureReady;return window.fixtureLogin(x.email,x.password);},account);}
- async function ready(tab){const frame=tab.frameLocator('iframe[title="Advanced Charts live market preview"]');await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:45000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:45000});return frame;}
+ async function ready(tab){const frame=tab.frameLocator('iframe[title="Advanced Charts live market preview"]');await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:45000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:45000});await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});return frame;}
  await login(page,A);let frame=await ready(page);
+ const root=page.getByRole('region',{name:'Private Pine scripts'});
+ await root.getByRole('button',{name:'Save Script'}).waitFor();
+ assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+ assert.equal(await root.getByRole('button',{name:'Validate',exact:true}).count(),0);
+ await root.getByRole('textbox',{name:'Indicator name'}).fill('Private draft A');
+ const privateSource='//@version=6\nindicator("Private draft")\nplot(close)';
+ await root.getByRole('textbox',{name:'Pine Script source'}).fill(privateSource);
+ await root.getByRole('button',{name:'Save Script'}).click();
+ await root.getByRole('status').filter({hasText:'Private script saved.'}).waitFor();
+ const savedId=await root.getByRole('combobox',{name:'Saved indicators'}).inputValue();
+ assert.ok(savedId);
+ await root.getByRole('button',{name:'Duplicate',exact:true}).click();await root.getByRole('status').filter({hasText:'Private script duplicated.'}).waitFor();
+ const duplicateId=await root.getByRole('combobox',{name:'Saved indicators'}).inputValue();assert.notEqual(duplicateId,savedId);
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+
  await frame.locator('[data-drawing="horizontal"]').click();await frame.locator('#chart').click({position:{x:160,y:100}});
  await page.waitForFunction(async()=> (await window.fixtureRows()).length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
@@ -60,12 +75,18 @@ try{
  await page.locator('[data-page="advancedcharts"]').click();frame=await ready(page);
  await page.evaluate(()=>window.fixtureLogout());assert.equal(await page.locator('iframe').count(),0);
  await login(phone,A);let mobileFrame=await ready(phone);
+ const mobileEditor=phone.getByRole('region',{name:'Private Pine scripts'});await mobileEditor.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});await mobileEditor.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);assert.equal(await mobileEditor.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ await mobileEditor.getByRole('textbox',{name:'Indicator name'}).fill('Edited draft A');await mobileEditor.getByRole('button',{name:'Save Script'}).click();await mobileEditor.getByRole('status').filter({hasText:'Private script saved.'}).waitFor();
+ phone.once('dialog',d=>d.accept());await mobileEditor.getByRole('button',{name:'Delete',exact:true}).click();await mobileEditor.getByRole('status').filter({hasText:'Deleted.'}).waitFor();
  assert.equal(await phone.evaluate(async()=> (await window.fixtureRows()).length),1);
  await mobileFrame.locator('#draw-undo').click();await phone.waitForFunction(async()=> (await window.fixtureRows()).length===0);
  await mobileFrame.locator('[data-drawing="horizontal"]').click();await mobileFrame.locator('#chart').click({position:{x:110,y:100}});
  await phone.waitForFunction(async()=> (await window.fixtureRows()).length===1);await mobileFrame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await phone.evaluate(()=>window.fixtureLogout());await login(phone,B);mobileFrame=await ready(phone);
  assert.deepEqual(await phone.evaluate(()=>window.fixtureRows()),[]);
+ await mobileEditor.getByRole('button',{name:'Save Script'}).waitFor();assert.equal(await mobileEditor.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),1);
+ const {data:privateRows,error:privateError}=await admin.from('psp_private_pine_scripts').select('id,source,enabled').eq('user_id',A.id);assert.ifError(privateError);assert.equal(privateRows.length,1);assert.equal(privateRows[0].id,duplicateId);assert.equal(privateRows[0].source,privateSource);assert.equal(privateRows[0].enabled,false);
+ console.log('PASS storage-only actual authenticated desktop/mobile source save, duplicate, edit, delete, reload and cross-account isolation; no execution controls');
  const {data,error}=await admin.from('psp_private_chart_drawings').select('drawings').eq('user_id',A.id).eq('symbol','XAUUSD').eq('resolution','1').single();assert.ifError(error);assert.equal(data.drawings.length,1);
  console.log('PASS real Supabase authenticated dashboard mount functions, cross-device restore, navigation, logout and account isolation');
 }finally{if(browser)await browser.close();server.close();for(const id of ids)await admin.auth.admin.deleteUser(id);}
