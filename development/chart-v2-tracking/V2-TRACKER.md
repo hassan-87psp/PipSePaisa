@@ -112,3 +112,5 @@ Step 07 final executable acceptance f032da57c75f1f530f377e419c2c383a26012c67: 15
 
 
 Step 08 implementation increment (acceptance pending): provider-qualified catalogue validation, bounded refresh, category/search controls in existing Advanced Charts, removed-symbol selection protection and controlled regression tests in advanced-charts-history.test.cjs. Listing does not certify contract identity, precision, history or streaming. No Step 08 checkpoint closed; 28/75 baseline unchanged. No production release or provider entitlement change.
+
+Step 08 follow-up: documented Biquote recent-quote picker endpoint (https://api.biquote.io/docs/), separate from currently streaming discovery; source/exchange/broker active fields preserved where supplied, commodity-labelled precious metals classification corrected, conventional forex pips separated from unknown increments, priority options retained within bounded search, and genuine bounded catalogue/priority quote/history probe added to existing browser workflow. Acceptance remains pending; no checkpoint closure.

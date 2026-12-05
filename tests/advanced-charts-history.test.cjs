@@ -82,3 +82,17 @@ test('catalogue disposal aborts pending discovery and rejects foreign provider i
  const foreign=catalogueCore.createInstrumentCatalogue({load:async()=>[{...catalogueRow('EURUSD'),provider:'other'}]});
  await assert.rejects(foreign.refresh(),/identity/);assert.equal(foreign.snapshot().listed,0);foreign.dispose();
 });
+
+test('recent catalogue uses documented picker endpoint while active discovery remains separate',async()=>{
+ const urls=[];const rest=catalogueCore.createBiquoteRest({fetcher:async url=>{urls.push(url);return {ok:true,json:async()=>[{name:'XAUUSD',type:'Commodity',source:'ScoreCM.com',exchange:'Forex',isActive:true}]};}});
+ const recent=await rest.active(undefined,{recent:true});const active=await rest.active();
+ assert.ok(urls[0].endsWith('/api/symbols?quotedWithinDays=7'));assert.ok(urls[1].endsWith('/api/active'));
+ assert.equal(recent[0].recentlyQuoted,true);assert.equal(active[0].recentlyQuoted,null);
+ assert.equal(recent[0].brokerActive,true);assert.equal(recent[0].upstreamSource,'ScoreCM.com');
+ assert.equal(catalogueCore.catalogueCategory('XAUUSD','Commodity'),'metals');
+ assert.equal(catalogueCore.catalogueCategory('XAGUSD','Commodity'),'metals');
+ const reg=catalogueCore.createInstrumentCatalogue({load:async()=>[catalogueRow('USDJPY'),catalogueRow('EURUSD'),{...catalogueRow('XAUUSD','Commodity'),brokerActive:false,recentlyQuoted:true}]});
+ await reg.refresh();assert.equal(reg.get('USDJPY').pipConvention,0.01);assert.equal(reg.get('EURUSD').pipConvention,0.0001);
+ assert.equal(reg.get('XAUUSD').brokerActive,false);assert.equal(reg.get('XAUUSD').recentlyQuoted,true);assert.equal(reg.get('XAUUSD').quoteAvailable,null);
+ reg.dispose();
+});

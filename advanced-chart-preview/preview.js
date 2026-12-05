@@ -264,7 +264,7 @@ if(cloudRequested){
 }
 document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawingSession.retry()?.catch(()=>{});});
 const feed=createBiquoteFeed({signalR:window.signalR});
-const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal=>feed.active(signal)});
+const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal=>feed.active(signal,{recent:true})});
 const catalogueSearch=document.getElementById('instrument-search'),catalogueCategory=document.getElementById('instrument-category'),catalogueStatus=document.getElementById('catalogue-status'),catalogueRefresh=document.getElementById('catalogue-refresh');
 // Read-only source identity. No comparative ranking is shown for the only eligible provider.
 status.dataset.provider='biquote';
@@ -278,21 +278,23 @@ for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.va
 document.getElementById('zoom-in').addEventListener('click',()=>chart.zoom(0.8));
 document.getElementById('zoom-out').addEventListener('click',()=>chart.zoom(1.25));
 document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
-async function open(){const n=++generation;if(catalogue.snapshot().verifiedAt!==null&&!catalogue.get(symbol.value)){controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';return;}syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
+async function open(){const n=++generation;if(catalogue.snapshot().verifiedAt!==null&&(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false)){controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';return;}syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 function renderCatalogue(){
  if(catalogue.snapshot().verifiedAt===null)return;
  const selected=symbol.value,rows=catalogue.search(catalogueSearch.value,catalogueCategory.value);
  const current=catalogue.get(selected);
- const options=rows.slice(0,150).map(item=>new Option(item.symbol+' — '+item.description,item.symbol));
- if(selected&&!options.some(o=>o.value===selected)){const pinned=new Option(selected+(current?' (selected)':' (not listed)'),selected);pinned.disabled=!current;options.unshift(pinned);}
+ const priority=['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD'];
+ const ordered=[...rows.filter(x=>priority.includes(x.symbol)).sort((a,b)=>priority.indexOf(a.symbol)-priority.indexOf(b.symbol)),...rows.filter(x=>!priority.includes(x.symbol))];
+ const options=ordered.slice(0,150).map(item=>{const option=new Option(item.symbol+' — '+item.description+(item.brokerActive===false?' (inactive)':''),item.symbol);option.disabled=item.brokerActive===false;return option;});
+ if(selected&&!options.some(o=>o.value===selected)){const pinned=new Option(selected+(current?' (selected)':' (not listed)'),selected);pinned.disabled=!current||current.brokerActive===false;options.unshift(pinned);}
  symbol.replaceChildren(...options);if(selected)symbol.value=selected;
- catalogueStatus.textContent=rows.length+' matches'+(rows.length>150?' · first 150 shown':'')+' · Biquote listed';
- catalogueStatus.title='Listing verified '+new Date(catalogue.snapshot().verifiedAt).toISOString()+'; quote, history and streaming availability are separate.';
+ catalogueStatus.textContent=rows.length+' matches'+(rows.length>150?' · first 150 shown':'')+' · Biquote recent catalogue';
+ catalogueStatus.title='Listing verified '+new Date(catalogue.snapshot().verifiedAt).toISOString()+'; quoted within seven days is not live availability. Quote, history and streaming are separate.';
 }
 async function refreshCatalogue(){
  catalogueRefresh.disabled=true;
- try{await catalogue.refresh();renderCatalogue();if(!catalogue.get(symbol.value)){generation++;controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';}}
+ try{await catalogue.refresh();renderCatalogue();if(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false){generation++;controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';}}
  catch{catalogueStatus.textContent=catalogue.snapshot().verifiedAt===null?'Catalogue unverified · existing symbols only':'Refresh failed · last valid listing';}
  finally{catalogueRefresh.disabled=false;}
 }
