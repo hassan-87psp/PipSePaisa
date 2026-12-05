@@ -1,0 +1,53 @@
+name: Owner Chart Production Acceptance
+on:
+  pull_request:
+    paths:
+      - 'tests/private-owner-authenticated-production.mjs'
+      - '.github/workflows/owner-chart-production-acceptance.yml'
+  workflow_dispatch:
+    inputs:
+      allow_drawing_write:
+        description: 'Approved empty BTCUSD drawing book; create and remove one test drawing'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: owner-chart-production-acceptance
+  cancel-in-progress: false
+jobs:
+  review-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --check tests/private-owner-authenticated-production.mjs
+      - run: node tests/private-owner-production-probe.mjs
+  authenticated:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: review-only
+    environment: production-chart-acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual owner and non-owner browser acceptance
+        env:
+          PSP_OWNER_EMAIL: ${{ secrets.PSP_OWNER_EMAIL }}
+          PSP_OWNER_PASSWORD: ${{ secrets.PSP_OWNER_PASSWORD }}
+          PSP_OTHER_EMAIL: ${{ secrets.PSP_OTHER_EMAIL }}
+          PSP_OTHER_PASSWORD: ${{ secrets.PSP_OTHER_PASSWORD }}
+          PSP_ALLOW_DRAWING_WRITE: ${{ inputs.allow_drawing_write }}
+        run: node tests/private-owner-authenticated-production.mjs
