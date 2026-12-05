@@ -1,5 +1,5 @@
 // Parent of the isolated chart iframe. No credential or account ID crosses the port.
-import {bindDrawingPort} from './drawing-port.mjs';
+import {bindDrawingPort,createDrawingPortClient} from './drawing-port.mjs';
 import {createDrawingStore} from './drawing-store.mjs';
 export function prepareDrawingFrame({frame,client,owner,isCurrent,windowObject=window,nonce=crypto.randomUUID()}){
  if(!frame||!owner||typeof isCurrent!=='function')throw Error('Invalid drawing frame');
@@ -24,4 +24,20 @@ export function prepareDrawingFrame({frame,client,owner,isCurrent,windowObject=w
  windowObject.addEventListener('message',receive);
  function dispose(){if(disposed)return;disposed=true;windowObject.removeEventListener('message',receive);binding?.close();channel?.port1.close();}
  return {url:url.href,dispose};
+}
+
+export function connectDrawingFrame({windowObject=window,timeoutMs=10000}={}){
+ const nonce=new URLSearchParams(windowObject.location.hash.slice(1)).get('drawing');
+ if(!nonce||windowObject.parent===windowObject)return Promise.reject(Error('Cloud drawing connection unavailable'));
+ const origin=windowObject.location.origin;
+ return new Promise((resolve,reject)=>{
+  const cleanup=()=>{clearTimeout(timer);windowObject.removeEventListener('message',receive);};
+  const timer=setTimeout(()=>{cleanup();reject(Error('Cloud drawing connection timed out'));},timeoutMs);
+  function receive(e){
+   if(e.source!==windowObject.parent||e.origin!==origin||e.data?.type!=='psp-drawing-connect'||e.data?.nonce!==nonce||e.ports?.length!==1)return;
+   cleanup();resolve(createDrawingPortClient(e.ports[0]));
+  }
+  windowObject.addEventListener('message',receive);
+  windowObject.parent.postMessage({type:'psp-drawing-ready',nonce},origin);
+ });
 }
