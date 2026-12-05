@@ -149,7 +149,7 @@ function applyTick(previous,tick,resolution){
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
-  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:true},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},rightPriceScale:{borderColor:'#e0e3eb'},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#e0e3eb',rightOffset:8,barSpacing:8}});
+  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:false},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},rightPriceScale:{borderColor:'#e0e3eb'},timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#e0e3eb',rightOffset:8,barSpacing:8}});
   const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
@@ -314,20 +314,30 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
 function createDrawingSession(){
- const books=new Map();let key=null,kind=null,points=[];
- function open(symbol,resolution){key=JSON.stringify([symbol,resolution]);kind=null;points=[];}
- function select(next){if(!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];}
+ const books=new Map();let key=null,kind=null,points=[],cloud=null,ready=true,awaitingCloud=false,sequence=0,id=0;
+ function open(symbol,resolution){
+  const request=++sequence;key=JSON.stringify([symbol,resolution]);kind=null;points=[];
+  if(!cloud){ready=!awaitingCloud;return;}
+  ready=false;books.set(key,[]);
+  void cloud.open(symbol,resolution).then(rows=>{if(request!==sequence)return;books.set(key,rows);ready=true;}).catch(()=>{});
+ }
+ function setCloud(value){cloud=value;awaitingCloud=false;if(key){const [s,r]=JSON.parse(key);open(s,r);}}
+ function suspend(){awaitingCloud=true;ready=false;cancel();}
+ function select(next){if(!ready||!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];}
  function cancel(){kind=null;points=[];}
  function rows(){return (books.get(key)||[]).map(r=>({...r,points:r.points.map(p=>({...p}))}));}
+ function save(){if(cloud)void cloud.replace(rows()).catch(()=>{});}
  function add(point){
-  if(!kind||key===null||!Number.isSafeInteger(point.time)||point.time<=0||!Number.isFinite(point.price)||point.price<=0)return false;
+  if(!ready||!kind||key===null||!Number.isSafeInteger(point.time)||point.time<=0||!Number.isFinite(point.price)||point.price<=0)return false;
   points.push({time:point.time,price:point.price});
   if(points.length<(kind==='horizontal'?1:2))return false;
   const list=rows();if(list.length>=200){cancel();return false;}
-  list.push({kind,points});books.set(key,list);cancel();return true;
+  list.push({id:globalThis.crypto?.randomUUID?.()||('draw-'+Date.now()+'-'+(++id)),kind,points,color:'#2962ff'});books.set(key,list);cancel();save();return true;
  }
- function undo(){if(key!==null)books.set(key,rows().slice(0,-1));cancel();}
- return {open,select,cancel,rows,add,undo,selected:()=>kind};
+ function undo(){if(ready&&key!==null){books.set(key,rows().slice(0,-1));save();}cancel();}
+ function retry(){return cloud?.retry();}
+ function close(){cloud?.close();}
+ return {open,select,cancel,rows,add,undo,setCloud,suspend,retry,close,selected:()=>kind};
 }
 function mountSessionDrawings(root,chart,session){
  const canvas=document.createElement('canvas');canvas.setAttribute('aria-hidden','true');
@@ -364,6 +374,22 @@ function mountSessionDrawings(root,chart,session){
 const chart=createPineChart(document.getElementById('chart'));
 const drawingSession=createDrawingSession();
 const drawingUI=mountSessionDrawings(document.getElementById('chart'),chart,drawingSession);
+// Cloud mode is only requested by an explicitly enabled authenticated dashboard.
+let cloudRequested=new URLSearchParams(location.hash.slice(1)).has('drawing');
+const drawingNote=document.querySelector('.drawing-note');
+if(cloudRequested){
+ const connect=async()=>{
+  drawingSession.suspend();drawingNote.textContent='Connecting drawings';
+  try{
+   const {connectDrawingFrame,createCloudDrawingSession}=window.PSPCloudDrawings||{};
+   if(typeof connectDrawingFrame!=='function')throw Error('Drawing client unavailable');
+   const client=await connectDrawingFrame();
+   drawingSession.setCloud(createCloudDrawingSession({client,onStatus:value=>{drawingNote.textContent=value;document.getElementById('draw-retry').hidden=value!=='Unsaved drawings';}}));
+  }catch(e){drawingNote.textContent='Drawing connection failed';console.warn('Drawing connection:',String(e?.message||e));}
+ };
+ void connect();
+}
+document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawingSession.retry()?.catch(()=>{});});
 const feed=createBiquoteFeed({signalR:window.signalR});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
@@ -377,7 +403,7 @@ document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
 async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
-window.addEventListener('pagehide',()=>{drawingUI.dispose();controller.dispose();chart.dispose();},{once:true});
+window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();
