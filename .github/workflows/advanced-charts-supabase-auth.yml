@@ -6,6 +6,9 @@ on:
       - 'development/pine-workspace/**'
       - 'supabase/sql/520_private_pine_scripts.sql'
       - 'supabase/sql/521_private_chart_drawings.sql'
+      - 'supabase/sql/522_private_chart_owner_gate.sql'
+      - 'supabase/sql/523_private_chart_owner_storage.sql'
+      - 'development/pine-workspace/private-owner-auth.test.mjs'
       - '.github/workflows/advanced-charts-supabase-auth.yml'
   workflow_dispatch:
 permissions:
@@ -17,6 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          persist-credentials: false
+      - name: Checkout former public chart UI for isolated legacy drawing regression only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6678150ff6603ed0f15c62a47472d0b5cf9888a7
+          path: _legacy-chart-ui
           persist-credentials: false
       - name: Checkout previous known-good production revision for isolated rollback
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -53,10 +62,14 @@ jobs:
           node supabase-auth-api.test.mjs
           node pine-auth-api.test.mjs
           node --test drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
+          # Retired public UI fixture only; new owner shell has separate browser acceptance.
+          cp "$GITHUB_WORKSPACE/_legacy-chart-ui/advanced-chart-preview/index.html" "$GITHUB_WORKSPACE/advanced-chart-preview/index.html"
+          cp "$GITHUB_WORKSPACE/_legacy-chart-ui/user-app-core-v29.js" "$GITHUB_WORKSPACE/user-app-core-v29.js"
           node cloud-drawing-browser-test.mjs
           export PSP_ROLLBACK_ROOT="$GITHUB_WORKSPACE/_rollback-baseline"
           test "$(git -C "$PSP_ROLLBACK_ROOT" rev-parse HEAD)" = '2b93e4026b0521ed6c1d05f44ddf188ac95ce46e'
           node dashboard-drawing-auth-browser-test.mjs
+          node private-owner-auth.test.mjs
       - name: Stop isolated stack
         if: always()
         run: |

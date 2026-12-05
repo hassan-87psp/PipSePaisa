@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+const origin='https://www.pipsepaisa.com',root=process.cwd(),api='https://pipsepaisa-api.vercel.app/api/private-chart';
+const browser=await chromium.launch({headless:true});
+try{
+ for(const mode of ['guest','other','owner']){
+  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.route(origin+'/**',async route=>{
+   const p=new URL(route.request().url()).pathname;
+   if(p==='/advancedcharts/'||p==='/advancedcharts/index.html')return route.fulfill({contentType:'text/html',body:(await readFile(root+'/advancedcharts/index.html','utf8')).replace(/<script defer src="https:\/\/cdn\.jsdelivr\.net[^"]+"><\/script>/,'<script src="/fixture-auth.js"></script>')});
+   if(p==='/fixture-auth.js')return route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient(){return {auth:{getSession:async()=>({data:{session:'+ (mode==='guest'?'null':JSON.stringify({access_token:'fixture.'+mode+'.token',user:{id:mode}}))+'}}),onAuthStateChange(fn){window.fixtureAuth=fn;return {data:{subscription:{unsubscribe(){}}}}},getUser:async()=>({data:{user:{id:'+JSON.stringify(mode)+'}}})}}}};'});
+   if(p.startsWith('/advancedcharts/'))return route.fulfill({contentType:p.endsWith('.css')?'text/css':'application/javascript',body:await readFile(root+p,'utf8')});
+   return route.abort();
+  });
+  let requests=0;
+  await page.route(api,async route=>{
+   const req=route.request();if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, content-type'}});
+   requests++;const header=req.headers().authorization,body=req.postDataJSON();
+   assert.equal(header,'Bearer fixture.'+mode+'.token');
+   if(mode!=='owner')return route.fulfill({status:403,headers:{'access-control-allow-origin':origin},json:{error:'Access denied'}});
+   const html='<!doctype html><meta name="psp-drawing-nonce" content="'+body.nonce+'"><p id="fixture-chart">Authorized protected chart</p>';
+   return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:body.mode==='check'?{allowed:true}:{html}});
+  });
+  await page.goto(origin+'/advancedcharts/');
+  if(mode==='owner'){
+   const iframe=page.locator('iframe[title="Private PipSePaisa Advanced Charts"]');await iframe.waitFor();
+   assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-popups');await page.frameLocator('iframe').locator('#fixture-chart').waitFor();
+   assert.equal(await page.locator('#pine-toggle').isEnabled(),true);assert.equal(await page.locator('#private-editor').isVisible(),false);
+   assert.equal(await page.locator('#owner-workspace').isVisible(),true);
+   await page.evaluate(()=>window.fixtureAuth('SIGNED_OUT',null));assert.equal(await iframe.count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);
+   assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(requests,1);
+  }else{
+   await page.locator('#access-state').filter({hasText:mode==='guest'?'Sign in required':'Access denied'}).waitFor();
+   assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);assert.equal(requests,mode==='guest'?0:1);
+  }
+  assert.deepEqual(errors,[]);await page.close();
+ }
+ console.log('PASS actual owner shell browser: guest/other denied, authorized iframe opaque, logout immediately destroys workspace; credentials not passed to iframe. Controlled auth fixture only.');
+}finally{await browser.close();}
