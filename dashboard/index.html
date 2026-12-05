@@ -1782,7 +1782,13 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
               <div>Loading economic events...</div>
             </div>
           </div>
-          <div style="font-size:10px;color:var(--text-muted);margin-top:10px;text-align:right;">Calendar source: <a href="https://www.financecalendar.com" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">Finance Calendar</a> · Selected U.S. actuals: <a href="https://www.bls.gov/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">BLS</a></div>
+          <div class="psp-calendar-attribution" style="display:flex;align-items:baseline;justify-content:flex-end;flex-wrap:wrap;gap:4px;font-size:10px;color:var(--text-muted);margin-top:8px;text-align:right;">
+            <a href="https://www.financecalendar.com" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">Finance Calendar</a>
+            <details style="display:inline-block;max-width:100%;text-align:right">
+              <summary style="cursor:pointer;white-space:nowrap" aria-label="Show calendar data sources">Source details</summary>
+              <div style="padding:5px 0;line-height:1.6">Calendar source: <a href="https://www.financecalendar.com" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">Finance Calendar</a> · Selected U.S. actuals: <a href="https://www.bls.gov/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">BLS</a></div>
+            </details>
+          </div>
         </div>
         
         <div class="card" style="margin-top: 14px;">
