@@ -1,4 +1,6 @@
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
+import '../../advanced-chart-preview/chart-core.js';
+const {normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds}=globalThis.PSPChartCore;
 import {createChart,CandlestickSeries,LineSeries,createSeriesMarkers} from 'lightweight-charts';
 import {mountPineTables} from './pine-table-overlay.mjs';
 import {createGraphicsOverlay} from './pine-graphics-overlay.mjs';
@@ -9,24 +11,17 @@ export function createPineChart(root){
   const active=new Set(),graphics=createGraphicsOverlay(root,chart,candleSeries),markers=createSeriesMarkers(candleSeries,[]);
   function syncMarkers(){markers.setMarkers([...active].flatMap(layer=>layer.markers).sort((a,b)=>a.time-b.time));}
   let disposed=false;
-  function normalize(row){
-    const time=Math.floor(row.openTime/1000);
-    const {open,high,low,close}=row;
-    if(!Number.isSafeInteger(time)||![open,high,low,close].every(Number.isFinite)||high<Math.max(open,close,low)||low>Math.min(open,close))throw new Error('Invalid OHLC candle');
-    return {time,open,high,low,close};
-  }
   let lastTime=-Infinity,baseCandles=[];
   function colored(row){let color;for(const layer of active){const c=layer.colors.get(row.time);if(c)color=c;}return color?{...row,color,borderColor:color,wickColor:color}:row;}
   function syncCandleColors(){candleSeries.setData(baseCandles.map(colored));}
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
-    const values=rows.map(normalize);
-    if(values.some((v,i)=>i>0&&v.time<=values[i-1].time))throw new Error('Candles must be chronological');
+    const values=normalizeChartCandles(rows);
     baseCandles=values;syncCandleColors();lastTime=values.at(-1)?.time??-Infinity;chart.timeScale().fitContent();
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
-    const value=normalize(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
+    const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
     if(value.time===lastTime)baseCandles[baseCandles.length-1]=value;else baseCandles.push(value);candleSeries.update(colored(value));lastTime=value.time;
   }
   function add(id,plots,settings={}){
@@ -52,8 +47,8 @@ export function createPineChart(root){
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);if(layer.graphicsLayer)graphics.remove(layer.graphicsLayer);layer.unmountTables?.();syncMarkers();if(layer.colors.size)syncCandleColors();}
   function dispose(){if(disposed)return;disposed=true;for(const layer of active)layer.unmountTables?.();active.clear();graphics.dispose();markers.detach();chart.remove();}
-  function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
+  function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
-  function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
+  function paneBounds(){return chartPaneBounds(root,chart);}
   return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,layerCount:()=>active.size};
 }

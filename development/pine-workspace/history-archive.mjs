@@ -1,9 +1,9 @@
 // Private host-side archive. Only direct Biquote REST data may populate it.
 // Not an archive download endpoint. No client candles, account IDs, or private scripts stored.
 import {DatabaseSync} from 'node:sqlite';
-const caps=Object.freeze({'1':300,'5':288,'15':192,'30':192,'60':168,'240':180,D:500});
-const intervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h',D:'1d'});
-const widths={'1':60000,'5':300000,'15':900000,'30':1800000,'60':3600000,'240':14400000,D:86400000};
+import '../../advanced-chart-preview/biquote-core.js';
+const {intervals,historyCaps,bar}=globalThis.PSPBiquoteCore;
+const caps=Object.freeze(Object.fromEntries(Object.entries(intervals).map(([tf,interval])=>[tf,historyCaps[interval]])));
 export function createHistoryArchive({filename,approved=false,retention=12000,symbols=['XAUUSD','EURUSD','GBPUSD','USDJPY','XAGUSD','BTCUSD'],fetcher=fetch,now=Date.now}){
  if(!approved)throw Error('Historical retention permission required');
  if(!Number.isInteger(retention)||retention<1||retention>12000||!Array.isArray(symbols)||!symbols.length||symbols.length>12||symbols.some(s=>!/^[A-Z0-9._-]{1,32}$/.test(s)))throw Error('Invalid archive configuration');
@@ -15,9 +15,11 @@ export function createHistoryArchive({filename,approved=false,retention=12000,sy
  function key(symbol,tf){if(closed||!allowed.has(symbol)||!Object.hasOwn(caps,tf))throw Error('Archive context unavailable');return symbol+'/'+tf;}
  function normalize(row,tf,clock){
   if(!row||typeof row.isOpen!=='boolean'||typeof row.openTime!=='string')throw Error('Invalid provider candle');
-  const openTime=Date.parse(row.openTime),closeTime=openTime+widths[tf]-1,{open,high,low,close,tickVolume:volume}=row;
-  if(!Number.isSafeInteger(openTime)||openTime<0||openTime>clock||![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close)||high<Math.max(open,close)||volume<0||(!row.isOpen&&closeTime>=clock))throw Error('Invalid provider candle');
-  return {openTime,closeTime,open,high,low,close,volume,isOpen:row.isOpen};
+  // Archive deliberately remains stricter than display history: no partial or future writes.
+  if(!Number.isFinite(row.tickVolume))throw Error('Invalid provider candle');
+  const value=bar(row,intervals[tf]);
+  if(value.openTime<0||value.openTime>clock||(!value.isOpen&&value.closeTime>=clock))throw Error('Invalid provider candle');
+  return value;
  }
  async function synchronize(symbol,tf){
   const k=key(symbol,tf);if(pending.has(k))return pending.get(k);

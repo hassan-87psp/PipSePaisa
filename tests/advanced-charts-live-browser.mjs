@@ -54,7 +54,7 @@ const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<iframe title="Advanced" sandbox="allow-scripts" src="/advanced-chart-preview/" style="width:100%;height:700px"></iframe>');}
-  if(['/advanced-chart-preview/','/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js'].includes(path)){
+  if(['/advanced-chart-preview/','/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js','/advanced-chart-preview/chart-core.js'].includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':'text/html');
    return res.end(await readFile(path.endsWith('.js')?path.slice(1):'advanced-chart-preview/index.html'));
   }res.statusCode=404;res.end();

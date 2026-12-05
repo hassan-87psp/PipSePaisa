@@ -63,6 +63,7 @@ function historyHasGap(rows,resolution,quoteTime){
  return !last||bucket-last.openTime>width;
 }
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
+const {normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds,drawChartGeometry}=globalThis.PSPChartCore;
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
@@ -70,22 +71,15 @@ function createPineChart(root){
   const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
-  function normalize(row){
-    const time=Math.floor(row.openTime/1000);
-    const {open,high,low,close}=row;
-    if(!Number.isSafeInteger(time)||![open,high,low,close].every(Number.isFinite)||high<Math.max(open,close,low)||low>Math.min(open,close))throw new Error('Invalid OHLC candle');
-    return {time,open,high,low,close};
-  }
   let lastTime=-Infinity;
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
-    const values=rows.map(normalize);
-    if(values.some((v,i)=>i>0&&v.time<=values[i-1].time))throw new Error('Candles must be chronological');
+    const values=normalizeChartCandles(rows);
     const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
-    const value=normalize(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
+    const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
     candleSeries.update(value);lastTime=value.time;
   }
   function add(id,plots){
@@ -101,9 +95,9 @@ function createPineChart(root){
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
   function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
-  function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
+  function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=e=>{const rect=root.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;const bounds=paneBounds();if(x<0||y<0||x>=bounds.width||y>=bounds.height)return;const scale=chart.timeScale(),logical=scale.coordinateToLogical(x);if(!Number.isFinite(logical))return;const i=Math.round(logical),nearest=candleSeries.dataByIndex(i,-1)||candleSeries.dataByIndex(i,1);const time=nearest?.time,price=candleSeries.coordinateToPrice(y);if(Number.isSafeInteger(time)&&Number.isFinite(price)&&price>0)fn({time,price});};root.addEventListener('click',cb,true);return ()=>root.removeEventListener('click',cb,true);}
-  function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
+  function paneBounds(){return chartPaneBounds(root,chart);}
   function zoom(factor){
     if(disposed||lastTime===-Infinity||!Number.isFinite(factor)||factor<=0)return;
     const scale=chart.timeScale(),range=scale.getVisibleLogicalRange();
@@ -290,15 +284,7 @@ function mountSessionDrawings(root,chart,session){
    const w=Math.round(width*ratio),h=Math.round(height*ratio);
    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;canvas.style.width=width+'px';canvas.style.height=height+'px';}
    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';
-   function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
-   for(const row of session.rows()){
-    ctx.strokeStyle=row.color;ctx.fillStyle=row.color;
-    const [a,b]=row.points.map(p=>chart.project(p));if(!a||(!b&&row.kind!=='horizontal'))continue;
-    if(row.kind==='horizontal')line(0,a.y,width,a.y);
-    else if(row.kind==='trendline')line(a.x,a.y,b.x,b.y);
-    else if(row.kind==='rectangle'){ctx.globalAlpha=.12;ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.globalAlpha=1;ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);}
-    else if(row.kind==='fibonacci'){for(const n of [0,.236,.382,.5,.618,.786,1]){const p=row.points[0],q=chart.project({time:p.time,price:p.price+(row.points[1].price-p.price)*n});if(q){line(Math.min(a.x,b.x),q.y,Math.max(a.x,b.x),q.y);ctx.font='11px sans-serif';ctx.fillText(n.toFixed(3),Math.min(a.x,b.x)+4,q.y-3);}}}
-   }
+   drawChartGeometry(ctx,session.rows(),chart.project,width,.12);
   }
   frame=requestAnimationFrame(render);
  }

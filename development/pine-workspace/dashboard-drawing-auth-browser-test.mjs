@@ -39,7 +39,7 @@ const server=createServer(async(req,res)=>{
  if(path==='/supabase.js'){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('node_modules/@supabase/supabase-js/dist/umd/supabase.js'));}
  if(path==='/shell.js'){res.setHeader('Content-Type','application/javascript');return res.end(releaseRoot===currentRoot?currentShell:previousShell);}
  if(path==='/advanced-chart-preview/'){res.setHeader('Content-Type','text/html');return res.end(await readFile(resolve(releaseRoot,'advanced-chart-preview/index.html')));}
- if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile(resolve(releaseRoot,path.slice(1))));}
+ if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js','/advanced-chart-preview/chart-core.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile(resolve(releaseRoot,path.slice(1))));}
  if(/^\/development\/pine-workspace\/[a-z-]+\.mjs$/.test(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile(resolve(releaseRoot,path.slice(1))));}
  res.statusCode=404;res.end();
  }catch(e){console.log('Fixture request error:',e.message);res.statusCode=500;res.end();}

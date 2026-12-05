@@ -28,3 +28,8 @@ test('429 cooldown is honored across contexts and no fabricated candles appear',
  const db=createHistoryArchive({filename:':memory:',approved:true,symbols:['BTCUSD'],now:()=>clock,fetcher:async()=>{calls++;return new Response('{}',{status:429,headers:{'Retry-After':'60'}});}});
  try{await assert.rejects(db.synchronize('BTCUSD','1'),/cooldown/);await assert.rejects(db.synchronize('BTCUSD','5'),/cooldown/);assert.equal(calls,1);assert.equal(db.coverage('BTCUSD','1').available,0);clock+=60000;await assert.rejects(db.synchronize('BTCUSD','5'),/cooldown/);assert.equal(calls,2);}finally{db.close();}
 });
+
+test('archive rejects timezone-less provider timestamps without storing records',async()=>{
+ const db=createHistoryArchive({filename:':memory:',approved:true,symbols:['BTCUSD'],now:()=>start+10*step,fetcher:async()=>Response.json({symbol:'BTCUSD',interval:'1m',bars:[{...row(0),openTime:'2026-01-01T00:00:00'}]})});
+ try{await assert.rejects(db.synchronize('BTCUSD','1'),/Invalid provider candle/);assert.equal(db.coverage('BTCUSD','1').available,0);}finally{db.close();}
+});
