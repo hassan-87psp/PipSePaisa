@@ -2,44 +2,10 @@
 const status=document.getElementById('status'),error=document.getElementById('error'),price=document.getElementById('price'),symbol=document.getElementById('symbol'),resolution=document.getElementById('resolution');
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
-const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick}=globalThis.PSPBiquoteCore;
+const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest}=globalThis.PSPBiquoteCore;
 const base='https://biquote.io';
-function retryDelayMs(header,status,now){
- const fallback=status===429?60000:10000;
- if(header==null||String(header).trim()==='')return fallback;
- const raw=String(header).trim();
- const delay=/^\d+(?:\.\d+)?$/.test(raw)?Number(raw)*1000:Date.parse(raw)-now;
- return Number.isFinite(delay)?Math.max(1000,delay):fallback;
-}
-function restError(status,retryAt,message){
- const e=new Error(message||'Biquote request failed: '+status);e.status=status;e.retryAt=retryAt;return e;
-}
 function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
- let blockedUntil=0,blockedStatus=0;
- async function json(path,signal){
-  if(signal?.aborted)throw new Error('Cancelled');
-  if(clock()<blockedUntil)throw restError(blockedStatus,blockedUntil,'Provider REST cooldown');
-  const deadline=AbortSignal.timeout(10000);
-  const res=await fetcher(base+path,{signal:signal?AbortSignal.any([signal,deadline]):deadline,credentials:'omit',cache:'no-store',redirect:'error'});
-  if(!res.ok){
-   if(res.status===429||res.status===503){blockedStatus=res.status;blockedUntil=Math.max(blockedUntil,clock()+retryDelayMs(res.headers?.get('Retry-After'),res.status,clock()));throw restError(res.status,blockedUntil);}
-   throw restError(res.status,0);
-  }
-  return res.json();
- }
- async function latest(symbol,signal){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
- async function active(signal){
-  const rows=await json('/api/active',signal);
-  if(!Array.isArray(rows))throw new Error('Invalid symbol catalogue');
-  return rows.filter(x=>typeof x.name==='string'&&/^[A-Z0-9._-]{1,32}$/.test(x.name)).map(x=>({symbol:x.name,description:String(x.description||x.name),type:String(x.type||'')}));
- }
- async function candles(symbol,resolution,count=500,signal){
-  symbolName(symbol);const interval=timeframe(resolution);
-  if(!Number.isInteger(count)||count<1||count>1000)throw new Error('Invalid candle count');
-  const data=await json('/api/'+encodeURIComponent(symbol)+'/ohlc?'+new URLSearchParams({interval,limit:String(Math.min(count,historyCaps[interval]))}),signal);
-  if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
-  return normalizeHistory(data.bars,interval,Date.now());
- }
+ const rest=createBiquoteRest({fetcher,clock});
  async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
   const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).build();
@@ -65,7 +31,7 @@ function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
   }catch(e){await stop();throw e;}
   return stop;
  }
- return {active,candles,subscribe,latest,restBlockedUntil:()=>blockedUntil};
+ return {...rest,subscribe};
 }
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){

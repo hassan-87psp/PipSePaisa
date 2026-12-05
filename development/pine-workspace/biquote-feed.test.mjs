@@ -41,3 +41,25 @@ test('shared history normalization uses closed duplicate precedence and accepts 
  const feed=createBiquoteFeed({fetcher:async()=>Response.json({symbol:'XAUUSD',interval:'1m',bars:[raw,{...raw,isOpen:false,tickVolume:undefined,volume:9}]})});
  const bars=await feed.candles('XAUUSD','1');assert.equal(bars.length,1);assert.equal(bars[0].isOpen,false);assert.equal(bars[0].volume,9);
 });
+
+test('prototype shares provider REST cooldown across latest, catalogue and history without credentials',async()=>{
+ let now=Date.parse('2026-12-04T12:00:00Z'),calls=0;
+ const feed=createBiquoteFeed({clock:()=>now,fetcher:async(u,o)=>{
+  calls++;assert.equal(o.credentials,'omit');assert.equal(o.redirect,'error');assert.equal(o.cache,'no-store');assert.ok(o.signal);
+  if(calls===1)return new Response('',{status:429,headers:{'Retry-After':'3'}});
+  return Response.json([{name:'XAUUSD',description:'Gold',type:'metal'}]);
+ }});
+ await assert.rejects(feed.latest('XAUUSD'),e=>e.status===429&&e.retryAt===now+3000);
+ await assert.rejects(feed.candles('XAUUSD','1'),e=>e.status===429);
+ now+=2999;await assert.rejects(feed.active(),e=>e.status===429);assert.equal(calls,1);
+ now++;assert.equal((await feed.active())[0].symbol,'XAUUSD');assert.equal(calls,2);
+});
+test('cancelled REST requests never reach provider and cooldown is isolated per feed',async()=>{
+ let calls=0;
+ const fetcher=async()=>{calls++;return Response.json([{name:'XAUUSD'}]);};
+ const feed=createBiquoteFeed({fetcher}),controller=new AbortController();controller.abort();
+ await assert.rejects(feed.active(controller.signal),/Cancelled/);assert.equal(calls,0);
+ const blocked=createBiquoteFeed({fetcher:async()=>new Response('',{status:503})});
+ await assert.rejects(blocked.active(),e=>e.status===503);
+ assert.equal((await feed.active())[0].symbol,'XAUUSD');assert.equal(calls,1);
+});

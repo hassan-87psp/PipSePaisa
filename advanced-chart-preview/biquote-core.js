@@ -1,4 +1,4 @@
-/* Shared pure Biquote protocol. Classic script for opaque-origin sandbox; side-effect import for internal ESM. No I/O, credentials or user state. */
+/* Shared Biquote protocol and read-only REST transport. Classic script for opaque-origin sandbox; side-effect import for internal ESM. No credentials or user state. */
 (()=>{'use strict';
 const intervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'});
 const durations={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000};
@@ -51,5 +51,45 @@ function applyTick(previous,tick,resolution){
 }
 
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick}),configurable:false,writable:false});
+function retryDelayMs(header,status,now){
+ const fallback=status===429?60000:10000;
+ if(header==null||String(header).trim()==='')return fallback;
+ const raw=String(header).trim();
+ const delay=/^\d+(?:\.\d+)?$/.test(raw)?Number(raw)*1000:Date.parse(raw)-now;
+ return Number.isFinite(delay)?Math.max(1000,delay):fallback;
+}
+function restError(status,retryAt,message){
+ const e=new Error(message||'Biquote request failed: '+status);e.status=status;e.retryAt=retryAt;return e;
+}
+function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
+ const base='https://biquote.io';
+ let blockedUntil=0,blockedStatus=0;
+ async function json(path,signal){
+  if(signal?.aborted)throw new Error('Cancelled');
+  if(clock()<blockedUntil)throw restError(blockedStatus,blockedUntil,'Provider REST cooldown');
+  const deadline=AbortSignal.timeout(10000);
+  const res=await fetcher(base+path,{signal:signal?AbortSignal.any([signal,deadline]):deadline,credentials:'omit',cache:'no-store',redirect:'error'});
+  if(!res.ok){
+   if(res.status===429||res.status===503){blockedStatus=res.status;blockedUntil=Math.max(blockedUntil,clock()+retryDelayMs(res.headers?.get('Retry-After'),res.status,clock()));throw restError(res.status,blockedUntil);}
+   throw restError(res.status,0);
+  }
+  return res.json();
+ }
+ async function latest(symbol,signal){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
+ async function active(signal){
+  const rows=await json('/api/active',signal);
+  if(!Array.isArray(rows))throw new Error('Invalid symbol catalogue');
+  return rows.filter(x=>typeof x.name==='string'&&/^[A-Z0-9._-]{1,32}$/.test(x.name)).map(x=>({symbol:x.name,description:String(x.description||x.name),type:String(x.type||'')}));
+ }
+ async function candles(symbol,resolution,count=500,signal){
+  symbolName(symbol);const interval=timeframe(resolution);
+  if(!Number.isInteger(count)||count<1||count>1000)throw new Error('Invalid candle count');
+  const data=await json('/api/'+encodeURIComponent(symbol)+'/ohlc?'+new URLSearchParams({interval,limit:String(Math.min(count,historyCaps[interval]))}),signal);
+  if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
+  return normalizeHistory(data.bars,interval,Date.now());
+ }
+ return {active,candles,latest,restBlockedUntil:()=>blockedUntil};
+}
+
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest}),configurable:false,writable:false});
 })();
