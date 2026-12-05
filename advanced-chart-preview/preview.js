@@ -2,37 +2,9 @@
 const status=document.getElementById('status'),error=document.getElementById('error'),price=document.getElementById('price'),symbol=document.getElementById('symbol'),resolution=document.getElementById('resolution');
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
-const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
+const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
 function createBiquoteFeed(options={}){return globalThis.PSPProviderSelection.createExistingBiquoteRouter(options);}
 // Merge rather than resetting the locally observed chart when REST history lags.
-function reconcileHistory(previous,incoming,resolution){
- const byTime=new Map(previous.map(c=>[c.openTime,c]));
- for(const row of incoming){
-  const local=byTime.get(row.openTime);
-  if(local?.providerClosed)continue;
-  if(!local||!row.isOpen){byTime.set(row.openTime,local&&!row.isOpen&&!local.isOpen&&['open','high','low','close'].some(k=>local[k]!==row[k])?{...row,correctionProvenance:'provider-history-revision'}:row);continue;}
-  if(!local.isOpen){continue;}
-  if(local.partial){
-   byTime.set(row.openTime,{...row,high:Math.max(row.high,local.high),low:Math.min(row.low,local.low),close:local.close,volume:row.volume,localObservationCount:local.localObservationCount??0,partial:true,priceBasis:'unknown',volumeType:row.volumeType,tickVolume:row.tickVolume,actualVolume:row.actualVolume,aggregationProvenance:'provider-bar-with-local-midpoint-updates'});
-  }else{byTime.set(row.openTime,row);}
- }
- return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
-}
-// Apply completed provider bars without erasing newer live ticks or fabricating missing windows.
-function reconcileClosedCandle(previous,row,resolution){
- const width=durations[timeframe(resolution)];
- if(!row.providerClosed||row.isOpen||row.closeTime!==row.openTime+width-1)return previous;
- const byTime=new Map(previous.map(c=>[c.openTime,c]));
- const prior=byTime.get(row.openTime);byTime.set(row.openTime,prior&&!prior.isOpen&&['open','high','low','close'].some(k=>prior[k]!==row[k])?{...row,correctionProvenance:'provider-closed-candle-revision'}:row);
- return [...byTime.values()].sort((a,b)=>a.openTime-b.openTime).slice(-historyCaps[timeframe(resolution)]);
-}
-function historyHasGap(rows,resolution,quoteTime){
- if(!rows.length)return false;
- const width=durations[timeframe(resolution)],bucket=Math.floor(quoteTime/width)*width;
- const provider=rows.filter(c=>!c.partial);
- const last=provider.at(-1);
- return !last||bucket-last.openTime>width;
-}
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
 const {normalizeChartCandle,normalizeChartCandles,createFrameScheduler,projectChartPoint,chartPaneBounds,drawChartGeometry}=globalThis.PSPChartCore;
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
@@ -108,7 +80,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
   const merged=reconcileClosedCandle(s.rows,row,s.resolution);
   if(merged===s.rows)return;
-  chart.setCandles(merged);s.rows=s.engine.replace(merged);s.gapBucket=null;
+  chart.setCandles(merged);s.rows=s.engine.replace(merged,{preserveOrder:true});s.gapBucket=null;
   s.historyGap=Number.isFinite(s.lastTick)&&s.engine.gap(s.lastTick);
   historyStatus(s,s.historyGap?'gap':'available');
  }
@@ -123,7 +95,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
    s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
-   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=s.engine.replace(merged);s.ready=true;s.gapBucket=null;
+   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=s.engine.replace(merged,{preserveOrder:wasReady});s.ready=true;s.gapBucket=null;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&s.engine.gap(s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}

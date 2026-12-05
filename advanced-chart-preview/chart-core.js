@@ -36,7 +36,7 @@ function createFrameScheduler({set,update,request=globalThis.requestAnimationFra
  let rows=[],pending=new Map(),frame=null,epoch=0,disposed=false,replace=false,lastFrame=null;const durations=[],intervals=[];
  const counts={scheduled:0,completed:0,incremental:0,full:0,coalesced:0,peakPending:0,recoveries:0,errors:0};
  const remember=(a,x)=>{if(a.length>=256)a.shift();a.push(x);};
- function flush(){if(disposed)return;frame=null;const begin=mono();if(lastFrame!==null)remember(intervals,begin-lastFrame);lastFrame=begin;try{if(replace){set(rows);counts.full++;replace=false;}else for(const row of pending.values()){update(row);counts.incremental++;}pending.clear();counts.completed++;}catch(e){counts.errors++;pending.clear();replace=true;onError(e);}finally{remember(durations,mono()-begin);}}
+ function flush(){if(disposed)return;if(frame!==null)cancel?.(frame);frame=null;const begin=mono();if(lastFrame!==null)remember(intervals,begin-lastFrame);lastFrame=begin;try{if(replace){set(rows);counts.full++;replace=false;}else for(const row of pending.values()){update(row);counts.incremental++;}pending.clear();counts.completed++;}catch(e){counts.errors++;pending.clear();replace=true;onError(e);}finally{remember(durations,mono()-begin);}}
  function clear(){epoch++;if(frame!==null){cancel?.(frame);frame=null;}pending.clear();replace=false;}
  function arm(){if(disposed||frame!==null)return;counts.scheduled++;const token=epoch;if(!request){flush();return;}frame=request(()=>{if(!disposed&&token===epoch)flush();});}
  function reset(values){if(disposed)throw Error('Chart closed');clear();rows=values.slice(-limit);set(rows);counts.full++;}

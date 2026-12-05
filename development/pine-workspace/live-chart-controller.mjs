@@ -1,7 +1,7 @@
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
 import {applyTick,isFreshQuote} from './biquote-feed.mjs';
-const {createIncrementalEngine}=globalThis.PSPBiquoteCore;
+const {createIncrementalEngine,reconcileHistory}=globalThis.PSPBiquoteCore;
 export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
  let session=null,disposed=false;const listeners=new Set();
  function notify(s,kind){if(!current(s))return;for(const fn of listeners){try{fn({kind,symbol:s.symbol,resolution:s.resolution});}catch{}}}
@@ -23,19 +23,19 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  }
  async function refresh(s){
   if(!current(s))return;
-  s.loading=true;s.pending=[];s.overflow=false;
+  s.loading=true;
   status(s,'syncing');
   const started=now(),epoch=s.sourceEpoch;
   try{
    const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
    if(!current(s)||epoch!==s.sourceEpoch)return;
    if(!rows.length||s.overflow||s.source&&rows.some(r=>r.provider&&r.provider!==s.source))throw new Error('Incomplete history window');
-   s.source=rows[0].provider??s.source;s.rows=s.engine.replace(rows);s.lastTick=-Infinity;chart.setCandles(s.rows);
-   const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
+   s.source=rows[0].provider??s.source;const merged=reconcileHistory(s.rows,rows,s.resolution,1000);s.rows=s.engine.replace(merged,{preserveOrder:s.rows.length>0});chart.setCandles(s.rows);
+   const pending=s.pending.splice(0);
    s.pending=[];s.loading=false;
    status(s,'awaiting-tick');notify(s,'history');
    for(const q of pending)tick(s,q);
-  }catch(e){if(!current(s)||epoch!==s.sourceEpoch)return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
+  }catch(e){if(!current(s)||epoch!==s.sourceEpoch)return;s.loading=false;s.pending=[];s.overflow=false;status(s,'history-error');throw e;}
  }
  function transition(s,t){
   if(!current(s)||t.instrument!==s.symbol||t.resolution!==s.resolution||!t.rows?.length||t.rows.some(r=>r.provider!==t.provider||r.instrument!==t.providerInstrument)||s.source&&s.source!==t.previous)return false;
