@@ -30,7 +30,7 @@ jobs:
         working-directory: development/pine-workspace
         run: |
           node --check editor.mjs
-          node --test tick-engine.test.mjs provider-selection.test.mjs parallel-streaming.test.mjs provider-adapter.test.mjs provider-registry.test.mjs chart-core.test.mjs history-archive.test.mjs source-highlight.test.mjs daily-aggregation.test.mjs refresh-scheduler.test.mjs pine-dependencies.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs pine-input-schema.test.mjs pine-output.test.mjs prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
+          node --test archive-integration.test.mjs tick-engine.test.mjs provider-selection.test.mjs parallel-streaming.test.mjs provider-adapter.test.mjs provider-registry.test.mjs chart-core.test.mjs history-archive.test.mjs source-highlight.test.mjs daily-aggregation.test.mjs refresh-scheduler.test.mjs pine-dependencies.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs pine-input-schema.test.mjs pine-output.test.mjs prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
           node --expose-gc provider-performance.mjs
           node --check drawing-tools.mjs
           node graphics-compatibility-probe.mjs

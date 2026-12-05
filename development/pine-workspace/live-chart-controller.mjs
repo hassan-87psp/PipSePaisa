@@ -9,7 +9,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  function current(s){return !disposed&&session===s&&!s.abort.signal.aborted;}
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
  async function close(s){
-  if(!s)return;s.abort.abort();s.engine.dispose();clearInterval(s.watch);
+  if(!s)return;s.abort.abort();s.engine?.dispose();clearInterval(s.watch);
   if(s.stop)await s.stop().catch(()=>{});
  }
  function tick(s,q){
@@ -46,10 +46,11 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
-  const old=session;const s={symbol,resolution,engine:createIncrementalEngine({symbol,resolution,limit:1000}),source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
+  const historicalOnly=feed.historicalOnly?.(symbol,resolution)===true;const old=session;const s={symbol,resolution,engine:historicalOnly?null:createIncrementalEngine({symbol,resolution,limit:1000}),historicalOnly,source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],loading:true,overflow:false,lastTick:-Infinity,received:0,stop:null,watch:null};
   session=s;await close(old);
   if(!current(s))return;
   chart.setCandles([]);status(s,'connecting');
+  if(historicalOnly){try{const rows=await feed.candles(symbol,resolution,500,s.abort.signal);if(!current(s))return;if(!rows.length)throw Error('History unavailable');s.rows=rows;s.loading=false;chart.setCandles(rows);status(s,'snapshot');notify(s,'history');return;}catch(e){if(current(s))status(s,'history-error');throw e;}}
   try{
    let stop;
    try{
@@ -67,7 +68,8 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
    s.watch=setInterval(()=>{if(!s.loading&&(!s.received||now()-s.received>staleMs))status(s,'stale-or-market-closed');},1000);
   }catch(e){if(current(s)){status(s,'error');await close(s);throw e;}}
  }
+ async function older(count=500){const s=session;if(!s||!current(s)||!s.rows.length||typeof feed.older!=='function')throw Error('Older history unavailable');const epoch=s.sourceEpoch,first=s.rows[0].openTime;const result=await feed.older(s.symbol,s.resolution,first,count,s.abort.signal);if(!current(s)||epoch!==s.sourceEpoch)throw Error('History superseded');const rows=result.rows.filter(r=>r.openTime<first);if(!rows.length)return result;const merged=[...rows,...s.rows].slice(-1000);if(s.engine)s.rows=s.engine.replace(merged,{preserveOrder:true});else s.rows=merged;chart.setCandles(s.rows);notify(s,'history');return {...result,rows:rows.slice()};}
  function candles(){return session?.rows.map(c=>({...c}))||[];}
  async function dispose(){if(disposed)return;disposed=true;listeners.clear();const old=session;session=null;await close(old);}
- return {open,candles,subscribeData,dispose};
+ return {open,older,candles,subscribeData,dispose};
 }

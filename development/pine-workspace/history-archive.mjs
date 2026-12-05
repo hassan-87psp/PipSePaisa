@@ -120,7 +120,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
    if(!closed)progress.run(failState(e),at,null,cursor,retry,String(e.message).slice(0,160),changed?1:0,k);throw e;
   }
  }
- function drain(){while(!closed&&active<maxConcurrent&&queue.length){const job=queue.shift();active++;const ac=job.ac;controllers.add(ac);void execute(job.k,job.d,ac.signal,job.force).then(job.resolve,job.reject).finally(()=>{active--;controllers.delete(ac);pending.delete(job.k);drain();});}}
+ function drain(){while(!closed&&active<maxConcurrent&&queue.length){const job=queue.shift();active++;const ac=job.ac;controllers.add(ac);const finish=()=>{active--;controllers.delete(ac);pending.delete(job.k);drain();};void execute(job.k,job.d,ac.signal,job.force).then(v=>{finish();job.resolve(v);},e=>{finish();job.reject(e);});}}
  function synchronize(c,{signal,force=false}={}){
   const [k,d]=get(c);if(signal?.aborted)return Promise.reject(Error('History cancelled'));let job=pending.get(k);
   if(!job){if(pending.size>=maxPending)return Promise.reject(Error('Archive synchronization busy'));const ac=new AbortController();let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});job={k,d,ac,promise,resolve,reject,force};pending.set(k,job);queue.push(job);queue.sort((a,b)=>(priority.indexOf(a.d.providerSymbol)<0?999:priority.indexOf(a.d.providerSymbol))-(priority.indexOf(b.d.providerSymbol)<0?999:priority.indexOf(b.d.providerSymbol)));drain();}
