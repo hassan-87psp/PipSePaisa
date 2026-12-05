@@ -121,6 +121,37 @@ try{
   console.log('PASS isolated previous deployed release rollback and forward restore; exact private source and drawing records preserved on unchanged schema');
  }
 
+ // Fault injection affects only public provider traffic; real isolated Auth and storage remain online.
+ const savedDrawings=await page.evaluate(()=>window.fixtureRows());
+ const providerRoute='https://biquote.io/**',blockProvider=route=>route.abort();
+ await page.route(providerRoute,blockProvider);
+ try{
+  await remount(page);frame=page.frameLocator('iframe[title="Advanced Charts live market preview"]');
+  await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
+  await frame.locator('#symbol').selectOption('EURUSD');
+  await frame.locator('#resolution').selectOption('5');
+  await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
+  assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
+  assert.equal(await frame.locator('#resolution').inputValue(),'5');
+  assert.equal(await frame.locator('#status').filter({hasText:/^Live(?: · 1s)?$/}).count(),0);
+  await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+  await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+  assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
+  assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+ }finally{await page.unroute(providerRoute,blockProvider);}
+ await frame.locator('#retry').click();
+ await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});
+ assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
+ assert.equal(await frame.locator('#resolution').inputValue(),'5');
+ await frame.locator('#symbol').selectOption('XAUUSD');
+ await frame.locator('#resolution').selectOption('1');
+ frame=await ready(page);
+ await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
+ assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+ assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ console.log('PASS actual provider transport fault injection and recovery; chart selection, private source and cloud drawing records preserved');
  await page.getByRole('button',{name:'Original Live Charts'}).click();assert.equal(await page.locator('iframe').count(),0);assert.ok(await page.locator('#original').isVisible());
  await page.locator('[data-page="advancedcharts"]').click();frame=await ready(page);
  await page.evaluate(()=>window.fixtureLogout());assert.equal(await page.locator('iframe').count(),0);
