@@ -15,5 +15,10 @@ try{
  const controller=new AbortController();const running=broker.run('A',{source,candles},{signal:controller.signal});controller.abort();await assert.rejects(running,/cancelled/);
  assert.equal((await broker.run('B',{source,candles})).find(x=>x.title==='SMA').points.at(-1).value,123);
  assert.deepEqual(broker.stats(),{active:0,queued:0,accounts:0,closed:false});
- console.log('PASS real container broker: admission, account quotas, queued/active cancellation, invalid source and recovery');
+ const short=createIsolatedBroker({image:'psp-pine-fixture',timeoutMs:100});
+ try{await assert.rejects(short.run('A',{source,candles}),/timeout/);assert.equal(short.stats().active,0);assert.equal(short.stats().accounts,0);}finally{short.dispose();}
+ assert.equal((await broker.run('A',{source,candles})).find(x=>x.title==='SMA').points.at(-1).value,123);
+ const {execFileSync}=await import('node:child_process');
+ assert.equal(execFileSync('docker',['ps','-aq','--filter','label=psp.pine.isolated=true'],{encoding:'utf8'}).trim(),'');
+ console.log('PASS real container broker: admission, account quotas, queued/active cancellation, deadline cleanup, invalid source and recovery');
 }finally{broker.dispose();}

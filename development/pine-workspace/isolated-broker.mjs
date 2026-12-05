@@ -9,10 +9,17 @@ export function createIsolatedBroker({image,concurrency=2,maxQueue=8,perAccount=
  if(typeof image!=='string'||!/^psp-pine-[a-z0-9-]+(?::[a-zA-Z0-9._-]+)?$/.test(image))throw Error('Approved local runtime image required');
  if(![concurrency,maxQueue,perAccount,timeoutMs].every(Number.isInteger)||concurrency<1||concurrency>4||maxQueue<1||maxQueue>32||perAccount<1||perAccount>4||timeoutMs<100||timeoutMs>30000)throw Error('Invalid broker limits');
  let closed=false,active=0;const queue=[],accounts=new Map(),jobs=new Set();
- function cleanupContainer(name){return new Promise((resolve,reject)=>{
-  const p=spawnProcess('docker',['rm','-f',name],{stdio:'ignore'});
-  p.once('error',reject);p.once('close',code=>code===0||code===1?resolve():reject(Error('Runtime cleanup failed')));
+ function control(args){return new Promise((resolve,reject)=>{
+  let proc,done=false,timer;
+  const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);if(error)reject(error);else resolve(value);};
+  try{
+   proc=spawnProcess('docker',args,{stdio:['ignore','ignore','ignore']});
+   timer=setTimeout(()=>{proc.kill('SIGKILL');finish(Error('Container control timeout'));},5000);
+   proc.once('error',()=>finish(Error('Container control unavailable')));proc.once('close',code=>finish(null,code));
+  }catch{finish(Error('Container control unavailable'));}
  });}
+ async function cleanupContainer(name){if(await control(['rm','-f',name])!==0)throw Error('Runtime cleanup failed');}
+ function failClosed(){closed=true;for(const pending of [...queue])finish(pending,Error('Runtime cleanup unavailable'));}
  function finish(job,error,value){
   if(job.done)return;job.done=true;job.signal?.removeEventListener('abort',job.cancel);
   jobs.delete(job);const n=(accounts.get(job.account)||1)-1;if(n)accounts.set(job.account,n);else accounts.delete(job.account);
@@ -20,26 +27,31 @@ export function createIsolatedBroker({image,concurrency=2,maxQueue=8,perAccount=
   if(error)job.reject(error);else job.resolve(value);pump();
  }
  function pump(){while(!closed&&active<concurrency&&queue.length){const job=queue.shift();if(!job.done)start(job);}}
- function start(job){
-  job.started=true;active++;const name='psp-pine-job-'+randomUUID();let proc,timer,bytes=0,chunks=[],ending=false;
+ async function start(job){
+  job.started=true;active++;const name='psp-pine-job-'+randomUUID();let proc,timer,bytes=0,chunks=[],ending=false,created=false,stopping=null;
   const end=async(error,value)=>{
    if(ending)return;ending=true;clearTimeout(timer);
-   if(error){
-    proc?.kill('SIGKILL');
-    try{await cleanupContainer(name);}catch{closed=true;for(const pending of [...queue])finish(pending,Error('Runtime cleanup unavailable'));}
+   if(created){
+    try{await cleanupContainer(name);}catch{failClosed();error=Error('Runtime cleanup failed');}
    }
+   if(error)proc?.kill('SIGKILL');
    finish(job,error,value);
   };
-  job.stop=()=>void end(Error('Execution cancelled'));
+  job.stop=()=>{stopping=Error('Execution cancelled');if(created)void end(stopping);};
+  timer=setTimeout(()=>{stopping=Error('Execution timeout');if(created)void end(stopping);},timeoutMs);
   try{
-   proc=spawnProcess('docker',['run','--rm','--name',name,'--pull','never','-i','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','256m','--memory-swap','256m','--cpus','0.5','--pids-limit','64','--user','1000:1000',image],{stdio:['pipe','pipe','ignore']});
-   timer=setTimeout(()=>void end(Error('Execution timeout')),timeoutMs);
+   // A named, non-running container is created first. No user code or payload is sent until start.
+   const code=await control(['create','--name',name,'--label','psp.pine.isolated=true','--pull','never','-i','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','256m','--memory-swap','256m','--cpus','0.5','--pids-limit','64','--user','1000:1000',image]);
+   if(code!==0){failClosed();await end(Error('Runtime creation failed'));return;}
+   created=true;
+   if(stopping){await end(stopping);return;}
+   proc=spawnProcess('docker',['start','-a','-i',name],{stdio:['pipe','pipe','ignore']});
    proc.once('error',()=>void end(Error('Runtime unavailable')));
    proc.stdout.on('data',chunk=>{if(ending)return;bytes+=chunk.length;if(bytes>MAX_OUTPUT){void end(Error('Runtime output limit exceeded'));return;}chunks.push(chunk);});
    proc.stdin.on('error',()=>void end(Error('Runtime input failed')));
    proc.once('close',code=>{if(ending)return;if(code!==0){void end(Error('Pine execution rejected'));return;}try{const parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'));void end(null,validatePineOutput(parsed,job.candles));}catch{void end(Error('Invalid runtime output'));}});
    proc.stdin.end(job.input);
-  }catch{void end(Error('Runtime unavailable'));}
+  }catch{if(!created){failClosed();try{await cleanupContainer(name);}catch{}}await end(Error('Runtime unavailable'));}
  }
  function run(account,request,{signal}={}){
   if(closed)return Promise.reject(Error('Runtime unavailable'));
