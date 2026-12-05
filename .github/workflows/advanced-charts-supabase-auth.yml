@@ -32,11 +32,35 @@ jobs:
           mkdir -p "$RUNNER_TEMP/psp-private-chart-auth"
           cd "$RUNNER_TEMP/psp-private-chart-auth"
           npx --yes supabase@2.39.2 init
+          # Isolated runner only. Avoid the observed collision on default Mailpit port 54324.
+          python3 - <<'PY'
+          import pathlib, re, socket, tomllib
+          p = pathlib.Path("supabase/config.toml")
+          text = p.read_text()
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0))
+              port = s.getsockname()[1]
+          def edit(section, key, value):
+              global text
+              pattern = r"(?ms)^\[" + re.escape(section) + r"\][^\n]*\n(.*?)(?=^\[|\Z)"
+              match = re.search(pattern, text)
+              assert match, section
+              body, n = re.subn(r"(?m)^" + re.escape(key) + r"\s*=.*$", key + " = " + value, match.group(1))
+              assert n == 1, (section, key)
+              text = text[:match.start(1)] + body + text[match.end(1):]
+          edit("inbucket", "port", str(port))
+          edit("auth.email", "enable_confirmations", "true")
+          config = tomllib.loads(text)
+          assert config["inbucket"]["port"] == port and config["auth"]["email"]["enable_confirmations"]
+          p.write_text(text)
+          pathlib.Path("mailpit-port").write_text(str(port))
+          PY
           mkdir -p supabase/migrations
           cp "$GITHUB_WORKSPACE/supabase/sql/520_private_pine_scripts.sql" supabase/migrations/20261205000100_private_pine.sql
           cp "$GITHUB_WORKSPACE/supabase/sql/521_private_chart_drawings.sql" supabase/migrations/20261205000200_private_drawings.sql
           npx --yes supabase@2.39.2 start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,supavisor
           npx --yes supabase@2.39.2 status -o env > "$RUNNER_TEMP/psp-private-auth.env"
+          printf 'PSP_MAILPIT_URL=http://127.0.0.1:%s\n' "$(cat mailpit-port)" >> "$RUNNER_TEMP/psp-private-auth.env"
       - name: Install pinned browser and Supabase test dependencies
         working-directory: development/pine-workspace
         run: |
@@ -49,6 +73,7 @@ jobs:
           set -a
           source "$RUNNER_TEMP/psp-private-auth.env"
           set +a
+          node isolated-email-auth.test.mjs
           node supabase-auth-api.test.mjs
           node pine-auth-api.test.mjs
           docker build -t psp-pine-fixture .
