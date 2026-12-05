@@ -1904,13 +1904,33 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
             </div>
           </div>
           
+          <style id="psp-calendar-visible-date-filters-v1">
+#page-news .news-filters > .news-filter-group[data-psp-date-filters]{
+ display:flex !important;flex-wrap:wrap !important;overflow:visible !important;
+ max-width:100% !important;min-width:0 !important;
+}
+#page-news .news-filters > .news-filter-group[data-psp-date-filters] > .filter-btn{
+ flex:0 0 auto !important;white-space:nowrap !important;display:inline-flex !important;
+ align-items:center;justify-content:center;
+}
+@media(max-width:820px){
+ #page-news .news-filters > .news-filter-group[data-psp-date-filters]{
+  display:grid !important;grid-template-columns:repeat(4,minmax(0,1fr)) !important;
+  width:100% !important;gap:4px !important;
+ }
+ #page-news .news-filters > .news-filter-group[data-psp-date-filters] > .filter-btn{
+  min-width:0 !important;width:100% !important;padding:8px 2px !important;
+  font-size:10px !important;white-space:normal !important;text-align:center;
+ }
+}
+</style>
           <div class="news-filters">
-            <div class="news-filter-group">
+            <div class="news-filter-group" data-psp-date-filters="true">
               
               <button class="filter-btn active" onclick="setNewsTime('today', this)">Today</button>
               <button class="filter-btn" onclick="setNewsTime('tomorrow', this)">Tomorrow</button>
               <button class="filter-btn" onclick="setNewsTime('week', this)">This Week</button>
-              <button class="filter-btn" onclick="setNewsTime('nextweek', this)">Next Week</button>
+              <button class="filter-btn" onclick="setNewsTime('nextweek', this)" title="Next Monday through Sunday" aria-label="Next Week, Monday through Sunday">Next Week</button>
               <button class="filter-btn" onclick="setNewsTime('upcoming', this)">Upcoming</button>
               <button class="filter-btn" onclick="setNewsTime('all', this)">All</button>
               <button class="filter-btn" id="customDateBtn" onclick="openDatePicker()" title="Pick custom date range">📅 Custom</button>
