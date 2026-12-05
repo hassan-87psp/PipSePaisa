@@ -160,14 +160,14 @@ try{
  const retainedSocketCount=sockets.length;
  for(const [tf,interval] of [['5','5m'],['1','1m']]){
   const history=page.waitForResponse(r=>{const u=new URL(r.url());return u.hostname==='biquote.io'&&u.pathname==='/api/'+liveSymbol+'/ohlc'&&u.searchParams.get('interval')===interval&&r.ok();},{timeout:30000});
-  const previousTf=await frame.locator('#displayed-timeframe').getAttribute('data-resolution');
+  const previousTf=await frame.locator('#displayed-timeframe').getAttribute('data-displayed-resolution');
   if(tf==='5'){
    await page.route('https://biquote.io/api/'+liveSymbol+'/ohlc?**',async route=>{const u=new URL(route.request().url());if(u.searchParams.get('interval')==='5m')await new Promise(r=>setTimeout(r,500));await route.continue();});
   }
   await frame.locator('[data-resolution="'+tf+'"]').click();
-  if(tf==='5'){assert.equal(await frame.locator('#displayed-timeframe').getAttribute('data-resolution'),previousTf,'Old candles retain their old label during cold transition');assert.ok(await frame.locator('#chart canvas').count());}
+  if(tf==='5'){assert.equal(await frame.locator('#displayed-timeframe').getAttribute('data-displayed-resolution'),previousTf,'Old candles retain their old label during cold transition');assert.ok(await frame.locator('#chart canvas').count());}
   await history;
-  await frame.locator('#displayed-timeframe[data-resolution="'+tf+'"]').waitFor({timeout:30000});
+  await frame.locator('#displayed-timeframe[data-displayed-resolution="'+tf+'"]').waitFor({timeout:30000});
   if(tf==='5')await page.unroute('https://biquote.io/api/'+liveSymbol+'/ohlc?**');
   await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:30000});
   assert.equal(sockets.length,retainedSocketCount,'Same symbol timeframe switch must retain actual socket');
