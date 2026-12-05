@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import vm from 'node:vm';
 // Deterministic provider candle acceptance uses the actual production functions.
 const source=await readFile('advanced-chart-preview/preview.js','utf8');
-const context=vm.createContext({fetch,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
+const context=vm.createContext({fetch,AbortController,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
 vm.runInContext(await readFile('advanced-chart-preview/biquote-core.js','utf8'),context);
 const core=source.slice(source.indexOf('const {intervals,durations,historyCaps,'),source.indexOf('// Controllable chart adapter'));
 const {createBiquoteFeed,reconcileClosedCandle,reconcileHistory}=vm.runInContext(core+'\n;({createBiquoteFeed,reconcileClosedCandle,reconcileHistory})',context);
@@ -50,9 +50,20 @@ const goldQuote=await goldResponse.json();
 const goldClosed=String(goldQuote.marketState).toLowerCase()==='closed';
 const liveSymbol=goldClosed?'BTCUSD':'XAUUSD';
 if(goldClosed)console.log('Gold market closed; live transport acceptance uses BTCUSD. Gold moving-price acceptance not repeated during closure.');
+// Real original TradingView integration from the application (not a fake widget).
+const originalApp=await readFile('user-app-core-v29.js','utf8');
+const originalStart=originalApp.indexOf('  // ============ TRADINGVIEW CHART ============'),originalEnd=originalApp.indexOf('  // ============ SMART ZONE ANALYSIS',originalStart);
+assert.ok(originalStart>=0&&originalEnd>originalStart);
+const originalScript="let currentTheme='light';\n"+originalApp.slice(originalStart,originalEnd)+"\nloadChart();";
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
+  if(path==='/original-widget/'){
+   res.setHeader('Content-Type','text/html');
+   return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/original-chart.css"><style>body{margin:0}.content{padding:8px}#page-charts{display:block}#tradingview-chart{width:100%}</style><main class="content"><section id="page-charts" class="active"><div class="card"><div id="tradingview-chart"></div></div></section></main><script src="/original-widget.js"></script>');
+  }
+  if(path==='/original-widget.js'){res.setHeader('Content-Type','application/javascript');return res.end(originalScript);}
+  if(path==='/original-chart.css'){res.setHeader('Content-Type','text/css');return res.end(await readFile('psp-performance-v220.css'));}
   if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<iframe title="Advanced" sandbox="allow-scripts" src="/advanced-chart-preview/" style="width:100%;height:700px"></iframe>');}
   if(['/advanced-chart-preview/','/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js','/advanced-chart-preview/chart-core.js'].includes(path)){
    res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':'text/html');
@@ -168,4 +179,24 @@ try{
  assert.deepEqual(matrixErrors,[]);await matrixPage.close();
  const offline=await browser.newPage({timezoneId:'UTC'});await offline.route('https://biquote.io/hubs/**',r=>r.abort());await offline.route('https://biquote.io/api/XAUUSD',r=>r.abort());await offline.goto('http://127.0.0.1:'+server.address().port);const stale=offline.frameLocator('iframe');await stale.locator('#status').filter({hasText:/^Snapshot$/}).waitFor({timeout:20000});assert.equal(await stale.locator('#price').getAttribute('title'),'Latest candle close (not live)');await offline.close();console.log('PASS snapshot is not falsely labelled live');
  console.log('PASS Pakistan timezone actual changing REST quotes when streaming negotiation is blocked');
+ // Use the actual embedded provider, initialization, resize, navigation re-entry and reconnect.
+ // The cross-origin widget's internal drawing/price state is deliberately not read.
+ for(const viewport of [{width:1440,height:900},{width:768,height:900},{width:390,height:844}]){
+  const original=await browser.newPage({viewport,timezoneId:'Asia/Kuala_Lumpur'});
+  await original.goto('http://127.0.0.1:'+server.address().port+'/original-widget/');
+  const widget=original.locator('#tradingview-chart iframe');
+  await widget.waitFor({state:'visible',timeout:30000});
+  const src=await widget.getAttribute('src');assert.ok(src&&/(^|\.)tradingview\.com$/i.test(new URL(src).hostname),'Original widget must use TradingView');
+  await original.waitForFunction(()=>document.getElementById('tradingview-chart').style.getPropertyValue('--psp-chart-height').endsWith('px'));
+  const before=await widget.elementHandle();
+  await original.evaluate(()=>loadChart());
+  assert.equal(await widget.evaluate((el,prior)=>el===prior,before),true,'Same chart survives re-entry');
+  const bounds=await widget.boundingBox();
+  assert.ok(bounds&&bounds.width<=viewport.width+1&&bounds.height>=120&&bounds.y+bounds.height<=viewport.height+4,'Original chart fits viewport');
+  await original.getByRole('button',{name:'Reconnect',exact:true}).click();
+  await original.waitForFunction(prior=>{const current=document.querySelector('#tradingview-chart iframe');return current&&current!==prior;},before,{timeout:30000});
+  await widget.waitFor({state:'visible',timeout:30000});
+  await before.dispose();await original.close();console.log('PASS actual original TradingView embed initialization, re-entry, viewport and reconnect',viewport.width);
+ }
+
 }finally{if(browser)await browser.close();server.close();}
