@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-05",
+  "note": "Read-only capability metadata. Not an activation configuration or proof of commercial rights.",
+  "providers": [
+    {
+      "id": "biquote",
+      "name": "Biquote",
+      "assetClasses": [
+        "forex",
+        "metals",
+        "broker-cfd",
+        "crypto-provider-quote"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "verified",
+      "approval": "conditional",
+      "activation": "existing-only"
+    },
+    {
+      "id": "lmax",
+      "name": "LMAX Exchange",
+      "assetClasses": [
+        "forex",
+        "spot-bullion"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "rejected-standard-plan",
+      "activation": "disabled"
+    },
+    {
+      "id": "fxcm",
+      "name": "FXCM Pro",
+      "assetClasses": [
+        "forex",
+        "broker-cfd"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "dukascopy",
+      "name": "Dukascopy Bank",
+      "assetClasses": [
+        "forex",
+        "broker-cfd"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "swissquote",
+      "name": "Swissquote",
+      "assetClasses": [
+        "forex",
+        "broker-cfd"
+      ],
+      "streaming": true,
+      "history": null,
+      "technical": "credentials-required",
+      "approval": "rejected-standard-plan",
+      "activation": "disabled"
+    },
+    {
+      "id": "exness",
+      "name": "Exness",
+      "assetClasses": [
+        "forex",
+        "broker-cfd"
+      ],
+      "streaming": null,
+      "history": null,
+      "technical": "unverified",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "oanda",
+      "name": "OANDA",
+      "assetClasses": [
+        "forex",
+        "broker-cfd"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "twelve-data",
+      "name": "Twelve Data",
+      "assetClasses": [
+        "forex",
+        "crypto",
+        "equities"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "rejected-free-plan",
+      "activation": "disabled"
+    },
+    {
+      "id": "finnhub",
+      "name": "Finnhub",
+      "assetClasses": [
+        "forex",
+        "crypto",
+        "equities"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "rejected-standard-plan",
+      "activation": "disabled"
+    },
+    {
+      "id": "alpha-vantage",
+      "name": "Alpha Vantage",
+      "assetClasses": [
+        "forex",
+        "equities",
+        "crypto"
+      ],
+      "streaming": null,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "rejected-standard-license",
+      "activation": "disabled"
+    },
+    {
+      "id": "marketstack",
+      "name": "Marketstack",
+      "assetClasses": [
+        "equities"
+      ],
+      "streaming": null,
+      "history": true,
+      "technical": "credentials-required",
+      "approval": "rejected-free-plan",
+      "activation": "disabled"
+    },
+    {
+      "id": "fmp",
+      "name": "Financial Modeling Prep",
+      "assetClasses": [
+        "forex",
+        "equities",
+        "commodities"
+      ],
+      "streaming": null,
+      "history": null,
+      "technical": "credentials-required",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "yahoo-finance",
+      "name": "Yahoo Finance",
+      "assetClasses": [
+        "equities",
+        "forex"
+      ],
+      "streaming": null,
+      "history": null,
+      "technical": "unverified",
+      "approval": "rejected",
+      "activation": "disabled"
+    },
+    {
+      "id": "stooq",
+      "name": "Stooq",
+      "assetClasses": [],
+      "streaming": null,
+      "history": null,
+      "technical": "research-incomplete",
+      "approval": "pending",
+      "activation": "disabled"
+    },
+    {
+      "id": "coinbase-exchange",
+      "name": "Coinbase Exchange",
+      "assetClasses": [
+        "exchange-spot-crypto"
+      ],
+      "streaming": true,
+      "history": true,
+      "technical": "documented",
+      "approval": "pending",
+      "activation": "disabled"
+    }
+  ]
+}

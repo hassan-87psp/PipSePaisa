@@ -1,0 +1,22 @@
+name: Public provider capability metadata
+on:
+  pull_request:
+    paths:
+      - 'advanced-chart-preview/provider-capabilities.json'
+      - 'tests/provider-public-capabilities.test.mjs'
+      - '.github/workflows/provider-public-capabilities.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --test tests/provider-public-capabilities.test.mjs
