@@ -6,20 +6,20 @@ const site='https://www.pipsepaisa.com';
  // The production release contract is pinned to the deployed Pages revision.
  // Update expected blob IDs only when another independently accepted chart release is deployed.
  const deployedBlobs={
-  'advanced-chart-preview/biquote-core.js':'131a5887f7e93a7c9d5dd813d2026eec1aa4fd46',
+  'advanced-chart-preview/biquote-core.js':'8796c8b10f2754e7df471fb9aaf8f3775eaeda35',
   'advanced-chart-preview/chart-core.js':'260406fc6b59f86d58117b976c23c69a457c87bb',
-  'advanced-chart-preview/index.html':'186aeff96053d4dd2867568af703a77f960898b6',
-  'advanced-chart-preview/preview.js':'798b81f9e07764fe5965084e531a626e556feff4'
+  'advanced-chart-preview/index.html':'7d4a6393bc09317f8593ded21a9745f65cc49b73',
+  'advanced-chart-preview/preview.js':'ce7cc227e94be2de1b0ab101153106d0eb6e4fe3'
  };
  for(const [path,expected] of Object.entries(deployedBlobs)){
-  const response=await fetch(site+'/'+path+'?psp-release=7239c9dc',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+  const response=await fetch(site+'/'+path+'?psp-release=c9bbc048',{cache:'no-store',signal:AbortSignal.timeout(30000)});
   assert.ok(response.ok,'Deployed chart asset unavailable: '+path);
   if(path.endsWith('.js'))assert.match(response.headers.get('content-type')||'',/(?:javascript|ecmascript)/i);
   const bytes=Buffer.from(await response.arrayBuffer());
   const actual=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
   assert.equal(actual,expected,'Deployed chart asset differs from approved release: '+path);
  }
- console.log('PASS four actual deployed chart assets match Git blob identities of production release 7239c9dc');
+ console.log('PASS four actual deployed chart assets match Git blob identities of production release c9bbc048');
  const metadataResponse=await fetch(site+'/advanced-chart-preview/provider-capabilities.json?psp-release=7a3cc477',{cache:'no-store',signal:AbortSignal.timeout(30000)});
  assert.ok(metadataResponse.ok,'Provider capability metadata unavailable');
  const metadataBytes=Buffer.from(await metadataResponse.arrayBuffer());
@@ -74,6 +74,12 @@ try{
   const parallel=await page.evaluate(()=>({limits:window.PSPParallelMarket.defaultLimits,hasManager:typeof window.PSPParallelMarket.createManager==='function'}));
   assert.equal(parallel.hasManager,true);assert.equal(parallel.limits.providers,3);assert.equal(parallel.limits.connectionsPerProvider,1);assert.equal(parallel.limits.queue,128);
   console.log('PASS deployed bounded parallel chart manager runtime',viewport.width);
+  await page.waitForFunction(()=>typeof window.PSPProviderSelection?.createExistingBiquoteRouter==='function',{},{timeout:20000});
+  const selection=await page.evaluate(async()=>{const api=window.PSPProviderSelection,router=api.createExistingBiquoteRouter();try{return {weights:api.defaults.weights,decision:router.selection('BTCUSD')};}finally{await router.dispose();}});
+  assert.deepEqual(selection.weights,{freshness:.35,integrity:.25,stability:.20,completeness:.10,history:.10});assert.equal(selection.decision.selected,'biquote');assert.equal(selection.decision.scores[0].composite,null);
+  await page.locator('#status[data-provider="biquote"]').waitFor({state:'attached',timeout:20000});
+  console.log('PASS actual deployed Step 05 router, exact weights and sole-source attribution',viewport.width);
+
 
 
   // Crypto avoids treating a normal weekend forex closure as a transport failure.
