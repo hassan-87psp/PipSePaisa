@@ -54,7 +54,7 @@ html.psp-v20-booting body::after{content:"";position:fixed;left:50%;top:50%;z-in
   window.PSP_PORTAL_MODE = (new URLSearchParams(location.search).get('portal') === 'mentor') ? 'mentor' : 'user';
 </script>
 <!-- Fast startup: download existing core while HTML renders; execution/order unchanged. -->
-<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261205-batch1">
+<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261205-private-storage">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#f59e0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3141,7 +3141,7 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
   </div>
 </div>
 
-<script src="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261205-batch1"></script>
+<script src="/user-app-core-v29.js?v=20261102-v543-push-route&amp;chart=20261204-fit&amp;advanced=20261205-private-storage"></script>
 <script src="/economic-calendar-alerts-v1.js?v=20261031-v533-timezone-reminders"></script>
 
 <script id="mentorPortalAiJs">
