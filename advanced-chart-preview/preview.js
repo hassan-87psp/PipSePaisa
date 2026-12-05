@@ -3,7 +3,7 @@ const status=document.getElementById('status'),error=document.getElementById('er
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
 const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
-function createBiquoteFeed(options={}){return globalThis.PSPMarketData.createExistingBiquoteAdapter(options);}
+function createBiquoteFeed(options={}){return globalThis.PSPParallelMarket.createExistingBiquoteManager(options).view('biquote');}
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
  const byTime=new Map(previous.map(c=>[c.openTime,c]));
@@ -83,12 +83,12 @@ function createPineChart(root){
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
-function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000}){
+function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},onDiagnostic=()=>{},onHistory=()=>{},now=Date.now,staleMs=15000,retryBaseMs=2000,silentMs=20000,random=Math.random}){
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
  function historyStatus(s,state){if(current(s))onHistory(state,{available:s.rows.length,limit:historyCaps[timeframe(s.resolution)],first:s.rows[0]?.openTime??null,last:s.rows.at(-1)?.closeTime??null});}
- function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();}
+ function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();s.releaseHandoff?.();}
  function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
@@ -96,14 +96,14 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
   if(q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.lastBid=q.bid;s.lastAsk=q.ask;s.received=now();
-  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
+  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000){s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'history-error');return;}onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
    else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false,completion:'closed'};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
    chart.updateCandle(next);
   }
-  const gap=historyHasGap(s.rows,s.resolution,q.time);s.historyGap=gap;historyStatus(s,gap?'gap':'available');
+  const bucket=Math.floor(q.time/durations[timeframe(s.resolution)]);if(s.gapBucket!==bucket){s.gapBucket=bucket;s.historyGap=historyHasGap(s.rows,s.resolution,q.time);historyStatus(s,s.historyGap?'gap':'available');}
   onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
   status(s,source==='stream'?'live':'polling');
  }
@@ -112,7 +112,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
   const merged=reconcileClosedCandle(s.rows,row,s.resolution);
   if(merged===s.rows)return;
-  chart.setCandles(merged);s.rows=merged;
+  chart.setCandles(merged);s.rows=merged;s.gapBucket=null;
   s.historyGap=Number.isFinite(s.lastTick)&&historyHasGap(s.rows,s.resolution,s.lastTick);
   historyStatus(s,s.historyGap?'gap':'available');
  }
@@ -120,12 +120,13 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!current(s)||s.refreshing||now()<Math.max(s.nextHistoryAt,feed.restBlockedUntil?.()||0))return;
   s.refreshing=true;s.lastHistoryAttempt=now();
   try{
-   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if(e.status===429||e.status===503||e.status===400||e.status===404)throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
+   let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if([400,401,403,404,429,503].includes(e.status))throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
    if(!current(s))return;
    if(!rows.length)throw new Error('No history');
+   if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
    s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
-   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;
+   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;s.gapBucket=null;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
@@ -149,8 +150,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   }finally{s.polling=false;}
  }
  function schedule(s){
-  if(!current(s)||s.retry||s.connecting)return;
-  const delay=Math.min(30000,retryBaseMs*2**Math.min(s.failures++,5));
+  if(!current(s)||s.retry||s.connecting||s.failures>=4)return;
+  const delay=Math.min(30000,Math.round(retryBaseMs*2**s.failures++*(0.9+random()*0.2)));
   s.retry=setTimeout(()=>{s.retry=null;void connect(s);},delay);
  }
  async function connect(s){
@@ -161,10 +162,10 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   try{
    if(s.stop){const stop=s.stop;s.stop=null;await stop();}
    if(!valid())return;
-   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onStatus:v=>{
+   const stop=await feed.subscribe(s.symbol,{signal:s.abort.signal,resolution:s.resolution,onTick:q=>{if(valid())tick(s,q);},onCandle:row=>{if(valid())closedCandle(s,row);},onOverflow:()=>{if(!valid())return;s.streamFault=true;s.ready=false;s.pending=[];historyStatus(s,'gap');status(s,'history-error');schedule(s);},onStatus:v=>{
     if(!valid())return;
     if(v==='candle-unavailable'){onDiagnostic('Candle stream','Provider candle subscription unavailable; using tick aggregation and REST history');return;}
-    if(v==='disconnected'||v==='error'){
+    if(v==='disconnected'||v==='error'||v==='degraded'){
      s.streamFault=true;
      if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');
      schedule(s);
@@ -173,13 +174,14 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    if(!valid()){await stop();return;}s.stop=stop;
    if(attempt>1)void refresh(s);
   }catch(e){if(valid()){s.streamFault=true;onDiagnostic('Stream',e.message);if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');}}
-  finally{if(valid()){s.connecting=false;if(s.streamFault)schedule(s);}}
+  finally{s.releaseHandoff?.();s.releaseHandoff=null;if(valid()){s.connecting=false;if(s.streamFault)schedule(s);}}
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
+  const releaseHandoff=session?.symbol===symbol&&feed.retain?feed.retain(symbol):()=>{};
   close(session);
   const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
-  session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
+  s.releaseHandoff=releaseHandoff;session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
@@ -192,7 +194,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  }
  function candles(){return session?.rows.map(c=>({...c}))||[];}
  async function dispose(){if(disposed)return;disposed=true;close(session);session=null;}
- return {open,candles,dispose};
+ function resume(){const s=session;if(!s||!current(s))return;s.failures=0;if(s.streamFault)void connect(s);void refresh(s);void poll(s);}
+ return {open,candles,dispose,resume};
 }
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
@@ -294,7 +297,12 @@ document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
 async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
-window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
+const resumeChart=()=>controller.resume();
+window.addEventListener('online',resumeChart);
+let lastVisibleResume=0;const visibilityResume=()=>{if(!document.hidden&&Date.now()-lastVisibleResume>=5000){lastVisibleResume=Date.now();resumeChart();}};
+document.addEventListener('visibilitychange',visibilityResume);
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();
