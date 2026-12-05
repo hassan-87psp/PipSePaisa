@@ -50,7 +50,7 @@ html.psp-v20-booting body::after{content:"";position:fixed;left:50%;top:50%;z-in
   window.PSP_PORTAL_MODE = (new URLSearchParams(location.search).get('portal') === 'mentor') ? 'mentor' : 'user';
 </script>
 <!-- Download existing app core early without changing script order or mobile UI. -->
-<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261102-v538-licensed-backup">
+<link rel="preload" as="script" href="/user-app-core-v29.js?v=20261206-calendar-coverage">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#f59e0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3119,7 +3119,7 @@ input,select,textarea{transition:border-color .15s,box-shadow .15s}input:focus,s
   </div>
 </div>
 
-<script src="user-app-core-v29.js?v=20261102-v538-licensed-backup"></script>
+<script src="user-app-core-v29.js?v=20261206-calendar-coverage"></script>
 <script src="/economic-calendar-alerts-v1.js?v=20261031-v533-timezone-reminders"></script>
 
 <script id="mentorPortalAiJs">

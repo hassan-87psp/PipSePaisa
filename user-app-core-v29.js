@@ -1902,7 +1902,11 @@
     const sourceAge=pspNewsSourceCheckedAt?Date.now()-pspNewsSourceCheckedAt:Infinity;
     const verifiedFresh=isLive&&sourceAge>=0&&sourceAge<=20*60000;
     if(badge){
-      if(verifiedFresh){
+      if(verifiedFresh&&((newsState.time==='nextweek'&&pspCalendarWeekSources.nextweek!=='available')||(newsState.time==='week'&&pspCalendarWeekSources.thisweek!=='available'))){
+        badge.textContent='Partial coverage';badge.className='badge';badge.style.cssText='background:var(--bg-elevated);color:var(--text-muted)';
+        badge.title='Some verified releases are available; complete weekly source coverage is not confirmed.';
+      }else if(verifiedFresh){
+        badge.title='Source checked recently';
         badge.innerHTML='<span style="width:6px;height:6px;background:var(--green);border-radius:50%;display:inline-block;margin-right:5px"></span>FEED VERIFIED';
         badge.className='badge low';badge.style.cssText='';
       }else{
@@ -1973,7 +1977,7 @@
       const fallbackText=newsState.time==='nextweek'&&pspCalendarWeekSources.backup==='tradingeconomics'?
         'Forex Factory next-week feed unavailable. Licensed Trading Economics figures are shown where matched; names may differ from Forex Factory.':
         'Forex Factory weekly export not verified yet. Available source events are shown; names, Forecast or Previous may differ from Forex Factory.';
-      html+='<div style="font-size:11px;color:var(--gold);padding:7px 9px;margin-bottom:8px;background:var(--bg-elevated);border-radius:6px">⚠ '+fallbackText+'</div>';
+      html+='<details style="font-size:10px;color:var(--text-muted);margin:0 0 8px;text-align:right"><summary style="cursor:pointer;display:inline-list-item">Partial source coverage · Details</summary><div style="padding:6px 0;text-align:left">'+pspCalendarEscapeV519(fallbackText)+'</div></details>';
     }
     if (filtered.length === 0) {
       const emptyHeading=newsState.time==='today'?'No Economic Events Today':newsState.time==='tomorrow'?'No Economic Events Tomorrow':'No events match your filters';
