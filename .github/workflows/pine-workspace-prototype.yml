@@ -52,6 +52,7 @@ jobs:
           node browser-test.mjs
           node portal-tab.test.mjs
           node private-session-browser-test.mjs
+          node cloud-drawing-browser-test.mjs
       - name: Live provider browser and Pine overlay acceptance
         working-directory: development/pine-workspace
         run: timeout 90s node biquote-browser-test.mjs
