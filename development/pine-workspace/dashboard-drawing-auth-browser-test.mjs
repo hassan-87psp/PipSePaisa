@@ -44,6 +44,16 @@ const server=createServer(async(req,res)=>{
  res.statusCode=404;res.end();
  }catch(e){console.log('Fixture request error:',e.message);res.statusCode=500;res.end();}
 });
+// Playwright waitForFunction treats a returned Promise as truthy before it resolves.
+// Explicitly await actual PostgREST state on each poll rather than accepting a false handle.
+async function waitDb(tab,predicate,arg){
+ const deadline=Date.now()+30000;
+ while(Date.now()<deadline){
+  if(await tab.evaluate(predicate,arg)===true)return;
+  await new Promise(r=>setTimeout(r,100));
+ }
+ throw Error('Expected authenticated database state was not observed');
+}
 let browser;
 try{
  const A=await account('drawing-a'),B=await account('drawing-b');
@@ -92,13 +102,14 @@ try{
 
 
  await frame.locator('[data-drawing="horizontal"]').click();await frame.locator('#chart').click({position:{x:160,y:100}});
- await page.waitForFunction(async()=> (await window.fixtureRows()).length===1);
+ await waitDb(page,async()=> (await window.fixtureRows()).length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  const initialDrawing=(await page.evaluate(()=>window.fixtureRows()))[0];
  for(const [i,kind] of ['trendline','rectangle','fibonacci'].entries()){
   await frame.locator('[data-drawing="'+kind+'"]').click();
   await frame.locator('#chart').click({position:{x:145,y:95}});await frame.locator('#chart').click({position:{x:230,y:155}});
-  await page.waitForFunction(async n=>(await window.fixtureRows()).length===n,i+2);
+  await waitDb(page,async n=>(await window.fixtureRows()).length===n,i+2);
+  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  }
  const allDrawings=await page.evaluate(()=>window.fixtureRows());
  assert.deepEqual(allDrawings.map(x=>x.kind).sort(),['fibonacci','horizontal','rectangle','trendline']);
@@ -106,12 +117,15 @@ try{
  for(const item of allDrawings)await frame.locator('#draw-select option[value="'+item.id+'"]').waitFor({state:'attached'});
  const trend=allDrawings.find(x=>x.kind==='trendline');
  await frame.locator('#draw-select').selectOption(trend.id);await frame.locator('#draw-color').fill('#2468ac');
- await page.waitForFunction(async id=>(await window.fixtureRows()).find(x=>x.id===id)?.color==='#2468ac',trend.id);
+ await waitDb(page,async id=>(await window.fixtureRows()).find(x=>x.id===id)?.color==='#2468ac',trend.id);
+ await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await frame.locator('#draw-edit').click();await frame.locator('#chart').click({position:{x:180,y:130}});await frame.locator('#chart').click({position:{x:260,y:180}});
- await page.waitForFunction(async old=>JSON.stringify((await window.fixtureRows()).find(x=>x.id===old.id)?.points)!==JSON.stringify(old.points),trend);
+ await waitDb(page,async old=>{const updated=(await window.fixtureRows()).find(x=>x.id===old.id);return !!updated&&JSON.stringify(updated.points)!==JSON.stringify(old.points);},trend);
+ await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  for(const item of allDrawings.filter(x=>x.id!==initialDrawing.id)){
   await frame.locator('#draw-select').selectOption(item.id);await frame.locator('#draw-delete').click();
-  await page.waitForFunction(async id=>!(await window.fixtureRows()).some(x=>x.id===id),item.id);
+  await waitDb(page,async id=>!(await window.fixtureRows()).some(x=>x.id===id),item.id);
+  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  }
  assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),[initialDrawing]);
  console.log('PASS real cloud database drawing types, edit, color, delete and reload restoration');
@@ -200,9 +214,9 @@ try{
  await mobileEditor.getByRole('textbox',{name:'Indicator name'}).fill('Edited draft A');await mobileEditor.getByRole('button',{name:'Save Script'}).click();await mobileEditor.getByRole('status').filter({hasText:'Private script saved.'}).waitFor();
  phone.once('dialog',d=>d.accept());await mobileEditor.getByRole('button',{name:'Delete',exact:true}).click();await mobileEditor.getByRole('status').filter({hasText:'Deleted.'}).waitFor();
  assert.equal(await phone.evaluate(async()=> (await window.fixtureRows()).length),1);
- await mobileFrame.locator('#draw-undo').click();await phone.waitForFunction(async()=> (await window.fixtureRows()).length===0);
+ await mobileFrame.locator('#draw-undo').click();await waitDb(phone,async()=> (await window.fixtureRows()).length===0);
  await mobileFrame.locator('[data-drawing="horizontal"]').click();await mobileFrame.locator('#chart').click({position:{x:110,y:100}});
- await phone.waitForFunction(async()=> (await window.fixtureRows()).length===1);await mobileFrame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
+ await waitDb(phone,async()=> (await window.fixtureRows()).length===1);await mobileFrame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await phone.evaluate(()=>window.fixtureLogout());await login(phone,B);mobileFrame=await ready(phone);
  assert.deepEqual(await phone.evaluate(()=>window.fixtureRows()),[]);
  await mobileEditor.getByRole('button',{name:'Save Script'}).waitFor();assert.equal(await mobileEditor.getByRole('combobox',{name:'Saved indicators'}).locator('option').count(),1);
@@ -210,7 +224,7 @@ try{
  await mobileEditor.getByRole('textbox',{name:'Pine Script source'}).fill('//@version=6\nindicator("Account B")\nplot(open)');
  await mobileEditor.getByRole('button',{name:'Save Script'}).click();await mobileEditor.getByRole('status').filter({hasText:'Private script saved.'}).waitFor();
  await mobileFrame.locator('[data-drawing="horizontal"]').click();await mobileFrame.locator('#chart').click({position:{x:110,y:110}});
- await phone.waitForFunction(async()=> (await window.fixtureRows()).length===1);
+ await waitDb(phone,async()=> (await window.fixtureRows()).length===1);
  const bDrawing=(await phone.evaluate(()=>window.fixtureRows()))[0];
  const aRows=await admin.from('psp_private_chart_drawings').select('drawings').eq('user_id',A.id).eq('symbol','XAUUSD').eq('resolution','1').single();
  assert.ifError(aRows.error);assert.equal(aRows.data.drawings.length,1);assert.notEqual(aRows.data.drawings[0].id,bDrawing.id);
