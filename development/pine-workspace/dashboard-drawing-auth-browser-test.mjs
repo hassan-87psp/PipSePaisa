@@ -129,7 +129,7 @@ try{
   await remount(page);frame=page.frameLocator('iframe[title="Advanced Charts live market preview"]');
   await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
   await frame.locator('#symbol').selectOption('EURUSD');
-  await frame.locator('#resolution').selectOption('5');
+  await frame.locator('[data-resolution="5"]').click();
   await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
   assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
   assert.equal(await frame.locator('#resolution').inputValue(),'5');
@@ -145,7 +145,7 @@ try{
  assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
  assert.equal(await frame.locator('#resolution').inputValue(),'5');
  await frame.locator('#symbol').selectOption('XAUUSD');
- await frame.locator('#resolution').selectOption('1');
+ await frame.locator('[data-resolution="1"]').click();
  frame=await ready(page);
  await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
  assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
