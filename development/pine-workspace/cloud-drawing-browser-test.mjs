@@ -43,8 +43,16 @@ try{
  await frame.locator('#chart').click({position:{x:160,y:100}});
  await page.waitForFunction(()=>window.saved('A').length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
+ const original=await page.evaluate(()=>window.saved('A')[0]);
+ await frame.locator('#draw-select').selectOption(original.id);
+ await frame.locator('#draw-color').fill('#2468ac');await page.waitForFunction(()=>window.saved('A')[0]?.color==='#2468ac');
+ await frame.locator('#draw-edit').click();await frame.locator('#chart').click({position:{x:190,y:150}});
+ await page.waitForFunction(p=>window.saved('A')[0]?.points[0].price!==p,original.points[0].price);
+ assert.equal((await page.evaluate(()=>window.saved('A')))[0].id,original.id);
+ await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await page.evaluate(()=>window.mount('A'));await ready();
- await frame.locator('#draw-undo').click();
+ await frame.locator('#draw-select').selectOption(original.id);
+ await frame.locator('#draw-delete').click();
  await page.waitForFunction(()=>window.saved('A').length===0);
  await frame.locator('[data-drawing="horizontal"]').click();
  await frame.locator('[data-drawing="horizontal"][aria-pressed="true"]').waitFor();
