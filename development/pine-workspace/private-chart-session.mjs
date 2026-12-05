@@ -5,6 +5,7 @@ import {createDrawingStore,createDrawingWorkspace} from './drawing-store.mjs';
 import {createPrivatePineWorkspace} from './workspace.mjs';
 import {mountPineEditor} from './editor.mjs';
 import {mountDrawingTools} from './drawing-tools.mjs';
+import {createRefreshScheduler} from './refresh-scheduler.mjs';
 import {discoverPineDependencies} from './pine-dependencies.mjs';
 export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,snapshotLoader,resolveDependencies=discoverPineDependencies,onStatus=()=>{}}){
  if(approval?.license!==true||approval?.runtimeIsolation!==true||approval?.databaseIsolation!==true||approval?.dataPermission!==true)throw new Error('Private chart release gates not satisfied');
@@ -24,12 +25,12 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
  }:undefined;
  const pine=createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot});
  const drawing=createDrawingWorkspace({store:drawingStore,render:()=>{},onStatus:s=>onStatus('drawings',s)});
- let unmountDrawing,unmountEditor,authSubscription,timer,queue=Promise.resolve();
+ let unmountDrawing,unmountEditor,authSubscription,timer,offData,queue=Promise.resolve();
  function assertOpen(){if(closed)throw new Error('Session closed');}
  async function checkOwner(){assertOpen();if(await store.identity()!==owner){dispose();throw new Error('Account changed');}assertOpen();}
  async function getCandles(){await checkOwner();if(!chartReady)throw new Error('Chart loading');const rows=controller.candles();if(!rows.length)throw new Error('No valid chart history');return rows;}
  function open(symbol,resolution){
-  assertOpen();const request=++sequence;chartReady=false;context?.abort.abort();snapshotLoader?.clear();context={symbol,resolution,abort:new AbortController()};pine.chartChanged();
+  assertOpen();const request=++sequence;chartReady=false;scheduler.clear();context?.abort.abort();snapshotLoader?.clear();context={symbol,resolution,abort:new AbortController()};pine.chartChanged();
   const work=queue.then(async()=>{
    await checkOwner();if(request!==sequence)return;
    await drawing.flush();
@@ -49,18 +50,21 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
  async function refreshIndicators(){
   if(computing||closed||!chartReady)return;
   const request=sequence;computing=true;
-  try{const rows=await getCandles();if(request!==sequence)return;const errors=await pine.restore(rows);if(!closed&&request===sequence&&errors.length)onStatus('indicators','calculation-incomplete');}finally{computing=false;}
+  try{const rows=await getCandles();if(request!==sequence)return;const errors=await pine.restore(rows);if(!closed&&request===sequence)onStatus('indicators',errors.length?'calculation-incomplete':'current');}finally{computing=false;}
  }
+ const scheduler=createRefreshScheduler({run:refreshIndicators,onError:e=>{if(!closed)onStatus('indicators',e.message);},delayMs:750});
  function dispose(){
   if(closed)return;closed=true;sequence++;chartReady=false;
-  context?.abort.abort();snapshotLoader?.dispose();clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
+  context?.abort.abort();scheduler.dispose();offData?.();snapshotLoader?.dispose();clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
  }
  try{
   const initialRecords=await pine.load();await checkOwner();
   unmountDrawing=mountDrawingTools({root:chartRoot,toolbar:drawingToolbar,chart,workspace:drawing,onError:e=>onStatus('drawings',e)});
   unmountEditor=mountPineEditor(editorRoot,{workspace:pine,getCandles,restoreOnMount:false,initialRecords});
   authSubscription=client.auth.onAuthStateChange?.((_event,session)=>{if(!session?.user||session.user.id!==owner)dispose();})?.data?.subscription;
-  timer=setInterval(()=>{void refreshIndicators().catch(e=>{if(!closed)onStatus('indicators',e.message);});},5000);
+  offData=controller.subscribeData?.(()=>{if(chartReady)scheduler.request();});
+  // Poll bounded dependency snapshots even if the primary chart has no tick.
+  timer=setInterval(()=>{if(chartReady)scheduler.request();},5000);
  }catch(e){dispose();throw e;}
- return {open,refreshIndicators,flushDrawings:()=>drawing.flush(),dispose,checkOwner};
+ return {open,refreshIndicators:()=>scheduler.request(),flushDrawings:()=>drawing.flush(),dispose,checkOwner};
 }

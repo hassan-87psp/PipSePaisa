@@ -22,4 +22,6 @@ if(snapshot){
 }else pine=new PineTS(candles);
 const {plots}=await pine.run(Object.keys(overrides).length?new Indicator(source,{...overrides}):source);
 const result=normalizePineOutput(plots,candles);
-process.stdout.write(JSON.stringify(result));
+const serialized=JSON.stringify(result);
+if(Buffer.byteLength(serialized)>8*1024*1024)throw Error('Pine output size limit exceeded');
+process.stdout.write(serialized);

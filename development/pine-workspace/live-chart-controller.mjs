@@ -2,7 +2,9 @@
 // Live candles are locally estimated from midpoint ticks, reconciled with provider history on reconnect.
 import {applyTick} from './biquote-feed.mjs';
 export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},now=Date.now,staleMs=15000}){
- let session=null,disposed=false;
+ let session=null,disposed=false;const listeners=new Set();
+ function notify(s,kind){if(!current(s))return;for(const fn of listeners){try{fn({kind,symbol:s.symbol,resolution:s.resolution});}catch{}}}
+ function subscribeData(fn){if(disposed)throw Error('Controller closed');listeners.add(fn);return ()=>listeners.delete(fn);}
  function current(s){return !disposed&&session===s&&!s.abort.signal.aborted;}
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
  async function close(s){
@@ -19,7 +21,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
    else{s.rows.push(next);if(s.rows.length>1000)s.rows.shift();}
-   chart.updateCandle(next);
+   chart.updateCandle(next);notify(s,'candle');
   }
   onQuote({symbol:s.symbol,mid:q.mid,bid:q.bid,ask:q.ask,providerTime:q.time,ageMs:now()-q.time});
   status(s,'live');
@@ -36,7 +38,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
    s.rows=rows.slice(-1000);s.lastTick=-Infinity;chart.setCandles(s.rows);
    const pending=s.pending.filter(q=>q.time>=started).sort((a,b)=>a.time-b.time);
    s.pending=[];s.loading=false;
-   status(s,'awaiting-tick');
+   status(s,'awaiting-tick');notify(s,'history');
    for(const q of pending)tick(s,q);
   }catch(e){if(!current(s))return;s.loading=false;s.pending=[];status(s,'history-error');throw e;}
  }
@@ -55,6 +57,6 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   }catch(e){if(current(s)){status(s,'error');await close(s);throw e;}}
  }
  function candles(){return session?.rows.map(c=>({...c}))||[];}
- async function dispose(){if(disposed)return;disposed=true;const old=session;session=null;await close(old);}
- return {open,candles,dispose};
+ async function dispose(){if(disposed)return;disposed=true;listeners.clear();const old=session;session=null;await close(old);}
+ return {open,candles,subscribeData,dispose};
 }

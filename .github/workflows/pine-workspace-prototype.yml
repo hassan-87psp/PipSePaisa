@@ -27,7 +27,7 @@ jobs:
         working-directory: development/pine-workspace
         run: |
           node --check editor.mjs
-          node --test pine-dependencies.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs pine-input-schema.test.mjs pine-output.test.mjs prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
+          node --test refresh-scheduler.test.mjs pine-dependencies.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs pine-input-schema.test.mjs pine-output.test.mjs prototype.test.mjs oanda-feed.test.mjs biquote-feed.test.mjs live-chart-controller.test.mjs drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
           node --check drawing-tools.mjs
           node graphics-compatibility-probe.mjs
           timeout 80s node snapshot-live-test.mjs
