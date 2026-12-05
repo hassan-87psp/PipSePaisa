@@ -29,5 +29,24 @@ function drawChartGeometry(ctx,rows,project,width,rectangleAlpha){
   else if(row.kind==='fibonacci'){for(const n of [0,.236,.382,.5,.618,.786,1]){const p=row.points[0],q=project({time:p.time,price:p.price+(row.points[1].price-p.price)*n});if(q){line(Math.min(a.x,b.x),q.y,Math.max(a.x,b.x),q.y);ctx.font='11px sans-serif';ctx.fillText(n.toFixed(3),Math.min(a.x,b.x)+4,q.y-3);}}}
  }
 }
-Object.defineProperty(globalThis,'PSPChartCore',{value:Object.freeze({normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds,drawChartGeometry}),configurable:false,writable:false});
+// One frame per chart; only visual state coalesces, never market events.
+// Full bounded snapshot on prolonged hidden-tab backlog or visual history budget rollover.
+function createFrameScheduler({set,update,request=globalThis.requestAnimationFrame?.bind(globalThis),cancel=globalThis.cancelAnimationFrame?.bind(globalThis),mono=()=>globalThis.performance?.now?.()??Date.now(),limit=1000,pendingLimit=128,onError=()=>{}}={}){
+ if(typeof set!=='function'||typeof update!=='function'||!Number.isSafeInteger(limit)||limit<1||limit>5000||!Number.isSafeInteger(pendingLimit)||pendingLimit<1||pendingLimit>512)throw Error('Invalid frame scheduler');
+ let rows=[],pending=new Map(),frame=null,epoch=0,disposed=false,replace=false,lastFrame=null;const durations=[],intervals=[];
+ const counts={scheduled:0,completed:0,incremental:0,full:0,coalesced:0,peakPending:0,recoveries:0,errors:0};
+ const remember=(a,x)=>{if(a.length>=256)a.shift();a.push(x);};
+ function flush(){if(disposed)return;if(frame!==null)cancel?.(frame);frame=null;const begin=mono();if(lastFrame!==null)remember(intervals,begin-lastFrame);lastFrame=begin;try{if(replace){set(rows);counts.full++;replace=false;}else for(const row of pending.values()){update(row);counts.incremental++;}pending.clear();counts.completed++;}catch(e){counts.errors++;pending.clear();replace=true;onError(e);}finally{remember(durations,mono()-begin);}}
+ function clear(){epoch++;if(frame!==null){cancel?.(frame);frame=null;}pending.clear();replace=false;}
+ function arm(){if(disposed||frame!==null)return;counts.scheduled++;const token=epoch;if(!request){flush();return;}frame=request(()=>{if(!disposed&&token===epoch)flush();});}
+ function reset(values){if(disposed)throw Error('Chart closed');clear();rows=values.slice(-limit);set(rows);counts.full++;}
+ function push(row){if(disposed)throw Error('Chart closed');const prior=rows.at(-1);if(prior&&row.time<prior.time)throw Error('Out-of-order tick');if(prior&&row.time===prior.time)rows[rows.length-1]=row;else{rows.push(row);if(rows.length>limit){rows.splice(0,Math.max(1,Math.floor(limit/10)));replace=true;counts.recoveries++;}}
+  if(pending.has(row.time))counts.coalesced++;
+  if(!replace){pending.set(row.time,row);counts.peakPending=Math.max(counts.peakPending,pending.size);if(pending.size>=pendingLimit){pending.clear();replace=true;counts.recoveries++;}}
+  arm();
+ }
+ function dispose(){if(disposed)return;disposed=true;clear();rows=[];}
+ return Object.freeze({reset,push,flush,dispose,metrics:()=>({...counts,pending:pending.size,framePending:frame!==null,rows:rows.length,workMs:durations.slice(),intervalMs:intervals.slice()}),snapshot:()=>rows.slice()});
+}
+Object.defineProperty(globalThis,'PSPChartCore',{value:Object.freeze({normalizeChartCandle,normalizeChartCandles,createFrameScheduler,projectChartPoint,chartPaneBounds,drawChartGeometry}),configurable:false,writable:false});
 })();
