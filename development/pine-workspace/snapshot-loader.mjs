@@ -17,15 +17,26 @@ export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000}){
   async function history(tf){
    check();const key=symbol+'/'+tf;
    const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
-   let job=pending.get(key);
-   if(!job){job=(async()=>{
-    const rows=validateSnapshotBars(await feed.candles(symbol,tf,Math.min(1000,Math.max(500,minBars)),signal));
-    check();if(rows.length<minBars)throw Error('Insufficient '+tf+' history: '+rows.length+' of '+minBars+' bars');
-    if(cache.size>=32)cache.delete(cache.keys().next().value);
-    cache.set(key,{at:now(),rows});return rows;
-   })();pending.set(key,job);}
-   try{const rows=await job;check();if(rows.length<minBars)throw Error('Insufficient '+tf+' history');return rows;}
-   finally{if(pending.get(key)===job)pending.delete(key);}
+   const count=Math.min(1000,Math.max(500,minBars));
+   // Different depths must not share a shallower request. A caller's abort
+   // signal must never cancel another caller's independent request.
+   const jobKey=key+'/'+count;
+   let job=signal?undefined:pending.get(jobKey);
+   if(!job){
+    job=(async()=>{
+     const rows=validateSnapshotBars(await feed.candles(symbol,tf,count,signal));
+     check();
+     const existing=cache.get(key);
+     if(!existing||now()-existing.at>=ttlMs||rows.length>=existing.rows.length){
+      if(!cache.has(key)&&cache.size>=32)cache.delete(cache.keys().next().value);
+      cache.set(key,{at:now(),rows});
+     }
+     return rows;
+    })();
+    if(!signal)pending.set(jobKey,job);
+   }
+   try{const rows=await job;check();if(rows.length<minBars)throw Error('Insufficient '+tf+' history: '+rows.length+' of '+minBars+' bars (provider request limit '+count+')');return rows;}
+   finally{if(!signal&&pending.get(jobKey)===job)pending.delete(jobKey);}
   }
   const historyRows={};
   for(const tf of targets){historyRows[tf]=await history(tf);check();}
