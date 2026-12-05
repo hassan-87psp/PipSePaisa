@@ -142,6 +142,17 @@ function catalogueCategory(symbol,type){
  if(['crypto','cryptocurrency','cryptocurrencies','cryptos'].includes(t))return 'crypto';
  return 'other';
 }
+// Display-only scale inferred from actual numeric observations, never a broker tick-size claim.
+function observedDisplayPrecision(values,minimum=2){
+ if(!Number.isInteger(minimum)||minimum<0||minimum>12)throw Error('Invalid display precision');
+ let digits=minimum;
+ for(const value of values){
+  if(!Number.isFinite(value)||value<=0)continue;
+  const [mantissa,exponent='0']=Number(value.toPrecision(14)).toString().split('e');
+  digits=Math.max(digits,Math.min(12,Math.max(0,(mantissa.split('.')[1]||'').length-Number(exponent))));
+ }
+ return digits;
+}
 function validateCatalogue(raw){
  if(!Array.isArray(raw)||!raw.length||raw.length>4096)throw Error('Invalid symbol catalogue');
  const seen=new Set();
@@ -176,7 +187,7 @@ function createInstrumentCatalogue({load,clock=Date.now,minimumRefreshMs=60000}=
     if(!row||typeof row.symbol!=='string'||! /^[A-Z0-9._-]{1,32}$/.test(row.symbol)||next.has(row.symbol)||row.provider!=='biquote'||row.providerSymbol!==row.symbol||row.instrument!=='BIQUOTE:'+row.symbol||typeof row.type!=='string'||typeof row.description!=='string')throw Error('Invalid catalogue identity');
     const category=catalogueCategory(row.symbol,row.type),currencyPair=/^[A-Z]{6}$/.test(row.symbol)&&(category.startsWith('forex-')||category==='metals');
     const base=currencyPair?row.symbol.slice(0,3):null,quote=currencyPair?row.symbol.slice(3):null;
-    next.set(row.symbol,Object.freeze({id:row.instrument,symbol:row.symbol,provider:row.provider,providerSymbol:row.providerSymbol,description:row.description,type:row.type,category,listed:true,verifiedAt:at,exchange:row.exchange??null,upstreamSource:row.upstreamSource??null,brokerActive:row.brokerActive??null,recentlyQuoted:row.recentlyQuoted===true?true:null,baseCurrency:base,quoteCurrency:quote,pipConvention:category.startsWith('forex-')&&quote?(quote==='JPY'?0.01:0.0001):null,contractType:null,pricePrecision:null,minimumIncrement:null,session:null,timezone:null,quoteAvailable:null,streamingAvailable:null,historicalAvailable:null}));
+    next.set(row.symbol,Object.freeze({id:row.instrument,symbol:row.symbol,provider:row.provider,providerSymbol:row.providerSymbol,description:row.description,type:row.type,category,listed:true,verifiedAt:at,exchange:row.exchange??null,upstreamSource:row.upstreamSource??null,brokerActive:row.brokerActive??null,recentlyQuoted:row.recentlyQuoted===true?true:null,baseCurrency:base,quoteCurrency:quote,pipConvention:(category==='forex-majors'||category==='forex-crosses')&&quote?(quote==='JPY'?0.01:0.0001):null,priceBasis:'midpoint-derived',historyPriceBasis:'provider-ohlc',contractType:null,pricePrecision:null,minimumIncrement:null,session:null,timezone:null,quoteAvailable:null,streamingAvailable:null,historicalAvailable:null}));
    }
    removed=new Set([...entries.keys()].filter(k=>!next.has(k)));entries=next;verifiedAt=at;return snapshot();
   })();
@@ -267,7 +278,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
  };
 }
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,validateCatalogue,createInstrumentCatalogue,catalogueCategory,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,observedDisplayPrecision,validateCatalogue,createInstrumentCatalogue,catalogueCategory,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
 })();
 
 /* Common market-data protocol and adapter lifecycle. No private keys, new provider endpoints or activation switches. */

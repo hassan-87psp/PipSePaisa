@@ -14,16 +14,26 @@ function createPineChart(root){
   const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
-  let lastTime=-Infinity;
+  let lastTime=-Infinity,displayPrecision=2,formatter=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  // The chart library requires a display step. This is not a verified provider minimum increment.
+  function setDisplayPrecision(digits){
+   if(digits===displayPrecision)return;
+   displayPrecision=digits;formatter=new Intl.NumberFormat('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+   candleSeries.applyOptions({priceFormat:{type:'price',precision:digits,minMove:10**(-digits)}});
+  }
+  function observePrices(values){setDisplayPrecision(globalThis.PSPBiquoteCore.observedDisplayPrecision(values,displayPrecision));}
+  function resetPricePrecision(){setDisplayPrecision(2);}
+  function formatPrice(value){observePrices([value]);return formatter.format(value);}
   const frames=createFrameScheduler({set:values=>candleSeries.setData(values),update:value=>candleSeries.update(value),onError:e=>console.warn('Chart render:',e.message)});
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
     const values=normalizeChartCandles(rows);
+    if(values.length)observePrices(values.flatMap(v=>[v.open,v.high,v.low,v.close]));
     const first=lastTime===-Infinity;frames.reset(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
-    const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
+    const value=normalizeChartCandle(row);observePrices([value.open,value.high,value.low,value.close]);if(value.time<lastTime)throw new Error('Out-of-order tick');
     frames.push(value);lastTime=value.time;
   }
   function add(id,plots){
@@ -51,7 +61,7 @@ function createPineChart(root){
     scale.setVisibleLogicalRange({from:center-width/2,to:center+width/2});
   }
   function fit(){if(!disposed&&lastTime!==-Infinity)chart.timeScale().fitContent();}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,renderMetrics:frames.metrics,layerCount:()=>active.size};
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,resetPricePrecision,formatPrice,renderMetrics:frames.metrics,layerCount:()=>active.size};
 }
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
@@ -160,7 +170,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   const releaseHandoff=session?.symbol===symbol&&feed.retain?feed.retain(symbol):()=>{};
   close(session);
   const s={symbol,resolution,engine:createIncrementalEngine({symbol,resolution}),source:null,sourceEpoch:0,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
-  s.releaseHandoff=releaseHandoff;session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
+  s.releaseHandoff=releaseHandoff;session=s;chart.resetPricePrecision?.();chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
@@ -268,10 +278,10 @@ const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal
 const catalogueSearch=document.getElementById('instrument-search'),catalogueCategory=document.getElementById('instrument-category'),catalogueStatus=document.getElementById('catalogue-status'),catalogueRefresh=document.getElementById('catalogue-refresh');
 // Read-only source identity. No comparative ranking is shown for the only eligible provider.
 status.dataset.provider='biquote';
-const priceFormatter=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
+// Quote and price axis share the same observed display scale; provider tick size remains unknown.
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;const formatted=priceFormatter.format(q.mid);if(price.textContent!==formatted)price.textContent=formatted;price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;const formatted=chart.formatPrice(q.mid);if(price.textContent!==formatted)price.textContent=formatted;price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
 const timeframeButtons=[...document.querySelectorAll('[data-resolution]')];
 function syncTimeframeButtons(){for(const b of timeframeButtons)b.setAttribute('aria-pressed',String(b.dataset.resolution===resolution.value));}
 for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.value===b.dataset.resolution)return;resolution.value=b.dataset.resolution;void open();});

@@ -96,3 +96,18 @@ test('recent catalogue uses documented picker endpoint while active discovery re
  assert.equal(reg.get('XAUUSD').brokerActive,false);assert.equal(reg.get('XAUUSD').recentlyQuoted,true);assert.equal(reg.get('XAUUSD').quoteAvailable,null);
  reg.dispose();
 });
+
+test('display scale retains genuine small prices and JPY fractional quotes without inventing tick sizes',()=>{
+ assert.equal(catalogueCore.observedDisplayPrecision([1950.12,1950.1]),2);
+ assert.equal(catalogueCore.observedDisplayPrecision([1.08342,1.08341]),5);
+ assert.equal(catalogueCore.observedDisplayPrecision([151.123,151.12]),3);
+ assert.equal(catalogueCore.observedDisplayPrecision([0.000003495]),9);
+ assert.equal(catalogueCore.observedDisplayPrecision([0.1+0.2]),2);
+ assert.equal(catalogueCore.observedDisplayPrecision([NaN,-1,0]),2);
+ assert.equal(catalogueCore.observedDisplayPrecision([1.1],5),5);
+});
+test('exotic pip increment remains unknown instead of applying the major-pair convention blindly',async()=>{
+ const reg=catalogueCore.createInstrumentCatalogue({load:async()=>[catalogueRow('USDCNH'),catalogueRow('USDJPY'),catalogueRow('EURGBP')]});
+ await reg.refresh();assert.equal(reg.get('USDCNH').pipConvention,null);assert.equal(reg.get('USDJPY').pipConvention,0.01);
+ assert.equal(reg.get('EURGBP').pipConvention,0.0001);assert.equal(reg.get('USDJPY').minimumIncrement,null);reg.dispose();
+});

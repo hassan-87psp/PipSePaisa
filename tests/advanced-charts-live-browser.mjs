@@ -193,20 +193,32 @@ try{
  const matrixErrors=[];matrixPage.on('pageerror',e=>matrixErrors.push(e.message));
  await matrixPage.goto('http://127.0.0.1:'+server.address().port);
  const matrixFrame=matrixPage.frameLocator('iframe');
- const cases=[['XAUUSD','1'],['EURUSD','5'],['GBPUSD','15'],['USDJPY','30'],['XAGUSD','60'],['BTCUSD','240'],['BTCUSD','D']];
+ await matrixFrame.locator('#catalogue-status').filter({hasText:/Biquote recent catalogue/}).waitFor({timeout:30000});
+ const selectorStart=performance.now();
+ await matrixFrame.locator('#instrument-category').selectOption('metals');
+ await matrixFrame.locator('#instrument-search').fill('silver');
+ assert.equal(await matrixFrame.locator('#symbol option[value="XAGUSD"]').count(),1);
+ assert.equal(await matrixFrame.locator('#symbol option[value="EURUSD"]').count(),0);
+ await matrixFrame.locator('#instrument-category').selectOption('all');
+ await matrixFrame.locator('#instrument-search').fill('eur/usd');
+ assert.equal(await matrixFrame.locator('#symbol option[value="EURUSD"]').count(),1);
+ await matrixFrame.locator('#instrument-search').fill('');
+ await matrixFrame.locator('#instrument-category').selectOption('all');
+ console.log('STEP08 browser actual filter/search interaction ms',performance.now()-selectorStart);
+ const cases=[['XAUUSD','1'],['EURUSD','5'],['GBPUSD','15'],['USDJPY','30'],['XAGUSD','60'],['AUDUSD','1'],['USDCAD','1'],['USDCHF','1'],['NZDUSD','1'],['BTCUSD','240'],['ETHUSD','1'],['BTCUSD','D']];
  for(const [symbol,resolution] of cases){
   const expected=matrixIntervals[resolution];
   const response=matrixPage.waitForResponse(r=>{const u=new URL(r.url());return u.hostname==='biquote.io'&&u.pathname==='/api/'+symbol+'/ohlc'&&u.searchParams.get('interval')===expected&&r.ok();},{timeout:45000});
   // Set both values before firing a single change event to avoid obsolete intermediate requests.
   await matrixFrame.locator('#symbol').evaluate((el,values)=>{el.value=values[0];document.getElementById('resolution').value=values[1];el.dispatchEvent(new Event('change'));},[symbol,resolution]);
-  await response;
+  const switchStart=performance.now();await response;
   await matrixFrame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
   assert.equal(await matrixFrame.locator('#symbol').inputValue(),symbol);
   assert.equal(await matrixFrame.locator('#resolution').inputValue(),resolution);
   await matrixFrame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
   const bars=Number(await matrixFrame.locator('#history-status').getAttribute('data-available'));const cap=Number(await matrixFrame.locator('#history-status').getAttribute('data-limit'));assert.ok(bars>0&&bars<=cap);
   assert.ok(await matrixFrame.locator('#chart canvas').count());
-  console.log('PASS mobile chart symbol/timeframe switching',symbol,expected);
+  console.log('PASS mobile chart symbol/timeframe switching',symbol,expected,'history ready ms',performance.now()-switchStart);
  }
  assert.ok(await matrixFrame.locator('#resolution').isVisible());assert.equal(await matrixFrame.locator('[data-resolution="1"]').isVisible(),false);
  const mobileLayout=await matrixFrame.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,height:el.scrollHeight,viewportHeight:innerHeight,chart:document.getElementById('chart').getBoundingClientRect().height}));
