@@ -1,19 +1,22 @@
 // Fetch only explicitly requested, provider-supported histories outside the isolated runtime.
 // Do not synthesize missing weekly/monthly data or pass private script source to a provider.
 import {validateSnapshotBars} from './snapshot-provider.mjs';
+import {aggregateCompleteDaily} from './daily-aggregation.mjs';
 const supported=new Set(['1','5','15','30','60','240','D']);
-export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000}){
- const cache=new Map(),pending=new Map();let generation=0,closed=false;
- function clear(){generation++;cache.clear();pending.clear();}
+export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000,allowDerived=false}){
+ const cache=new Map(),pending=new Map(),coverageMap=new Map();let generation=0,closed=false;
+ function clear(){generation++;cache.clear();pending.clear();coverageMap.clear();}
  async function load({symbol,chartResolution,candles,resolutions,minBars=1,signal}){
   if(closed)throw Error('Snapshot loader closed');
   if(!/^[A-Z0-9._-]{1,32}$/.test(symbol)||!supported.has(chartResolution)||!Array.isArray(resolutions)||resolutions.length>8||!Number.isInteger(minBars)||minBars<1||minBars>5000)throw Error('Invalid snapshot request');
   const targets=[...new Set(resolutions)].filter(tf=>tf!==chartResolution);
-  if(targets.some(tf=>!supported.has(tf)))throw Error('Requested timeframe history unavailable from provider');
+  if(targets.some(tf=>!supported.has(tf)&&!(allowDerived&&['W','M'].includes(tf))))throw Error('Requested timeframe history unavailable from provider');
   const base=validateSnapshotBars(candles);
   if(base.length<minBars)throw Error('Insufficient chart history: '+base.length+' of '+minBars+' bars');
   const epoch=generation;
   const check=()=>{if(closed||epoch!==generation||signal?.aborted)throw Error('Snapshot request superseded');};
+  function record(tf,rows,extra={}){const key=symbol+'/'+tf;if(coverageMap.size>=64&&!coverageMap.has(key))coverageMap.delete(coverageMap.keys().next().value);coverageMap.set(key,{available:rows.length,first:rows[0]?.openTime??null,last:rows.at(-1)?.closeTime??null,...extra});}
+  record(chartResolution,base);
   async function history(tf){
    check();const key=symbol+'/'+tf;
    const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
@@ -39,9 +42,19 @@ export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000}){
    finally{if(!signal&&pending.get(jobKey)===job)pending.delete(jobKey);}
   }
   const historyRows={};
-  for(const tf of targets){historyRows[tf]=await history(tf);check();}
-  const symbolInfo=await metadata(symbol);check();
+  let symbolInfo,daily=null;
+  for(const tf of targets){
+   if(['W','M'].includes(tf)){
+    symbolInfo??=await metadata(symbol);check();
+    daily??=await history('D');check();
+    const result=aggregateCompleteDaily(daily,tf,{symbolInfo,allowDerived,asOf:Math.min(now(),base.at(-1).closeTime+1)});
+    record(tf,result.candles,{derived:true,incompletePeriods:result.incomplete.length});
+    if(result.candles.length<minBars)throw Error('Insufficient '+tf+' history: '+result.candles.length+' of '+minBars+' complete periods');
+    historyRows[tf]=result.candles;
+   }else{historyRows[tf]=await history(tf);check();record(tf,historyRows[tf]);}
+  }
+  symbolInfo??=await metadata(symbol);check();
   return {symbol,chartResolution,history:historyRows,symbolInfo};
  }
- return {load,clear,dispose(){closed=true;clear();}};
+ return {load,coverage:(symbol,tf)=>{const value=coverageMap.get(symbol+'/'+tf);return value?{...value}:null;},clear,dispose(){closed=true;clear();}};
 }
