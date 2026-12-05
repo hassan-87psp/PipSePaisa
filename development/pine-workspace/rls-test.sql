@@ -29,6 +29,14 @@ do $$ begin
     update public.psp_private_pine_scripts set user_id='00000000-0000-0000-0000-000000000001' where name='B';
     raise exception 'ownership transfer accepted';
   exception when insufficient_privilege then null; end;
+  update public.psp_private_pine_scripts set display_settings='{"lineColor":"#2468ac","lineWidth":4}' where name='B';
+  if not found then raise exception 'own settings update denied'; end if;
+  begin
+    update public.psp_private_pine_scripts set display_settings='{"lineColor":"red","lineWidth":99}' where name='B';
+    raise exception 'invalid settings accepted';
+  exception when check_violation then null; end;
+  update public.psp_private_pine_scripts set display_settings='{"lineColor":"#000000","lineWidth":1}' where name='A';
+  if found then raise exception 'cross-account settings update'; end if;
   update public.psp_private_pine_scripts set name='B edited' where name='B';
   if not found then raise exception 'own update denied'; end if;
 end $$;
