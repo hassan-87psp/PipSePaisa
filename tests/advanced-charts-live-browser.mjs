@@ -25,6 +25,23 @@ const restored=reconcileHistory(rows,[{...events[0],close:2001,providerClosed:fa
 await stop();receive(raw);assert.equal(events.length,1);
 const stop2=await feed.subscribe('XAUUSD',{resolution:'1',onTick:()=>{},onCandle:c=>events.push(c)});assert.equal(calls.filter(c=>c[0]==='SubscribeCandles').length,2);await stop2();
 console.log('PASS completed provider candle validation, reconciliation, stale history protection and resubscription');
+// Verify session drawing semantics using the exact production implementation.
+const drawingCore=source.slice(source.indexOf('function createDrawingSession(){'),source.indexOf('function mountSessionDrawings('));
+const drawing=vm.runInContext(drawingCore+'\n;createDrawingSession()',context);
+drawing.open('XAUUSD','1');drawing.select('trendline');
+assert.equal(drawing.add({time:100,price:2000}),false);
+assert.equal(drawing.add({time:160,price:2010}),true);
+assert.equal(drawing.rows().length,1);assert.equal(drawing.rows()[0].kind,'trendline');
+drawing.select('rectangle');drawing.add({time:100,price:2000});drawing.cancel();
+assert.equal(drawing.rows().length,1);
+drawing.select('horizontal');assert.equal(drawing.add({time:100,price:NaN}),false);
+assert.equal(drawing.add({time:100,price:1990}),true);
+drawing.open('EURUSD','1');assert.equal(drawing.rows().length,0);
+drawing.open('XAUUSD','5');assert.equal(drawing.rows().length,0);
+drawing.open('XAUUSD','1');assert.equal(drawing.rows().length,2);
+drawing.undo();assert.equal(drawing.rows().length,1);
+drawing.select('fibonacci');drawing.add({time:100,price:2000});drawing.add({time:160,price:2020});assert.equal(drawing.rows().at(-1).kind,'fibonacci');
+console.log('PASS drawing selection, cancellation, undo and symbol/timeframe isolation');
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -51,6 +68,16 @@ try{
  const desktopLayout=await frame.locator('body').evaluate(el=>({width:el.scrollWidth,viewport:innerWidth,height:el.scrollHeight,viewportHeight:innerHeight,chart:document.getElementById('chart').getBoundingClientRect().height}));
  assert.ok(desktopLayout.width<=desktopLayout.viewport+1&&desktopLayout.height<=desktopLayout.viewportHeight+1&&desktopLayout.chart>400,'Chart must fit desktop without scrolling');
  console.log('PASS desktop compact chart toolbar and viewport fitting');
+ await frame.locator('[data-drawing="horizontal"]').click();
+ assert.equal(await frame.locator('[data-drawing="horizontal"]').getAttribute('aria-pressed'),'true');
+ await frame.locator('#draw-cancel').click();
+ assert.equal(await frame.locator('[data-drawing="horizontal"]').getAttribute('aria-pressed'),'false');
+ await frame.locator('[data-drawing="trendline"]').click();
+ const chartArea=frame.locator('#chart');await chartArea.click({position:{x:160,y:100}});
+ await chartArea.click({position:{x:220,y:140}});
+ assert.equal(await frame.locator('[data-drawing="trendline"]').getAttribute('aria-pressed'),'false','Two valid anchors complete drawing');
+ await frame.locator('#draw-undo').click();
+ console.log('PASS chart drawing toolbar and anchor interaction');
  const first=await frame.locator('#price').innerText();assert.notEqual(first,'—');
  let changed=false;
  for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const p=await frame.locator('#price').innerText();if(p!==first&&p!=='—'){changed=true;break;}}
