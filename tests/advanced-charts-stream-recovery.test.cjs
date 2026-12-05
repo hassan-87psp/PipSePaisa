@@ -4,9 +4,9 @@ function fixture(){
  let clock=Date.parse('2026-12-04T12:00:00Z'),seq=0;const timers=new Map(),attempts=[],states=[],quotes=[];
  function timer(fn,ms,repeat){const id=++seq;timers.set(id,{fn,ms,at:clock+ms,repeat});return id;}
  const context={Date,AbortController,document:{hidden:false},setTimeout:(f,n)=>timer(f,n,false),setInterval:(f,n)=>timer(f,n,true),clearTimeout:id=>timers.delete(id),clearInterval:id=>timers.delete(id)};
- const a=source.indexOf('const intervals='),b=source.indexOf('// Controllable chart adapter.',a),c=source.indexOf('function createLiveChartController('),d=source.indexOf('const chart=createPineChart',c);
+ const a=source.indexOf('const {intervals,durations,historyCaps,'),b=source.indexOf('// Controllable chart adapter.',a),c=source.indexOf('function createLiveChartController('),d=source.indexOf('const chart=createPineChart',c);
  assert.ok(a>=0&&b>a&&c>b&&d>c);
- const {createLiveChartController}=vm.runInNewContext(source.slice(a,b)+source.slice(c,d)+';({createLiveChartController})',context);
+ const {createLiveChartController}=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+'\n'+source.slice(a,b)+source.slice(c,d)+';({createLiveChartController})',context);
  const settle=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  async function advance(ms){const end=clock+ms;while(true){const next=[...timers.entries()].filter(([,v])=>v.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;const [id,v]=next;clock=v.at;if(v.repeat)v.at+=v.ms;else timers.delete(id);v.fn();await settle();}clock=end;await settle();}
  const feed={candles:async()=>[{openTime:Math.floor(clock/60000)*60000,open:3700,high:3700,low:3700,close:3700,volume:1,isOpen:true}],latest:async()=>{throw Error('fixture REST offline');},subscribe:async(symbol,handlers)=>{const a={symbol,handlers,stopped:false};attempts.push(a);return async()=>{a.stopped=true;};}};
