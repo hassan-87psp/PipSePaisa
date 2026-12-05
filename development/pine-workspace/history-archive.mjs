@@ -15,7 +15,7 @@ function context(c){
  if(!c||typeof c.provider!=='string'||! /^[a-z][a-z0-9-]{1,63}$/.test(c.provider)||! /^[A-Z0-9:._-]{1,80}$/.test(c.instrument)||! /^[A-Z0-9._/-]{1,80}$/.test(c.providerSymbol)||!Object.hasOwn(targets,c.resolution)||!['provider-ohlc','midpoint','bid','ask','last-traded','indicative','midpoint-derived','unknown'].includes(c.priceBasis)||typeof c.contract!=='string'||!c.contract||c.contract.length>128)throw Error('Invalid archive context');
  return Object.freeze({...c});
 }
-export function archiveKey(c){c=context(c);return JSON.stringify([c.provider,c.instrument,c.providerSymbol,c.contract,c.resolution,c.priceBasis]);}
+export function archiveKey(c){c=context(c);return JSON.stringify([c.provider,c.instrument,c.providerSymbol,c.contract,c.resolution,c.priceBasis,c.session??null]);}
 function boundary(c,row){
  const width=M.WIDTH[M.TF[c.resolution]];
  if(width)return row.openTime%width===0&&row.closeTime===row.openTime+width-1;
@@ -74,10 +74,11 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
   if(includeOpen&&open&&open.openTime>=from&&open.openTime<before&&(!rows.length||open.openTime>rows.at(-1).closeTime)&&open.closeTime>=now())rows.push({...open});
   return rows.slice(-limit);
  }
+ function gapRecords(k,d){return gapsStmt.all(k).map(g=>{const closure=fixture&&Array.isArray(d.closures)?d.closures.find(x=>x.from<=g.after+1&&x.to>=g.before&&['scheduled-market-closure','holiday','maintenance'].includes(x.status)):null;return {...g,status:closure?.status??'unclassified-session-gap'};});}
  function coverage(c){
-  const [k,d]=get(c),v=countStmt.get(k),s=stateStmt.get(k),gaps=gapsStmt.all(k).map(g=>({...g,status:'unclassified-session-gap'}));
+  const [k,d]=get(c),v=countStmt.get(k),s=stateStmt.get(k),gaps=gapRecords(k,d);
   const available=v.n,complete=available,shortfall=Math.max(0,d.target-complete);
-  return {provider:d.provider,instrument:d.instrument,resolution:d.resolution,target:d.target,retention:d.retention,available,complete,incomplete:current.has(k)?1:0,first:v.first,last:v.last,latest:v.latest,shortfall,possibleGaps:gaps.length,gaps:gaps.slice(0,1000),gapsTruncated:gaps.length>1000,lastSync:s.last_success,lastAttempt:s.last_attempt,stale:!freshness.has(k)||now()-freshness.get(k)>120000,state:s.state,revision:s.revision,detail:s.detail,retryAt:s.retry_at,permission:fixture?'isolated-fixture-only':'authorized',cursor:s.cursor};
+  return {provider:d.provider,instrument:d.instrument,resolution:d.resolution,target:d.target,retention:d.retention,available,complete,incomplete:current.has(k)?1:0,first:v.first,last:v.last,latest:v.latest,shortfall,possibleGaps:gaps.filter(g=>g.status==='unclassified-session-gap').length,scheduledClosures:gaps.filter(g=>g.status!=='unclassified-session-gap').length,gaps:gaps.slice(0,1000),gapsTruncated:gaps.length>1000,lastSync:s.last_success,lastAttempt:s.last_attempt,stale:!freshness.has(k)||now()-freshness.get(k)>120000,state:s.state,revision:s.revision,detail:s.detail,retryAt:s.retry_at,permission:fixture?'isolated-fixture-only':'authorized',cursor:s.cursor};
  }
  function store(k,d,rows,at){
   authorize(d);if(!fixture&&rows.some(r=>r.aggregationProvenance))requireEligible(d.provider,{use:'derived',instrument:d.instrument});capacity(rows.length);let changed=0;db.exec('BEGIN IMMEDIATE');
@@ -101,7 +102,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
    for(let page=0;page<maxPages;page++){
     if(signal.aborted||closed)throw Error('History cancelled');authorize(d);const v=countStmt.get(k);
     // A provider without documented pagination receives only its existing latest-window request.
-    const gap=d.pagination?gapsStmt.all(k)[0]:null;
+    const gap=d.pagination?gapRecords(k,d).find(g=>g.status==='unclassified-session-gap'):null;
     const recoveringGap=gap&&!cursor&&page===0;
     const backfill=!cursor&&!recoveringGap&&(s.state==='partial-coverage'||page>0)&&v.n<d.target;
     const request={context:d,limit:d.pageSize,...(d.pagination?{cursor,after:!cursor&&!backfill&&!recoveringGap&&page===0?v.latest:null,before:recoveringGap?gap.before:backfill?v.first:null,from:recoveringGap?gap.after+1:null}: {})};
@@ -121,7 +122,7 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
     progress.run('synchronizing',at,null,cursor,null,null,0,k);
     if(!d.pagination||exhausted||!cursor||countStmt.get(k).n>=d.target)break;
    }
-   const n=countStmt.get(k).n,hasGap=gapsStmt.all(k).length>0,st=n>=d.target?(hasGap?'gap-detected':'target-achieved'):exhausted?'provider-history-exhausted':'partial-coverage';
+   const n=countStmt.get(k).n,hasGap=gapRecords(k,d).some(g=>g.status==='unclassified-session-gap'),st=n>=d.target?(hasGap?'gap-detected':'target-achieved'):exhausted?'provider-history-exhausted':'partial-coverage';
    progress.run(st,at,now(),cursor,null,null,changed?1:0,k);freshness.set(k,now());return coverage(k);
   }catch(e){const retry=e.status===429||e.status===503?Math.max(now()+1000,e.retryAt??now()+60000):now()+1000;if(e.status===429||e.status===503)blockedUntil=Math.max(blockedUntil,retry);
    if(!closed)progress.run(failState(e),at,null,cursor,retry,String(e.message).slice(0,160),changed?1:0,k);throw e;

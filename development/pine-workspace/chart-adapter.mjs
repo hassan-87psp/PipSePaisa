@@ -13,17 +13,20 @@ export function createPineChart(root){
   let disposed=false;
   let lastTime=-Infinity,baseCandles=[];
   function colored(row){let color;for(const layer of active){const c=layer.colors.get(row.time);if(c)color=c;}return color?{...row,color,borderColor:color,wickColor:color}:row;}
-  const frames=createFrameScheduler({set:values=>candleSeries.setData(values.map(colored)),update:value=>candleSeries.update(colored(value)),onError:e=>console.warn('Chart render:',e.message)});
+  const frames=createFrameScheduler({limit:5000,set:values=>candleSeries.setData(values.map(colored)),update:value=>candleSeries.update(colored(value)),onError:e=>console.warn('Chart render:',e.message)});
   function syncCandleColors(){frames.reset(baseCandles);}
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
     const values=normalizeChartCandles(rows);
-    baseCandles=values;syncCandleColors();lastTime=values.at(-1)?.time??-Infinity;chart.timeScale().fitContent();
+    const scale=chart.timeScale(),range=scale.getVisibleLogicalRange(),anchor=baseCandles[0]?.time;
+    const shift=anchor==null?-1:values.findIndex(c=>c.time===anchor);
+    baseCandles=values;syncCandleColors();lastTime=values.at(-1)?.time??-Infinity;
+    if(range&&shift>=0&&values.length)scale.setVisibleLogicalRange({from:range.from+shift,to:range.to+shift});else if(values.length)scale.fitContent();
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
     const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
-    if(value.time===lastTime)baseCandles[baseCandles.length-1]=value;else{baseCandles.push(value);if(baseCandles.length>1000)baseCandles.splice(0,100);}frames.push(value);lastTime=value.time;
+    if(value.time===lastTime)baseCandles[baseCandles.length-1]=value;else{baseCandles.push(value);if(baseCandles.length>5000)baseCandles.splice(0,500);}frames.push(value);lastTime=value.time;
   }
   function add(id,plots,settings={}){
     if(disposed)throw new Error('Chart closed');
@@ -50,6 +53,7 @@ export function createPineChart(root){
   function dispose(){if(disposed)return;disposed=true;frames.dispose();for(const layer of active)layer.unmountTables?.();active.clear();graphics.dispose();markers.detach();chart.remove();}
   function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
+  function onNeedOlder(fn){let armed=true;const cb=range=>{if(!range)return;if(range.from>30){armed=true;return;}if(armed&&baseCandles.length){armed=false;fn();}};chart.timeScale().subscribeVisibleLogicalRangeChange(cb);return ()=>chart.timeScale().unsubscribeVisibleLogicalRangeChange(cb);}
   function paneBounds(){return chartPaneBounds(root,chart);}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,renderMetrics:frames.metrics,layerCount:()=>active.size};
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,renderMetrics:frames.metrics,onNeedOlder,historyView:()=>({range:chart.timeScale().getVisibleLogicalRange(),rows:candleSeries.data().map(r=>({time:r.time,open:r.open,high:r.high,low:r.low,close:r.close}))}),setHistoryView:range=>chart.timeScale().setVisibleLogicalRange(range),layerCount:()=>active.size};
 }

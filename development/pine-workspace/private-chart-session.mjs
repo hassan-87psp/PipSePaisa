@@ -25,7 +25,7 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
  }:undefined;
  const pine=createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot});
  const drawing=createDrawingWorkspace({store:drawingStore,render:()=>{},onStatus:s=>onStatus('drawings',s)});
- let unmountDrawing,unmountEditor,authSubscription,timer,offData,queue=Promise.resolve();
+ let unmountDrawing,unmountEditor,authSubscription,timer,offData,offOlder,queue=Promise.resolve();
  function assertOpen(){if(closed)throw new Error('Session closed');}
  async function checkOwner(){assertOpen();if(await store.identity()!==owner){dispose();throw new Error('Account changed');}assertOpen();}
  async function getCandles(){await checkOwner();if(!chartReady)throw new Error('Chart loading');const rows=controller.candles();if(!rows.length)throw new Error('No valid chart history');return rows;}
@@ -55,14 +55,15 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
  const scheduler=createRefreshScheduler({run:refreshIndicators,onError:e=>{if(!closed)onStatus('indicators',e.message);},delayMs:750});
  function dispose(){
   if(closed)return;closed=true;sequence++;chartReady=false;
-  context?.abort.abort();scheduler.dispose();offData?.();snapshotLoader?.dispose();clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
+  context?.abort.abort();scheduler.dispose();offData?.();offOlder?.();snapshotLoader?.dispose();clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
  }
  try{
   const initialRecords=await pine.load();await checkOwner();
   unmountDrawing=mountDrawingTools({root:chartRoot,toolbar:drawingToolbar,chart,workspace:drawing,onError:e=>onStatus('drawings',e)});
   unmountEditor=mountPineEditor(editorRoot,{workspace:pine,getCandles,restoreOnMount:false,initialRecords});
   authSubscription=client.auth.onAuthStateChange?.((_event,session)=>{if(!session?.user||session.user.id!==owner)dispose();})?.data?.subscription;
-  offData=controller.subscribeData?.(()=>{if(chartReady)scheduler.request();});
+  offData=controller.subscribeData?.(event=>{if(event.kind==='source-transition'&&context){context.abort.abort();context={...context,abort:new AbortController()};snapshotLoader?.clear();pine.chartChanged();}if(chartReady)scheduler.request();});
+  if(controller.canLoadOlder?.()&&chart.onNeedOlder)offOlder=chart.onNeedOlder(()=>{if(chartReady&&!closed){void controller.older().catch(e=>{if(!closed)onStatus('history',e.message);});}});
   // Poll bounded dependency snapshots even if the primary chart has no tick.
   timer=setInterval(()=>{if(chartReady)scheduler.request();},5000);
  }catch(e){dispose();throw e;}

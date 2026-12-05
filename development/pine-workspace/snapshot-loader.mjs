@@ -18,8 +18,8 @@ export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000,all
   function record(tf,rows,extra={}){const key=symbol+'/'+tf;if(coverageMap.size>=64&&!coverageMap.has(key))coverageMap.delete(coverageMap.keys().next().value);coverageMap.set(key,{available:rows.length,first:rows[0]?.openTime??null,last:rows.at(-1)?.closeTime??null,...extra});}
   record(chartResolution,base);
   async function history(tf){
-   check();const key=symbol+'/'+tf+'/'+(feed.historyVersion?.(symbol,tf)??'direct');
-   const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
+   check();const key=symbol+'/'+tf+'/'+(feed.historyVersion?await feed.historyVersion(symbol,tf):'direct');
+   check();const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
    const count=Math.min(1000,Math.max(500,minBars));
    // Different depths must not share a shallower request. A caller's abort
    // signal must never cancel another caller's independent request.

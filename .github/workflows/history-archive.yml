@@ -28,3 +28,19 @@ jobs:
         run: |
           node --test history-archive.test.mjs archive-integration.test.mjs daily-aggregation.test.mjs snapshot-loader.test.mjs snapshot-provider.test.mjs live-chart-controller.test.mjs provider-registry.test.mjs
           node archive-capacity.mjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - working-directory: development/pine-workspace
+        run: npm install --ignore-scripts --no-save --no-audit --no-fund playwright@1.51.1 lightweight-charts@5.0.8 esbuild@0.25.0
+      - working-directory: development/pine-workspace
+        run: npx playwright install --with-deps chromium
+      - working-directory: development/pine-workspace
+        run: timeout 90s node archive-browser.mjs
