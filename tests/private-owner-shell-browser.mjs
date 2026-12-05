@@ -28,6 +28,11 @@ try{
    assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-popups');await page.frameLocator('iframe').locator('#fixture-chart').waitFor();
    assert.equal(await page.locator('#pine-toggle').isEnabled(),true);assert.equal(await page.locator('#private-editor').isVisible(),false);
    assert.equal(await page.locator('#owner-workspace').isVisible(),true);
+   assert.equal(await page.locator('header').count(),0);assert.equal(await page.locator('#editor-bar').evaluate(e=>e.getBoundingClientRect().height),32);
+   await page.locator('#pine-toggle').click();assert.equal(await page.locator('#editor-resize').isVisible(),true);
+   const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
+   await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
+   await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
    await page.evaluate(()=>window.fixtureAuth('SIGNED_OUT',null));assert.equal(await iframe.count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);
    assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(requests,1);
   }else{

@@ -4,10 +4,23 @@ const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
 export function mountOwnerChart({client,request=fetch,doc=document,win=window,prepare=prepareDrawingFrame,loadEditor=()=>import('/development/pine-workspace/storage-only.mjs?v=1')}={}){
  const panel=doc.getElementById('access-panel'),state=doc.getElementById('access-state'),login=doc.getElementById('login'),retry=doc.getElementById('retry-access'),workspace=doc.getElementById('owner-workspace'),host=doc.getElementById('private-chart-host'),editor=doc.getElementById('private-editor'),toggle=doc.getElementById('pine-toggle'),fullscreen=doc.getElementById('workspace-fullscreen');
- let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false;
+ const resize=doc.getElementById('editor-resize'),expand=doc.getElementById('editor-expand');
+ let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
+ function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
+ function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
+ function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
+  if(event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
+  if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
+ }
+ win.addEventListener('message',chartMessage);
+ resize.addEventListener('pointerdown',e=>{resizeDrag={y:e.clientY,height:editor.getBoundingClientRect().height};resize.setPointerCapture(e.pointerId);});
+ resize.addEventListener('pointermove',e=>{if(resizeDrag)sizeEditor(resizeDrag.height+resizeDrag.y-e.clientY);});
+ for(const name of ['pointerup','pointercancel'])resize.addEventListener(name,()=>{resizeDrag=null;});
+ resize.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();sizeEditor(editor.getBoundingClientRect().height+(e.key==='ArrowUp'?30:-30));}});
+ expand.onclick=()=>sizeEditor(editor.getBoundingClientRect().height>win.innerHeight*.65?win.innerHeight*.35:win.innerHeight-110);
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
  function destroy(message,signIn=false){
-  ++epoch;granted=false;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;host.replaceChildren();editor.replaceChildren();editor.hidden=true;toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
+  ++epoch;granted=false;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function call(mode,nonce,signal){
   const {data,error}=await client.auth.getSession();const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
@@ -30,7 +43,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
    if(typeof payload.html!=='string'||payload.html.length>500000||!payload.html.includes('psp-drawing-nonce'))throw Error('Invalid protected workspace response.');
-   owner=id;granted=true;
+   owner=id;granted=true;frameNonce=nonce;
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
    bridge=prepare({frame,client,owner:id,isCurrent:()=>active(n,id),nonce,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win});
@@ -40,8 +53,8 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  }
  toggle.onclick=async()=>{
   if(!granted||editorLoading)return;
-  if(!editor.hidden){editor.hidden=true;toggle.setAttribute('aria-expanded','false');return;}
-  editor.hidden=false;toggle.setAttribute('aria-expanded','true');
+  if(!editor.hidden){collapseEditor();return;}
+  editor.hidden=false;resize.hidden=expand.hidden=false;toggle.setAttribute('aria-expanded','true');doc.getElementById('editor-chevron').textContent='⌄';
   if(editorDispose)return;
   const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';
   try{const mod=await loadEditor();if(!active(n,id))return;editor.replaceChildren();const dispose=await mod.mountPrivateScriptStorage(editor,{client,owner:id,isCurrent:()=>active(n,id)});if(!active(n,id)){dispose();return;}editorDispose=dispose;}
@@ -52,7 +65,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  const visible=()=>{if(!doc.hidden&&granted){clearTimeout(timer);void heartbeat();}};
  doc.addEventListener('visibilitychange',visible);
  authSubscription=client.auth.onAuthStateChange?.((event,session)=>{if(event==='SIGNED_OUT'||(granted&&session?.user?.id!==owner))destroy('Sign in required.',true);else if(event==='TOKEN_REFRESHED'&&granted){clearTimeout(timer);setTimeout(()=>void heartbeat(),0);}})?.data?.subscription;
- function dispose(){if(closed)return;closed=true;destroy('Workspace closed.');authSubscription?.unsubscribe();doc.removeEventListener('visibilitychange',visible);}
+ function dispose(){if(closed)return;closed=true;destroy('Workspace closed.');authSubscription?.unsubscribe();doc.removeEventListener('visibilitychange',visible);win.removeEventListener('message',chartMessage);}
  win.addEventListener('pagehide',dispose,{once:true});void start();return {dispose,start};
 }
 if(typeof window!=='undefined'&&window.supabase?.createClient){const client=window.supabase.createClient(BASE,KEY,{auth:{storageKey:'pipsepaisa-user-auth-v2',persistSession:true,autoRefreshToken:true}});mountOwnerChart({client});}
