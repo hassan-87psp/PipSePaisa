@@ -1,7 +1,7 @@
 // Account-scoped, browser-local preferences. No script source, token, candle, quote or drawing payload is persisted here.
 const kinds=new Set(['trendline','rectangle','fibonacci','horizontal','vertical','horizontal-ray','ray','extended','ellipse','triangle','channel','fib-extension','price-label','text','arrow','price-range','date-range','date-price-range','long-position','short-position','crossline','circle','rotated-rectangle']);
 const resolutions=new Set(['1','5','15','30','60','240','D']),types=new Set(['candles','bars','line','area','heikin','hollow','step','baseline','markers']);
-const indicators=new Set(['SMA','EMA','WMA','RMA','HMA','DEMA','TEMA','Bollinger','Donchian','Keltner','RSI','ATR','Momentum','ROC','Williams','Stochastic','CCI','StdDev','MACD']);
+const indicators=new Set(['SMA','EMA','WMA','RMA','HMA','DEMA','TEMA','Bollinger','Donchian','Keltner','RSI','ATR','Momentum','ROC','Williams','Stochastic','CCI','StdDev','MACD','MACross','StochRSI','Supertrend','ADX','SAR','Ichimoku','Pivot','Fractals','Swings']);
 const text=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
 const symbol=v=>typeof v==='string'&&/^[A-Z0-9._-]{1,32}$/.test(v)?v:null;
 const color=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)?v:null;
