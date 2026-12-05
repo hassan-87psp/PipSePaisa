@@ -74,6 +74,8 @@ try{
   await frame.locator('#symbol').selectOption(liveSymbol);
  }
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
+ await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
+ const coverage=await frame.locator('#history-status').evaluate(el=>({count:Number(el.dataset.available),limit:Number(el.dataset.limit),text:el.textContent}));assert.ok(coverage.count>0&&coverage.count<=coverage.limit);assert.equal(coverage.limit,300);assert.match(coverage.text,/bars/);console.log('PASS actual history coverage',coverage);
  // Step 8: desktop toolbar, chart fit and keyboard-accessible controls.
  assert.equal(await frame.locator('[data-resolution="1"]').getAttribute('aria-pressed'),'true');
  assert.ok(await frame.locator('[data-resolution="240"]').isVisible());
@@ -153,6 +155,8 @@ try{
   await matrixFrame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
   assert.equal(await matrixFrame.locator('#symbol').inputValue(),symbol);
   assert.equal(await matrixFrame.locator('#resolution').inputValue(),resolution);
+  await matrixFrame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
+  const bars=Number(await matrixFrame.locator('#history-status').getAttribute('data-available'));const cap=Number(await matrixFrame.locator('#history-status').getAttribute('data-limit'));assert.ok(bars>0&&bars<=cap);
   assert.ok(await matrixFrame.locator('#chart canvas').count());
   console.log('PASS mobile chart symbol/timeframe switching',symbol,expected);
  }

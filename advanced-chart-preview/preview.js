@@ -205,6 +205,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  let session=null,disposed=false;
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
+ function historyStatus(s,state){if(current(s))onHistory(state,{available:s.rows.length,limit:historyCaps[timeframe(s.resolution)],first:s.rows[0]?.openTime??null,last:s.rows.at(-1)?.closeTime??null});}
  function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();}
  function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
@@ -220,7 +221,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
    chart.updateCandle(next);
   }
-  const gap=historyHasGap(s.rows,s.resolution,q.time);s.historyGap=gap;onHistory(gap?'gap':'available');
+  const gap=historyHasGap(s.rows,s.resolution,q.time);s.historyGap=gap;historyStatus(s,gap?'gap':'available');
   onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
   status(s,source==='stream'?'live':'polling');
  }
@@ -231,7 +232,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(merged===s.rows)return;
   chart.setCandles(merged);s.rows=merged;
   s.historyGap=Number.isFinite(s.lastTick)&&historyHasGap(s.rows,s.resolution,s.lastTick);
-  onHistory(s.historyGap?'gap':'available');
+  historyStatus(s,s.historyGap?'gap':'available');
  }
  async function refresh(s){
   if(!current(s)||s.refreshing||now()<Math.max(s.nextHistoryAt,feed.restBlockedUntil?.()||0))return;
@@ -244,10 +245,10 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    const wasReady=s.ready;
    const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
-   s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);onHistory(s.historyGap?'gap':'available');
+   s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
    if(!wasReady){const pending=s.pending.splice(0);s.lastTick=-Infinity;s.lastMid=null;for(const q of pending)tick(s,q,q.transport);for(const row of s.pendingClosed.values())closedCandle(s,row);s.pendingClosed.clear();}
-  }catch(e){if(current(s)){s.nextHistoryAt=Math.max(e.retryAt||0,now()+Math.min(60000,5000*2**Math.min(s.historyFailures++,4)));onDiagnostic('History',e.message);if(!s.ready&&!s.marketClosed)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}
+  }catch(e){if(current(s)){s.nextHistoryAt=Math.max(e.retryAt||0,now()+Math.min(60000,5000*2**Math.min(s.historyFailures++,4)));onDiagnostic('History',e.message);if(!s.ready){historyStatus(s,'unavailable');if(!s.marketClosed)status(s,s.received&&now()-s.received<staleMs?'quote-only':'history-error');}}}
   finally{s.refreshing=false;}
  }
  async function poll(s){
@@ -296,7 +297,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(disposed)throw new Error('Controller closed');
   close(session);
   const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
-  session=s;chart.setCandles([]);onHistory('loading');status(s,'loading');
+  session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{
@@ -409,7 +410,7 @@ document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawin
 const feed=createBiquoteFeed({signalR:window.signalR});
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
 let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:state=>{const el=document.getElementById('history-status');el.dataset.state=state;el.textContent=state==='gap'?'History delayed':'';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{price.textContent=q.mid.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
 const timeframeButtons=[...document.querySelectorAll('[data-resolution]')];
 function syncTimeframeButtons(){for(const b of timeframeButtons)b.setAttribute('aria-pressed',String(b.dataset.resolution===resolution.value));}
 for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.value===b.dataset.resolution)return;resolution.value=b.dataset.resolution;void open();});
