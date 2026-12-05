@@ -42,6 +42,13 @@ drawing.open('XAUUSD','1');assert.equal(drawing.rows().length,2);
 drawing.undo();assert.equal(drawing.rows().length,1);
 drawing.select('fibonacci');drawing.add({time:100,price:2000});drawing.add({time:160,price:2020});assert.equal(drawing.rows().at(-1).kind,'fibonacci');
 console.log('PASS drawing selection, cancellation, undo and symbol/timeframe isolation');
+// Keep real streaming assertions, choosing a currently open instrument.
+const goldResponse=await fetch('https://biquote.io/api/XAUUSD',{signal:AbortSignal.timeout(15000)});
+assert.ok(goldResponse.ok,'Gold market-state endpoint unavailable');
+const goldQuote=await goldResponse.json();
+const goldClosed=String(goldQuote.marketState).toLowerCase()==='closed';
+const liveSymbol=goldClosed?'BTCUSD':'XAUUSD';
+if(goldClosed)console.log('Gold market closed; live transport acceptance uses BTCUSD. Gold moving-price acceptance not repeated during closure.');
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -60,6 +67,12 @@ try{
  const sockets=[], providerCandles=[];await page.routeWebSocket('wss://biquote.io/hubs/tick**',ws=>{const upstream=ws.connectToServer();sockets.push({ws,upstream});upstream.onMessage(message=>{for(const part of String(message).split('\x1e')){try{const event=JSON.parse(part);if(event.target?.toLowerCase()==='receivecandle')providerCandles.push(event.arguments?.[0]);}catch{}}ws.send(message);});});
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
+ if(goldClosed){
+  await frame.locator('#status').filter({hasText:/^Market closed$/}).waitFor({timeout:30000});
+  assert.equal(await frame.locator('#price').getAttribute('title'),'Last market quote (market closed)');
+  console.log('PASS closed Gold is not represented as live');
+  await frame.locator('#symbol').selectOption(liveSymbol);
+ }
  await frame.locator('#status').filter({hasText:/^Live$/}).waitFor({timeout:60000});
  // Step 8: desktop toolbar, chart fit and keyboard-accessible controls.
  assert.equal(await frame.locator('[data-resolution="1"]').getAttribute('aria-pressed'),'true');
@@ -91,14 +104,15 @@ try{
  assert.ok(reconnected,'Actual socket replacement must restore live streaming');
  const recovered=await frame.locator('#price').innerText();let moved=false;for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));if((await frame.locator('#status').innerText())==='Live'&&(await frame.locator('#price').innerText())!==recovered){moved=true;break;}}assert.ok(moved,'Price must move after reconnect');console.log('PASS actual forced WebSocket disconnect and live price recovery');
  // A genuine closed M1 event may arrive only after the first tick of the next minute.
- let actualCandle=false;for(let i=0;i<190;i++){if(providerCandles.some(c=>c?.symbol==='XAUUSD'&&c.interval==='1m'&&Number.isFinite(c.close))){actualCandle=true;break;}await new Promise(r=>setTimeout(r,500));}
- assert.ok(actualCandle,'Provider must deliver a real closed M1 candle');console.log('PASS actual provider ReceiveCandle event');
+ let actualCandle=false;for(let i=0;i<190;i++){if(providerCandles.some(c=>c?.symbol===liveSymbol&&c.interval==='1m'&&Number.isFinite(c.close))){actualCandle=true;break;}await new Promise(r=>setTimeout(r,500));}
+ assert.ok(actualCandle,'Provider must deliver a real closed M1 candle');console.log('PASS actual provider ReceiveCandle event',liveSymbol);
  await page.close();
  const fallback=await browser.newPage({timezoneId:'Asia/Karachi',viewport:{width:1440,height:900}});
  await fallback.route('https://biquote.io/hubs/**',route=>route.abort());
- const requestTimes=[];await fallback.route('https://biquote.io/api/XAUUSD',async route=>{requestTimes.push(Date.now());if(requestTimes.length===1){await route.fulfill({status:429,headers:{'access-control-allow-origin':'*','access-control-expose-headers':'Retry-After','Retry-After':'3','content-type':'application/json'},body:JSON.stringify({error:'rate_limited'})});}else await route.continue();});
+ const requestTimes=[];await fallback.route('https://biquote.io/api/'+liveSymbol,async route=>{requestTimes.push(Date.now());if(requestTimes.length===1){await route.fulfill({status:429,headers:{'access-control-allow-origin':'*','access-control-expose-headers':'Retry-After','Retry-After':'3','content-type':'application/json'},body:JSON.stringify({error:'rate_limited'})});}else await route.continue();});
  await fallback.goto('http://127.0.0.1:'+server.address().port);
  const stalled=fallback.frameLocator('iframe');
+ if(goldClosed)await stalled.locator('#symbol').selectOption(liveSymbol);
  await stalled.locator('#status').filter({hasText:/Live · 1s/}).waitFor({timeout:30000});
  assert.ok(requestTimes.length>=2,'Rate-limited quote request must recover');assert.ok(requestTimes[1]-requestTimes[0]>=2900,'Must honor Retry-After before retrying');console.log('PASS HTTP 429 cooldown and genuine REST recovery');
  const firstFallback=await stalled.locator('#price').innerText();assert.notEqual(firstFallback,'—');
