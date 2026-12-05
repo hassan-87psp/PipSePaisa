@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PineTS} from 'pinets';
+import {normalizePineOutput,validatePineOutput} from './pine-output.mjs';
+const candles=Array.from({length:24},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}));
+const run=async body=>normalizePineOutput((await new PineTS(candles).run('//@version=6\nindicator("Synthetic fixture", overlay=true)\n'+body)).plots,candles);
+test('native line, box and label output preserves actual calculated anchors and zone colors',async()=>{
+ const out=await run('if barstate.islast\n    line.new(bar_index-4, low[4], bar_index, high, color=color.red, width=2)\n    box.new(bar_index-4, high, bar_index, low[4], bgcolor=color.new(color.red,80), border_color=color.red)\n    label.new(bar_index, high, "Synthetic Sell",color=color.red,textcolor=color.white)');
+ const objects=out.flatMap(x=>x.objects||[]),line=objects.find(x=>x.kind==='line'),box=objects.find(x=>x.kind==='box'),label=objects.find(x=>x.kind==='label');
+ assert.deepEqual([line.x1,line.y1,line.x2,line.y2,line.width],[19,118,23,125,2]);
+ assert.deepEqual([box.left,box.right,box.top,box.bottom,box.fill],[19,23,125,118,'#F2364533']);
+ assert.deepEqual([label.x,label.y,label.text],[23,125,'Synthetic Sell']);
+ assert.deepEqual(validatePineOutput(out,candles),out);
+ assert.throws(()=>validatePineOutput([{kind:'graphics',title:'bad',objects:[{...line,color:'url(https://example.test)'}]}],candles),/Invalid/);
+});
+test('native bar time anchors, signals and missing plot values',async()=>{
+ const out=await run('if barstate.islast\n    line.new(time[4], low[4], time, high, xloc=xloc.bar_time, extend=extend.right)\nplotshape(close>open,title="Signal",style=shape.triangleup,location=location.belowbar,color=color.green)\nplot(bar_index%2==0?close:na,"Gaps",style=plot.style_linebr)');
+ const line=out.flatMap(p=>p.objects||[])[0];
+ assert.equal(line.xloc,'bt');assert.equal(line.x1,candles[19].openTime);assert.equal(line.extend,'r');
+ const markers=out.find(p=>p.kind==='markers').markers;assert.equal(markers.length,24);assert.equal(markers[0].position,'belowBar');
+ assert.equal(out.find(p=>p.title==='Gaps').points[1].value,null);
+});
+test('unsupported filled plots do not silently render as a complete indicator',async()=>{
+ await assert.rejects(run('a=plot(high,"Upper")\nb=plot(low,"Lower")\nfill(a,b,color=color.new(color.red,80))'),/Unsupported Pine plot style/);
+});

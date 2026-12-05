@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 import {PineTS} from 'pinets';
+import {normalizePineOutput} from './pine-output.mjs';
 const bundle=await build({entryPoints:['chart-adapter.mjs'],bundle:true,write:false,format:'iife',globalName:'PSPChart',platform:'browser'});
 const candles=Array.from({length:30},(_,i)=>({openTime:1704067200000+i*60000,closeTime:1704067259999+i*60000,open:100+i,high:102+i,low:99+i,close:101+i,volume:100}));
 const {plots}=await new PineTS(candles).run('//@version=6\nindicator("SMA", overlay=true)\nplot(ta.sma(close, 3), "SMA")');
 const lines=Object.entries(plots).filter(([,p])=>Array.isArray(p.data)&&p.data.some(x=>Number.isFinite(x.value))).map(([title,p])=>({title,points:p.data.filter(x=>Number.isFinite(x.value)).map(x=>({time:Math.floor(x.time/1000),value:x.value}))}));
+const graphicsSource='//@version=6\nindicator("Drawing fixture", overlay=true)\nif barstate.islast\n    line.new(bar_index-5, low[5], bar_index, high, color=color.red)\n    box.new(bar_index-5, high, bar_index, low[5], bgcolor=color.new(color.red,80), border_color=color.red)\n    label.new(bar_index-2, high[2], "Synthetic", color=color.red, textcolor=color.white)\nplotshape(close>open,title="Signal",style=shape.triangleup,location=location.belowbar,color=color.green)';
+const graphics=normalizePineOutput((await new PineTS(candles).run(graphicsSource)).plots,candles);
 const browser=await chromium.launch({headless:true});
 try{
   for(const size of [{width:1440,height:900},{width:390,height:844}]){
@@ -22,9 +25,14 @@ try{
       adapter.updateCandle({...candles.at(-1),close:130});
       adapter.remove(layer);
       const removed=adapter.layerCount()===0;
-      return {count,tail,removed,canvases:document.querySelectorAll('#chart canvas').length};
+      const canvases=document.querySelectorAll('#chart canvas').length;adapter.dispose();return {count,tail,removed,canvases};
     },{candles,lines});
     assert.equal(result.count,1);assert.equal(result.tail,129);assert.equal(result.removed,true);assert.ok(result.canvases>0);assert.deepEqual(errors,[]);
-    await page.close();console.log('PASS browser chart',size);
+    await page.evaluate(({candles,graphics})=>{window.fixtureAdapter=PSPChart.createPineChart(document.querySelector('#chart'));window.fixtureAdapter.setCandles(candles);window.fixtureLayer=window.fixtureAdapter.add('graphics',graphics);},{candles,graphics});
+    await page.waitForFunction(()=>document.querySelector('[data-pine-graphics]')?.dataset.drawn==='3');
+    const pixels=await page.locator('[data-pine-graphics]').evaluate(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return d.some((x,i)=>i%4===3&&x>0);});assert.ok(pixels,'Graphics must produce visible pixels');
+    await page.evaluate(()=>window.fixtureAdapter.remove(window.fixtureLayer));await page.waitForFunction(()=>document.querySelector('[data-pine-graphics]')?.dataset.drawn==='0');
+    await page.evaluate(()=>window.fixtureAdapter.dispose());
+    await page.close();console.log('PASS native Pine line/box/label renderer and cleanup',size);
   }
 }finally{await browser.close();}

@@ -1,0 +1,73 @@
+// Shared bounded output protocol for isolated Pine runner and chart consumer.
+// Pinned PineTS 0.13.1 drawing output; no executable values cross the boundary.
+const fail=()=>{throw Error('Invalid or unsupported Pine chart output');};
+const color=(v,fallback)=>v==null||v===''?fallback:typeof v==='string'&&/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)?v:fail();
+const num=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e15?v:fail();
+const string=(v,n)=>typeof v==='string'&&v.length<=n?v:fail();
+const enumValue=(v,values)=>values.includes(v)?v:fail();
+function width(v){return Number.isInteger(v)&&v>=1&&v<=10?v:fail();}
+function coord(x,xloc,candles){
+ if(xloc==='bi'){if(!Number.isSafeInteger(x)||x< -5000||x>candles.length+500)fail();return x;}
+ if(xloc==='bt'&&Number.isSafeInteger(x)&&x>=0&&x<=8640000000000000)return x;
+ return fail();
+}
+function graphics(kind,row,candles){
+ const xloc=enumValue(row.xloc,['bi','bt']),x=x=>coord(x,xloc,candles),extend=v=>enumValue(v,['none','l','r','b']);
+ const style=v=>enumValue(v,['style_solid','style_dashed','style_dotted']);
+ if(kind==='line')return {kind,xloc,x1:x(row.x1),y1:num(row.y1),x2:x(row.x2),y2:num(row.y2),color:color(row.color,'#2962ff'),width:width(row.width),style:style(row.style),extend:extend(row.extend)};
+ if(kind==='box')return {kind,xloc,left:x(row.left),right:x(row.right),top:num(row.top),bottom:num(row.bottom),border:color(row.border,'#2962ff'),fill:color(row.fill,'#2962ff33'),width:width(row.width),style:style(row.style),extend:extend(row.extend),text:string(row.text??'',512),textColor:color(row.textColor,'#000000')};
+ if(kind==='label')return {kind,xloc,x:x(row.x),y:num(row.y),text:string(row.text,512),color:color(row.color,'#2962ff'),textColor:color(row.textColor,'#FFFFFF'),style:enumValue(row.style,['style_label_down','style_label_up','style_none','style_label_left','style_label_right']),size:enumValue(row.size,['auto','tiny','small','normal','large','huge'])};
+ return fail();
+}
+export function validatePineOutput(output,candles){
+ if(!Array.isArray(output)||!output.length||output.length>32)fail();
+ const times=new Set(candles.map(c=>Math.floor(c.openTime/1000)));
+ let objectCount=0;
+ return output.map(p=>{
+  const title=string(p.title,120);
+  if(p.kind==='graphics'){
+   if(!Array.isArray(p.objects)||!p.objects.length||(objectCount+=p.objects.length)>500)fail();
+   return {kind:'graphics',title,objects:p.objects.map(o=>graphics(o.kind,o,candles))};
+  }
+  if(p.kind==='markers'){
+   if(!Array.isArray(p.markers)||p.markers.length>candles.length)fail();
+   return {kind:'markers',title,markers:p.markers.map(m=>{if(!times.has(m.time))fail();return {time:m.time,position:enumValue(m.position,['aboveBar','belowBar']),shape:enumValue(m.shape,['arrowUp','arrowDown','circle','square']),color:color(m.color,'#2962ff'),text:string(m.text??'',120)};})};
+  }
+  if(p.kind!==undefined&&p.kind!=='plot')fail();
+  if(!Array.isArray(p.points)||p.points.length>candles.length)fail();
+  const points=p.points.map(v=>{if(!times.has(v.time))fail();return v.value==null?{time:v.time,value:null}:{time:v.time,value:num(v.value)};});
+  if(points.some((v,i)=>i&&v.time<=points[i-1].time))fail();
+  return {title,points,...(p.color?{color:color(p.color,'#2962ff')}:{})};
+ });
+}
+export function normalizePineOutput(plots,candles){
+ const result=[];
+ const names={__lines__:'line',__boxes__:'box',__labels__:'label'};
+ for(const [key,p] of Object.entries(plots)){
+  const data=p.data||[],style=p.options?.style,title=String(p.title||key).slice(0,120);
+  if(key.startsWith('__')){
+   const rows=(data.at(-1)?.value||[]).filter(x=>!x._deleted);
+   if(!rows.length)continue;
+   if(!names[key])throw Error('Unsupported Pine drawing: '+key);
+   if(p.options?.overlay===false)throw Error('Separate indicator panes not supported');
+   const objects=rows.map(o=>{
+    if(key==='__lines__')return {...o,kind:'line'};
+    if(key==='__boxes__')return {...o,kind:'box',border:o.border_color,fill:o.bgcolor,width:o.border_width,style:o.border_style,textColor:o.text_color};
+    if(o.yloc!=='pr')throw Error('Unsupported label location');
+    return {...o,kind:'label',textColor:o.textcolor};
+   });
+   result.push({kind:'graphics',title,objects});continue;
+  }
+  if(p.options?.overlay===false)throw Error('Separate indicator panes not supported');
+  if(style==='shape'){
+   const shapes={shape_triangle_up:'arrowUp',shape_triangle_down:'arrowDown',shape_arrow_up:'arrowUp',shape_arrow_down:'arrowDown',shape_circle:'circle',shape_square:'square'};
+   const positions={AboveBar:'aboveBar',BelowBar:'belowBar'};
+   const markers=data.filter(x=>x.value===true||typeof x.value==='number'&&x.value!==0&&Number.isFinite(x.value)).map(x=>({time:Math.floor(x.time/1000),position:positions[x.options?.location||p.options.location],shape:shapes[x.options?.shape||p.options.shape],color:x.options?.color||p.options.color,text:String(x.options?.text||p.options.text||'').slice(0,120)}));
+   if(markers.length)result.push({kind:'markers',title,markers});continue;
+  }
+  if(style&&!['style_line','style_linebr','line'].includes(style))throw Error('Unsupported Pine plot style: '+style);
+  if(!data.some(x=>Number.isFinite(x.value)))continue;
+  result.push({title,points:data.map(x=>({time:Math.floor(x.time/1000),value:Number.isFinite(x.value)?x.value:null})),color:color(data.find(x=>Number.isFinite(x.value))?.options?.color,'#2962ff')});
+ }
+ return validatePineOutput(result,candles);
+}

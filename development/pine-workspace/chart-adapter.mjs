@@ -1,10 +1,12 @@
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
-import {createChart,CandlestickSeries,LineSeries} from 'lightweight-charts';
+import {createChart,CandlestickSeries,LineSeries,createSeriesMarkers} from 'lightweight-charts';
+import {createGraphicsOverlay} from './pine-graphics-overlay.mjs';
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 export function createPineChart(root){
-  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#10151f'},textColor:'#d1d5db',attributionLogo:true},grid:{vertLines:{color:'#202838'},horzLines:{color:'#202838'}},timeScale:{timeVisible:true,secondsVisible:false}});
+  const chart=createChart(root,{autoSize:true,localization:{locale:'en-US'},layout:{background:{color:'#ffffff'},textColor:'#131722',attributionLogo:true},grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},timeScale:{timeVisible:true,secondsVisible:false}});
   const candleSeries=chart.addSeries(CandlestickSeries);
-  const active=new Set();
+  const active=new Set(),graphics=createGraphicsOverlay(root,chart,candleSeries),markers=createSeriesMarkers(candleSeries,[]);
+  function syncMarkers(){markers.setMarkers([...active].flatMap(layer=>layer.markers).sort((a,b)=>a.time-b.time));}
   let disposed=false;
   function normalize(row){
     const time=Math.floor(row.openTime/1000);
@@ -26,17 +28,23 @@ export function createPineChart(root){
   }
   function add(id,plots,settings={}){
     if(disposed)throw new Error('Chart closed');
-    const series=[];
+    const series=[],objects=[],signals=[];
+    let graphicsLayer=null;
     try{
       for(const [i,plot] of plots.entries()){
-        const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||palette[i%palette.length],lineWidth:settings.lineWidth||2,priceLineVisible:false});
-        series.push(line);line.setData(plot.points);
+        if(plot.kind==='graphics'){objects.push(...plot.objects);continue;}
+        if(plot.kind==='markers'){signals.push(...plot.markers);continue;}
+        const line=chart.addSeries(LineSeries,{title:plot.title,color:settings.lineColor||plot.color||palette[i%palette.length],lineWidth:settings.lineWidth||2,priceLineVisible:false});
+        series.push(line);line.setData(plot.points.map(p=>p.value==null?{time:p.time}:p));
       }
-      const layer={id,series};active.add(layer);return layer;
-    }catch(e){for(const line of series)chart.removeSeries(line);throw e;}
+      if(objects.length)graphicsLayer=graphics.add(objects);
+      const layer={id,series,graphicsLayer,markers:signals};active.add(layer);
+      try{syncMarkers();}catch(e){active.delete(layer);throw e;}
+      return layer;
+    }catch(e){for(const line of series)chart.removeSeries(line);if(graphicsLayer)graphics.remove(graphicsLayer);syncMarkers();throw e;}
   }
-  function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
-  function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
+  function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);if(layer.graphicsLayer)graphics.remove(layer.graphicsLayer);syncMarkers();}
+  function dispose(){if(disposed)return;disposed=true;active.clear();graphics.dispose();markers.detach();chart.remove();}
   function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
   function onAnchor(fn){const cb=p=>{if(!p.point||typeof p.time!=='number')return;const price=candleSeries.coordinateToPrice(p.point.y);if(Number.isFinite(price)&&price>0)fn({time:p.time,price});};chart.subscribeClick(cb);return ()=>chart.unsubscribeClick(cb);}
   function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
