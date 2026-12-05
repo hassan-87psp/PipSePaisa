@@ -215,6 +215,12 @@ try{
   await matrixFrame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});
   assert.equal(await matrixFrame.locator('#symbol').inputValue(),symbol);
   assert.equal(await matrixFrame.locator('#resolution').inputValue(),resolution);
+  if(['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD'].includes(symbol)){
+   const detail=matrixFrame.locator('#price[data-metadata-state="verified"]');await detail.waitFor({timeout:30000});
+   const precision=Number(await detail.getAttribute('data-provider-precision')),tick=Number(await detail.getAttribute('data-provider-tick-size'));
+   const expectedDigits=symbol==='XAUUSD'||symbol==='BTCUSD'||symbol==='ETHUSD'?2:symbol==='XAGUSD'||symbol==='USDJPY'?3:5;
+   assert.equal(precision,expectedDigits);assert.equal(tick,Number('1e-'+expectedDigits));console.log('STEP08 VERIFIED BROWSER METADATA',symbol,precision,tick);
+  }
   await matrixFrame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});
   const bars=Number(await matrixFrame.locator('#history-status').getAttribute('data-available'));const cap=Number(await matrixFrame.locator('#history-status').getAttribute('data-limit'));assert.ok(bars>0&&bars<=cap);
   assert.ok(await matrixFrame.locator('#chart canvas').count());

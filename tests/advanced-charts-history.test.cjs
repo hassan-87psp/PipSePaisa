@@ -111,3 +111,25 @@ test('exotic pip increment remains unknown instead of applying the major-pair co
  await reg.refresh();assert.equal(reg.get('USDCNH').pipConvention,null);assert.equal(reg.get('USDJPY').pipConvention,0.01);
  assert.equal(reg.get('EURGBP').pipConvention,0.0001);assert.equal(reg.get('USDJPY').minimumIncrement,null);reg.dispose();
 });
+
+test('exact provider symbol detail validates independently of display precision',()=>{
+ const raw={name:'XAUUSD',description:'Gold / US Dollar',type:'Commodity',source:'ScoreCM.com',exchange:'OTC',digits:2,tickSize:0.01,contractSize:100,currency:'USD',hasData:true,isActive:true};
+ const result=catalogueCore.normalizeInstrumentMetadata(raw,'XAUUSD');
+ assert.equal(result.pricePrecision,2);assert.equal(result.minimumIncrement,0.01);assert.equal(result.reportedContractSize,100);assert.equal(result.contractType,null);
+ assert.throws(()=>catalogueCore.normalizeInstrumentMetadata({...raw,name:'XAGUSD'},'XAUUSD'),/identity/);
+ const invalid=catalogueCore.normalizeInstrumentMetadata({...raw,digits:99,tickSize:-1},'XAUUSD');
+ assert.equal(invalid.pricePrecision,null);assert.equal(invalid.minimumIncrement,null);
+});
+test('selected instrument details traverse existing eligible router and are cached with exact provider identity',async()=>{
+ let calls=0;const router=createBiquoteFeed({fetcher:async url=>{const u=new URL(url);calls++;
+ const data=u.pathname==='/api/symbols'? [{name:'XAUUSD',description:'Gold',type:'Commodity',source:'ScoreCM.com',isActive:true}]:{name:'XAUUSD',description:'Gold',type:'Commodity',source:'ScoreCM.com',digits:2,tickSize:0.01,contractSize:100,exchange:'OTC'};
+ return {ok:true,json:async()=>data};}});
+ const reg=catalogueCore.createInstrumentCatalogue({load:s=>router.active(s,{recent:true}),loadMetadata:(symbol,s)=>router.metadata(symbol,s)});
+ await reg.refresh();const detail=await reg.enrich('XAUUSD');assert.equal(detail.pricePrecision,2);assert.equal(detail.minimumIncrement,0.01);assert.equal(detail.metadataSource,'biquote-symbol-detail');
+ await reg.enrich('XAUUSD');assert.equal(calls,2);await assert.rejects(reg.enrich('XAGUSD'),/unavailable/);reg.dispose();await router.dispose();
+});
+test('foreign or obsolete detail does not corrupt catalogue entry',async()=>{
+ let release;
+ const reg=catalogueCore.createInstrumentCatalogue({load:async()=>[{...catalogueRow('XAUUSD','Commodity'),upstreamSource:'A'}],loadMetadata:()=>new Promise(resolve=>{release=resolve;})});
+ await reg.refresh();const pending=reg.enrich('XAUUSD');release({...catalogueRow('XAUUSD','Commodity'),upstreamSource:'B',pricePrecision:2});await assert.rejects(pending,/mismatch/);assert.equal(reg.get('XAUUSD').pricePrecision,null);reg.dispose();
+});

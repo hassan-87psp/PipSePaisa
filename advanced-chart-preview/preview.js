@@ -23,6 +23,7 @@ function createPineChart(root){
   }
   function observePrices(values){setDisplayPrecision(globalThis.PSPBiquoteCore.observedDisplayPrecision(values,displayPrecision));}
   function resetPricePrecision(){setDisplayPrecision(2);}
+  function setMetadataPrecision(digits){if(Number.isInteger(digits)&&digits>=0&&digits<=12)setDisplayPrecision(Math.max(displayPrecision,digits));}
   function formatPrice(value){observePrices([value]);return formatter.format(value);}
   const frames=createFrameScheduler({set:values=>candleSeries.setData(values),update:value=>candleSeries.update(value),onError:e=>console.warn('Chart render:',e.message)});
   function setCandles(rows){
@@ -61,7 +62,7 @@ function createPineChart(root){
     scale.setVisibleLogicalRange({from:center-width/2,to:center+width/2});
   }
   function fit(){if(!disposed&&lastTime!==-Infinity)chart.timeScale().fitContent();}
-  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,resetPricePrecision,formatPrice,renderMetrics:frames.metrics,layerCount:()=>active.size};
+  return {setCandles,updateCandle,add,remove,dispose,project,onAnchor,paneBounds,zoom,fit,resetPricePrecision,setMetadataPrecision,formatPrice,renderMetrics:frames.metrics,layerCount:()=>active.size};
 }
 
 // Internal integration controller. Price display is indicative; history may use mixed provider sources.
@@ -274,21 +275,34 @@ if(cloudRequested){
 }
 document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawingSession.retry()?.catch(()=>{});});
 const feed=createBiquoteFeed({signalR:window.signalR});
-const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal=>feed.active(signal,{recent:true})});
+const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal=>feed.active(signal,{recent:true}),loadMetadata:(symbol,signal)=>feed.metadata(symbol,signal)});
 const catalogueSearch=document.getElementById('instrument-search'),catalogueCategory=document.getElementById('instrument-category'),catalogueStatus=document.getElementById('catalogue-status'),catalogueRefresh=document.getElementById('catalogue-refresh');
 // Read-only source identity. No comparative ranking is shown for the only eligible provider.
 status.dataset.provider='biquote';
 // Quote and price axis share the same observed display scale; provider tick size remains unknown.
 const states={loading:'Loading…',connecting:'Connecting…',live:'Live',polling:'Live · 1s',snapshot:'Snapshot','market-closed':'Market closed','quote-only':'Live quote · loading chart','connection-error':'Offline','history-error':'Data unavailable'};
-let generation=0;
-const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;const formatted=chart.formatPrice(q.mid);if(price.textContent!==formatted)price.textContent=formatted;price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
+let generation=0,metadataAbort=null,metadataSymbol=null,lastDisplayedPrice=null;
+function clearMetadata(){metadataAbort?.abort();metadataAbort=null;metadataSymbol=null;delete price.dataset.providerPrecision;delete price.dataset.providerTickSize;price.dataset.metadataState='unknown';}
+async function loadSelectedMetadata(){
+ const selected=symbol.value,n=generation;
+ if(!catalogue.get(selected)||metadataSymbol===selected)return;
+ metadataAbort?.abort();const abort=new AbortController();metadataAbort=abort;metadataSymbol=selected;price.dataset.metadataState='loading';
+ try{
+  const entry=await catalogue.enrich(selected,abort.signal);
+  if(abort.signal.aborted||n!==generation||symbol.value!==selected)return;
+  price.dataset.metadataState='verified';if(entry.pricePrecision!=null){price.dataset.providerPrecision=String(entry.pricePrecision);chart.setMetadataPrecision(entry.pricePrecision);}
+  if(entry.minimumIncrement!=null)price.dataset.providerTickSize=String(entry.minimumIncrement);
+  if(Number.isFinite(lastDisplayedPrice))price.textContent=chart.formatPrice(lastDisplayedPrice);
+ }catch{if(!abort.signal.aborted&&n===generation&&symbol.value===selected){price.dataset.metadataState='unavailable';metadataSymbol=null;}}
+}
+const controller=createLiveChartController({feed,chart,onStatus:s=>{status.textContent=states[s.state]||s.state;if(['snapshot','connection-error','history-error'].includes(s.state)&&/^(Live indicative quote|Latest indicative quote)/.test(price.title))price.title='Last received quote (not live)';},onHistory:(state,coverage)=>{const el=document.getElementById('history-status');el.dataset.state=state;el.dataset.available=String(coverage.available);el.dataset.limit=String(coverage.limit);const count=coverage.available+' bars';el.textContent=state==='loading'?'Loading history…':state==='unavailable'?'History unavailable':state==='gap'?count+' · delayed':count;el.title='Available chart candles: '+coverage.available+'; rolling provider window: '+coverage.limit+'. Count includes the current candle if present; continuity is not guaranteed.';},onDiagnostic:(kind,message)=>{status.title=kind+': '+String(message).slice(0,180);console.warn('PSP chart '+kind,message);},onQuote:q=>{if(q.provider)status.dataset.provider=q.provider;lastDisplayedPrice=q.mid;const formatted=chart.formatPrice(q.mid);if(price.textContent!==formatted)price.textContent=formatted;price.title=q.live?(q.transport==='rest'?'Latest indicative quote (1s polling)':'Live indicative quote'):(q.marketClosed?'Last market quote (market closed)':'Latest candle close (not live)');}});
 const timeframeButtons=[...document.querySelectorAll('[data-resolution]')];
 function syncTimeframeButtons(){for(const b of timeframeButtons)b.setAttribute('aria-pressed',String(b.dataset.resolution===resolution.value));}
 for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.value===b.dataset.resolution)return;resolution.value=b.dataset.resolution;void open();});
 document.getElementById('zoom-in').addEventListener('click',()=>chart.zoom(0.8));
 document.getElementById('zoom-out').addEventListener('click',()=>chart.zoom(1.25));
 document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
-async function open(){const n=++generation;if(catalogue.snapshot().verifiedAt!==null&&(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false)){controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';return;}syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
+async function open(){const n=++generation;clearMetadata();lastDisplayedPrice=null;if(catalogue.snapshot().verifiedAt!==null&&(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false)){controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';return;}syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{const work=controller.open(symbol.value,resolution.value);void loadSelectedMetadata();await work;}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 function renderCatalogue(){
  if(catalogue.snapshot().verifiedAt===null)return;
@@ -304,7 +318,7 @@ function renderCatalogue(){
 }
 async function refreshCatalogue(){
  catalogueRefresh.disabled=true;
- try{await catalogue.refresh();renderCatalogue();if(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false){generation++;controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';}}
+ try{await catalogue.refresh();renderCatalogue();if(!catalogue.get(symbol.value)||catalogue.get(symbol.value).brokerActive===false){generation++;clearMetadata();controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';}else{clearMetadata();void loadSelectedMetadata();}}
  catch{catalogueStatus.textContent=catalogue.snapshot().verifiedAt===null?'Catalogue unverified · existing symbols only':'Refresh failed · last valid listing';}
  finally{catalogueRefresh.disabled=false;}
 }
@@ -317,7 +331,7 @@ window.addEventListener('online',resumeChart);
 let lastVisibleResume=0;const visibilityResume=()=>{if(!document.hidden&&Date.now()-lastVisibleResume>=5000){lastVisibleResume=Date.now();resumeChart();}};
 document.addEventListener('visibilitychange',visibilityResume);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);catalogue.dispose();drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
+window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);clearMetadata();catalogue.dispose();drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();

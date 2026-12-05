@@ -162,9 +162,16 @@ function validateCatalogue(raw){
   return {symbol:row.name,description:(row.description||row.name).slice(0,240),type:(row.type||'').slice(0,80),exchange:typeof row.exchange==='string'?row.exchange.slice(0,100):null,upstreamSource:typeof row.source==='string'?row.source.slice(0,100):null,brokerActive:typeof row.isActive==='boolean'?row.isActive:null};
  });
 }
-function createInstrumentCatalogue({load,clock=Date.now,minimumRefreshMs=60000}={}){
+function normalizeInstrumentMetadata(raw,symbol){
+ symbolName(symbol);
+ if(!raw||raw.name!==symbol||typeof raw.type!=='string'||typeof raw.description!=='string')throw Error('Invalid instrument metadata identity');
+ const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:null;
+ const str=v=>typeof v==='string'&&v.trim()?v.slice(0,240):null;
+ return Object.freeze({symbol,provider:'biquote',providerSymbol:symbol,instrument:'BIQUOTE:'+symbol,type:raw.type,description:raw.description,upstreamSource:str(raw.source),exchange:str(raw.exchange),pricePrecision:Number.isInteger(raw.digits)&&raw.digits>=0&&raw.digits<=12?raw.digits:null,minimumIncrement:positive(raw.tickSize),reportedContractSize:positive(raw.contractSize),reportedCurrency:str(raw.currency),brokerActive:typeof raw.isActive==='boolean'?raw.isActive:null,providerHasData:typeof raw.hasData==='boolean'?raw.hasData:null,contractType:null});
+}
+function createInstrumentCatalogue({load,loadMetadata,clock=Date.now,minimumRefreshMs=60000}={}){
  if(typeof load!=='function'||!Number.isFinite(minimumRefreshMs)||minimumRefreshMs<1000)throw Error('Invalid catalogue loader');
- let entries=new Map(),verifiedAt=null,attemptedAt=null,inflight=null,disposed=false,abort=null,removed=new Set(),lastFailure=false;
+ let entries=new Map(),verifiedAt=null,attemptedAt=null,inflight=null,disposed=false,abort=null,removed=new Set(),lastFailure=false;const detailScope=new AbortController();
  function get(symbol){return entries.get(symbol)??null;}
  function snapshot(){return {verifiedAt,listed:entries.size,removed:[...removed]};}
  const searchKey=s=>String(s).toUpperCase().replace(/[\s/._-]/g,'');
@@ -193,8 +200,20 @@ function createInstrumentCatalogue({load,clock=Date.now,minimumRefreshMs=60000}=
   })();
   try{const result=await inflight;lastFailure=false;return result;}catch(e){lastFailure=true;throw e;}finally{inflight=null;abort=null;}
  }
- function dispose(){disposed=true;abort?.abort();entries.clear();removed.clear();}
- return Object.freeze({refresh,get,search,snapshot,dispose});
+ async function enrich(symbol,signal){
+  if(disposed||signal?.aborted)throw Error('Catalogue cancelled');
+  const entry=get(symbol);if(!entry||entry.brokerActive===false||typeof loadMetadata!=='function')throw Error('Metadata unavailable');
+  if(entry.metadataVerifiedAt!=null&&clock()-entry.metadataVerifiedAt<600000)return entry;
+  const combined=AbortSignal.any([detailScope.signal,...(signal?[signal]:[])]);
+  const detail=await loadMetadata(symbol,combined);
+  if(disposed||combined.aborted||get(symbol)!==entry)throw Error('Obsolete instrument metadata');
+  if(!detail||detail.provider!=='biquote'||detail.providerSymbol!==symbol||detail.instrument!==entry.id||detail.type!==entry.type||entry.upstreamSource&&detail.upstreamSource!==entry.upstreamSource)throw Error('Instrument metadata mismatch');
+  if(detail.pricePrecision!=null&&(!Number.isInteger(detail.pricePrecision)||detail.pricePrecision<0||detail.pricePrecision>12)||detail.minimumIncrement!=null&&(!Number.isFinite(detail.minimumIncrement)||detail.minimumIncrement<=0))throw Error('Invalid instrument metadata');
+  const merged=Object.freeze({...entry,catalogueExchange:entry.exchange,exchange:detail.exchange??entry.exchange,pricePrecision:detail.pricePrecision,minimumIncrement:detail.minimumIncrement,reportedContractSize:detail.reportedContractSize,reportedCurrency:detail.reportedCurrency,providerHasData:detail.providerHasData,metadataVerifiedAt:clock(),metadataSource:'biquote-symbol-detail',contractType:null});
+  entries.set(symbol,merged);return merged;
+ }
+ function dispose(){disposed=true;abort?.abort();detailScope.abort();entries.clear();removed.clear();}
+ return Object.freeze({refresh,get,search,snapshot,enrich,dispose});
 }
 
 function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
@@ -217,6 +236,7 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
   const rows=await json(recent?'/api/symbols?quotedWithinDays=7':'/api/active',signal);
   return validateCatalogue(rows).map(row=>({...row,recentlyQuoted:recent?true:null}));
  }
+ async function metadata(symbol,signal){symbolName(symbol);return normalizeInstrumentMetadata(await json('/api/symbols/'+encodeURIComponent(symbol),signal),symbol);}
  async function candles(symbol,resolution,count=500,signal){
   symbolName(symbol);const interval=timeframe(resolution);
   if(!Number.isInteger(count)||count<1||count>1000)throw new Error('Invalid candle count');
@@ -224,7 +244,7 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
   if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
   return normalizeHistory(data.bars,interval,Date.now());
  }
- return {active,candles,latest,restBlockedUntil:()=>blockedUntil};
+ return {active,candles,latest,metadata,restBlockedUntil:()=>blockedUntil};
 }
 
 // Common bounded transport. Connection ownership and retry scheduling remain with the caller.
@@ -278,7 +298,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
  };
 }
 
-Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,observedDisplayPrecision,validateCatalogue,createInstrumentCatalogue,catalogueCategory,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
+Object.defineProperty(globalThis,'PSPBiquoteCore',{value:Object.freeze({intervals,durations,historyCaps,symbolName,timeframe,bar,parseProviderTime,normalizeTick,isFreshQuote,normalizeHistory,applyTick,createIncrementalEngine,reconcileHistory,reconcileClosedCandle,retryDelayMs,observedDisplayPrecision,validateCatalogue,normalizeInstrumentMetadata,createInstrumentCatalogue,catalogueCategory,createBiquoteRest,createBiquoteStream}),configurable:false,writable:false});
 })();
 
 /* Common market-data protocol and adapter lifecycle. No private keys, new provider endpoints or activation switches. */
@@ -395,6 +415,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  async function latest(symbol,signal,options){const ctx=context(symbol);return request('quote',signal,async s=>{const raw=await driver.latest(symbol,s,options);const value=normalizeEvent(raw,ctx,{receivedAt:clock()});received=value.receivedAt;return value;});}
  async function candles(symbol,resolution,count,signal){const ctx=context(symbol,resolution);if(!TF[resolution]||!ctx.resolution)throw fail('UNSUPPORTED_CAPABILITY','Unsupported timeframe');return request('history',signal,async s=>{const raw=await driver.candles(symbol,resolution,count,s),rows=history(raw,ctx,{now:clock()}).rows;if(raw.quality)Object.defineProperty(rows,'quality',{value:raw.quality,enumerable:false});return rows;});}
  async function active(signal,options){return request('catalogue',signal,async s=>(await driver.active(s,options)).map(row=>({...row,...context(row.symbol)})));}
+ async function metadata(symbol,signal){if(typeof driver.metadata!=='function')throw fail('UNSUPPORTED_CAPABILITY');const ctx=context(symbol);return request('catalogue',signal,async s=>{const result=await driver.metadata(symbol,s);if(result.provider!==ctx.provider||result.instrument!==ctx.instrument||result.providerSymbol!==ctx.providerSymbol)throw fail('INVALID_IDENTITY');return result;});}
  async function marketStatus(symbol,signal){support('marketStatus');return (await latest(symbol,signal)).marketState;}
  function connect(){alive();if(state==='authentication-required')return Promise.reject(fail('AUTHENTICATION_REQUIRED'));if(state==='disconnected'||state==='unavailable'||state==='degraded'||state==='rate-limited')set('connecting');return Promise.resolve();}
  async function stopRecord(rec){if(rec.stopPromise)return rec.stopPromise;rec.abort.abort();rec.window.clear();rec.stopPromise=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{subscriptions.delete(rec.key);if(rec.external)rec.external.removeEventListener('abort',rec.externalAbort);if(!disposed&&!subscriptions.size&&state!=='authentication-required'&&state!=='rate-limited'&&state!=='unavailable')set('disconnected');});return rec.stopPromise;}
@@ -422,7 +443,7 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
  function disconnect(){const task=async()=>{epoch++;scopeAbort.abort();scopeAbort=new AbortController();await Promise.all([...subscriptions.values()].map(stopRecord));if(!disposed)set('disconnected');};serial=serial.then(task,task);return serial;}
  async function reconnect(){await disconnect();await connect();} // Consumer resubscribes explicitly, no hidden duplicate connection.
  async function dispose(){if(disposed)return serial;disposed=true;set('disposed');return disconnect();}
- return Object.freeze(validateAdapter({id,capabilities:Object.freeze({...caps}),connect,disconnect,subscribe,unsubscribe:stop=>{if(typeof stop!=='function')throw fail('INVALID_SUBSCRIPTION');return stop();},latest,candles,active,marketStatus,health:()=>Object.freeze({state,receivedAt:received||null,lastError,dropped,invalid,duplicates,outOfOrder,lastRawAt,normalizationMs,dedupPeak,dedupEntries:[...subscriptions.values()].reduce((n,x)=>n+x.window.size(),0),inflight,subscriptions:subscriptions.size,retryAt:driver.restBlockedUntil?.()??0}),connectionState:()=>state,reconnect,dispose,restBlockedUntil:()=>driver.restBlockedUntil?.()??0}));
+ return Object.freeze(validateAdapter({id,capabilities:Object.freeze({...caps}),connect,disconnect,subscribe,unsubscribe:stop=>{if(typeof stop!=='function')throw fail('INVALID_SUBSCRIPTION');return stop();},latest,candles,active,metadata,marketStatus,health:()=>Object.freeze({state,receivedAt:received||null,lastError,dropped,invalid,duplicates,outOfOrder,lastRawAt,normalizationMs,dedupPeak,dedupEntries:[...subscriptions.values()].reduce((n,x)=>n+x.window.size(),0),inflight,subscriptions:subscriptions.size,retryAt:driver.restBlockedUntil?.()??0}),connectionState:()=>state,reconnect,dispose,restBlockedUntil:()=>driver.restBlockedUntil?.()??0}));
 }
 const biquoteCapabilities=Object.freeze({stream:true,quote:true,history:true,catalogue:true,marketStatus:true,bidAsk:true,tradedPrice:false,tickVolume:true,actualVolume:false,timestamp:true,sequence:false,subscriptions:true,pagination:false});
 // Legacy Biquote display adapter only; not a grant for storage, redistribution or customer Pine execution.
@@ -572,6 +593,7 @@ function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.pe
   latest:async(symbol,signal,options)=>{check();return request(id,'quote',symbol,signal,(a,s)=>a.latest(resolve(id,symbol,'quote').providerSymbol,s,options));},
   candles:async(symbol,resolution,count,signal)=>{check();return request(id,'history',symbol,signal,(a,s)=>a.candles(resolve(id,symbol,'history').providerSymbol,resolution,count,s),count,resolution);},
   active:async (signal,options)=>{check();return request(id,'catalogue',null,signal,(a,s)=>a.active(s,options));},
+  metadata:async(symbol,signal)=>{check();const mapped=resolve(id,symbol,'catalogue');return request(id,'catalogue',null,signal,(a,s)=>{if(typeof a.metadata!=='function')throw err('UNSUPPORTED_CAPABILITY');return a.metadata(mapped.providerSymbol,s);});},
   restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
   dispose:()=>{if(closing)return closing;closed=true;closing=disconnect(id);return closing;},health:()=>health()
  });}
@@ -783,7 +805,7 @@ function createRouter({manager,candidatesFor,authorize,configuration={},clock=Da
    void Promise.allSettled(others);await selectedStart;return stop;
   }catch(e){await stop();throw e;}
  }
- return Object.freeze({latest,candles,subscribe,retain:symbol=>{const x=source(symbol);return view(x.provider).retain(x.alias);},active:(signal,options)=>{const x=source(null);return view(x.provider).active(signal,options);},restBlockedUntil:()=>Math.max(0,...[...views.values()].map(v=>v.restBlockedUntil())),selection:symbol=>choose(symbol).decision,health:()=>manager.health(),observations:()=>manager.observations(),decisions:selector.decisions,async dispose(){if(disposed)return;disposed=true;await Promise.allSettled([...active].map(fn=>fn()));selector.dispose();await manager.dispose();}});
+ return Object.freeze({latest,candles,subscribe,retain:symbol=>{const x=source(symbol);return view(x.provider).retain(x.alias);},active:(signal,options)=>{const x=source(null);return view(x.provider).active(signal,options);},metadata:async(symbol,signal)=>{const x=source(symbol),detail=await view(x.provider).metadata(x.alias,signal);if(signal?.aborted||source(symbol).provider!==x.provider||detail.providerSymbol!==x.alias||detail.instrument!==x.instrument)throw fail('INVALID_IDENTITY');return detail;},restBlockedUntil:()=>Math.max(0,...[...views.values()].map(v=>v.restBlockedUntil())),selection:symbol=>choose(symbol).decision,health:()=>manager.health(),observations:()=>manager.observations(),decisions:selector.decisions,async dispose(){if(disposed)return;disposed=true;await Promise.allSettled([...active].map(fn=>fn()));selector.dispose();await manager.dispose();}});
 }
 function createExistingBiquoteRouter(options={}){
  const manager=globalThis.PSPParallelMarket.createExistingBiquoteManager(options);

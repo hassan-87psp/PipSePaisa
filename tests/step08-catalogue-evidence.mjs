@@ -41,15 +41,20 @@ try{
   if(!registry.get(symbol)){report.metadata.push({symbol,listed:false,fullListed:f.seen.has(symbol)});continue;}
   const metadata=await get('/api/symbols/'+encodeURIComponent(symbol));const data=metadata.data;
   const identity=data?.name===symbol;
-  const known={};if(identity)for(const key of ['name','description','type','exchange','source','isActive','digits','pricePrecision','tickSize','minimumIncrement','contractType','contractSize','session','timezone','baseCurrency','quoteCurrency'])if(Object.hasOwn(data,key))known[key]=data[key];
+  const known={};if(identity)for(const key of ['name','description','type','exchange','source','isActive','digits','pricePrecision','tickSize','minimumIncrement','contractType','contractSize','session','timezone','baseCurrency','quoteCurrency','currency','hasData'])if(Object.hasOwn(data,key))known[key]=data[key];
   report.metadata.push({symbol,listed:true,status:metadata.status,identity,fields:Object.keys(data||{}),known});
  }
  // One representative M1 history check per currently recent eligible instrument, excluding the 15
  // exact symbols already independently verified at c0242d67; never retain provider candles.
  const previous=new Set(['XAUUSD','XAGUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','BTCUSD','ETHUSD','AUDCAD','AUDCZK','AUS200','ALTEUR_HKN']);
+ let prior=null;try{prior=JSON.parse(await readFile('previous-step08/step08-catalogue-evidence.json','utf8'));}catch{}
+ const priorRecords=new Map((prior?.inventory?.recentSymbols||[]).map(x=>[x.symbol,x]));
+ const priorHistory=new Map((prior?.history||[]).filter(x=>['pass','prior-pass'].includes(x.outcome)).map(x=>[x.symbol,x]));
  const targets=entries.filter(x=>x.brokerActive!==false);
  for(const entry of targets){
-  if(previous.has(entry.symbol)){report.history.push({symbol:entry.symbol,outcome:'prior-pass',resolution:'1',evidence:'47551243087'});continue;}
+  const old=priorRecords.get(entry.symbol),matched=old&&old.id===entry.id&&old.type===entry.type&&old.description===entry.description&&old.source===entry.upstreamSource&&old.exchange===entry.exchange;
+  if(matched&&priorHistory.has(entry.symbol)){report.history.push({symbol:entry.symbol,outcome:'prior-pass',resolution:'1',evidence:'47551984831',originalEvidence:priorHistory.get(entry.symbol).evidence??'47551984831'});continue;}
+  if(!prior&&previous.has(entry.symbol)){report.history.push({symbol:entry.symbol,outcome:'prior-pass',resolution:'1',evidence:'47551243087'});continue;}
   const res=await get('/api/'+encodeURIComponent(entry.symbol)+'/ohlc?interval=1m&limit=20');
   let outcome='unavailable',bars=0;
   if(res.status===0||res.status>=500||res.status===429)outcome='transport-error';
