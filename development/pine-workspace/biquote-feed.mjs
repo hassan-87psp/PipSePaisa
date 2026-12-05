@@ -8,3 +8,6 @@ export {intervals,normalizeTick,applyTick,isFreshQuote};
 export function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
  return globalThis.PSPMarketData.createExistingBiquoteAdapter({fetcher,signalR,clock,automaticReconnect:true});
 }
+
+// Shared in-process manager for actual internal chart consumers; the direct adapter remains available for contract tests.
+export function createManagedBiquoteFeed(options={}){return globalThis.PSPParallelMarket.createExistingBiquoteManager({...options,automaticReconnect:true}).view('biquote');}

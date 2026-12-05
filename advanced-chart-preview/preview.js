@@ -3,7 +3,7 @@ const status=document.getElementById('status'),error=document.getElementById('er
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
 const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
-function createBiquoteFeed(options={}){return globalThis.PSPMarketData.createExistingBiquoteAdapter(options);}
+function createBiquoteFeed(options={}){return globalThis.PSPParallelMarket.createExistingBiquoteManager(options).view('biquote');}
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
  const byTime=new Map(previous.map(c=>[c.openTime,c]));
@@ -88,7 +88,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  const current=s=>!disposed&&session===s&&!s.abort.signal.aborted;
  function status(s,state){if(current(s))onStatus({state,symbol:s.symbol,resolution:s.resolution});}
  function historyStatus(s,state){if(current(s))onHistory(state,{available:s.rows.length,limit:historyCaps[timeframe(s.resolution)],first:s.rows[0]?.openTime??null,last:s.rows.at(-1)?.closeTime??null});}
- function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();}
+ function close(s){if(!s)return;s.abort.abort();clearInterval(s.watch);clearInterval(s.poll);clearTimeout(s.retry);if(s.stop)void s.stop();s.releaseHandoff?.();}
  function tick(s,q,source='stream'){
   if(!current(s)||q.symbol!==s.symbol||!Number.isFinite(q.time)||!Number.isFinite(q.mid))return;
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
@@ -96,14 +96,14 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
   if(q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
   s.lastTick=q.time;s.lastMid=q.mid;s.lastBid=q.bid;s.lastAsk=q.ask;s.received=now();
-  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
+  if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000){s.pending=[];s.pendingOverflow=true;historyStatus(s,'gap');status(s,'snapshot');return;}onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
    if(prior&&next.openTime===prior.openTime)s.rows[s.rows.length-1]=next;
    else{if(prior?.isOpen)s.rows[s.rows.length-1]={...prior,isOpen:false,completion:'closed'};s.rows.push(next);if(s.rows.length>historyCaps[timeframe(s.resolution)])s.rows.shift();}
    chart.updateCandle(next);
   }
-  const gap=historyHasGap(s.rows,s.resolution,q.time);s.historyGap=gap;historyStatus(s,gap?'gap':'available');
+  const bucket=Math.floor(q.time/durations[timeframe(s.resolution)]);if(s.gapBucket!==bucket){s.gapBucket=bucket;s.historyGap=historyHasGap(s.rows,s.resolution,q.time);historyStatus(s,s.historyGap?'gap':'available');}
   onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,ageMs:now()-q.time,live:true,transport:source});
   status(s,source==='stream'?'live':'polling');
  }
@@ -112,7 +112,7 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!s.ready){s.pendingClosed.set(row.openTime,row);if(s.pendingClosed.size>historyCaps[timeframe(s.resolution)])s.pendingClosed.delete(s.pendingClosed.keys().next().value);return;}
   const merged=reconcileClosedCandle(s.rows,row,s.resolution);
   if(merged===s.rows)return;
-  chart.setCandles(merged);s.rows=merged;
+  chart.setCandles(merged);s.rows=merged;s.gapBucket=null;
   s.historyGap=Number.isFinite(s.lastTick)&&historyHasGap(s.rows,s.resolution,s.lastTick);
   historyStatus(s,s.historyGap?'gap':'available');
  }
@@ -123,9 +123,10 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    let rows;try{rows=await feed.candles(s.symbol,s.resolution,historyCaps[timeframe(s.resolution)],s.abort.signal);}catch(e){if(!current(s))return;onDiagnostic('History',e.message);if(e.status===429||e.status===503||e.status===400||e.status===404)throw e;rows=await feed.candles(s.symbol,s.resolution,50,s.abort.signal);}
    if(!current(s))return;
    if(!rows.length)throw new Error('No history');
+   if(s.pendingOverflow){s.pending=[];s.pendingOverflow=false;throw new Error('History reconciliation required after event overflow');}
    s.historyFailures=0;s.nextHistoryAt=0;
    const wasReady=s.ready;
-   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;
+   const merged=reconcileHistory(s.rows,rows,s.resolution);chart.setCandles(merged);s.rows=merged;s.ready=true;s.gapBucket=null;
    const last=s.rows.at(-1),fresh=s.received&&now()-s.received<=staleMs;
    s.historyGap=fresh&&historyHasGap(s.rows,s.resolution,s.lastTick);historyStatus(s,s.historyGap?'gap':'available');
    if(!fresh&&!s.marketClosed){onQuote({symbol:s.symbol,mid:last.close,providerTime:last.openTime,live:false});status(s,'snapshot');}
@@ -173,13 +174,14 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
    if(!valid()){await stop();return;}s.stop=stop;
    if(attempt>1)void refresh(s);
   }catch(e){if(valid()){s.streamFault=true;onDiagnostic('Stream',e.message);if(!s.received||now()-s.received>staleMs)status(s,s.ready?'snapshot':'connection-error');}}
-  finally{if(valid()){s.connecting=false;if(s.streamFault)schedule(s);}}
+  finally{s.releaseHandoff?.();s.releaseHandoff=null;if(valid()){s.connecting=false;if(s.streamFault)schedule(s);}}
  }
  async function open(symbol,resolution){
   if(disposed)throw new Error('Controller closed');
+  const releaseHandoff=session?.symbol===symbol&&feed.retain?feed.retain(symbol):()=>{};
   close(session);
   const s={symbol,resolution,abort:new AbortController(),rows:[],pending:[],pendingClosed:new Map(),ready:false,refreshing:false,connecting:false,lastTick:-Infinity,received:0,historyGap:false,lastHistoryAttempt:0,streamReceived:0,streamStarted:0,streamFault:false,failures:0,attempt:0,lastMid:null,marketClosed:false,pollFailures:0,nextPollAt:0,historyFailures:0,nextHistoryAt:0,polling:false,poll:null,stop:null,retry:null,watch:null};
-  session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
+  s.releaseHandoff=releaseHandoff;session=s;chart.setCandles([]);historyStatus(s,'loading');status(s,'loading');
   // REST history and streaming are independent. A blocked WebSocket must never block candle display.
   const history=refresh(s);void connect(s);void poll(s);s.poll=setInterval(()=>void poll(s),1000);
   s.watch=setInterval(()=>{

@@ -11,15 +11,16 @@ const liveSymbol=String(goldQuote.marketState).toLowerCase()==='closed'?'BTCUSD'
 console.log('Selected actual live instrument',liveSymbol,'Gold market state',goldQuote.marketState);
 const source=`
 import * as signalR from '@microsoft/signalr';
-import {createBiquoteFeed} from './biquote-feed.mjs';
+import {createManagedBiquoteFeed} from './biquote-feed.mjs';
 import {createPineChart} from './chart-adapter.mjs';
 import {createLiveChartController} from './live-chart-controller.mjs';
 const chart=createPineChart(document.getElementById('chart'));
 window.metrics={quotes:0,prices:[],status:'starting'};
-const controller=createLiveChartController({feed:createBiquoteFeed({signalR}),chart,onStatus:s=>window.metrics.status=s.state,onQuote:q=>{window.metrics.quotes++;window.metrics.prices.push(q.mid);}});
+const feed=createManagedBiquoteFeed({signalR});
+const controller=createLiveChartController({feed,chart,onStatus:s=>window.metrics.status=s.state,onQuote:q=>{window.metrics.quotes++;window.metrics.prices.push(q.mid);}});
 window.snapshot=()=>controller.candles();
 window.addFixture=plots=>{chart.add('trusted-fixture',plots);return chart.layerCount();};
-window.finish=async()=>{await controller.dispose();chart.dispose();};
+window.finish=async()=>{await controller.dispose();await feed.dispose();chart.dispose();};
 controller.open(${JSON.stringify(liveSymbol)},'1').catch(e=>{window.metrics.error=e.message;});
 `;
 const bundle=await build({stdin:{contents:source,resolveDir:process.cwd()},bundle:true,write:false,format:'iife',platform:'browser'});

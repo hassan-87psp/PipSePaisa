@@ -96,34 +96,40 @@ function createBiquoteRest({fetcher=fetch,clock=Date.now}={}){
 function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={}){
  return async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
   symbolName(symbol);if(!signalR)throw Error('SignalR client unavailable');
-  const interval=resolution==null?null:timeframe(resolution);
+  const desired=new Set(resolution==null?[]:[timeframe(resolution)]),installed=new Set();let ready=false,revision=0,changes=Promise.resolve();
   let builder=new signalR.HubConnectionBuilder().withUrl('https://biquote.io/hubs/tick',{withCredentials:false,timeout:8000});
   if(automaticReconnect)builder=builder.withAutomaticReconnect([0,2000,10000,30000]);
   const connection=builder.build();connection.serverTimeoutInMilliseconds=30000;
   let closed=false,last=-Infinity,timer,stopPromise,rejectAbort;
   function stop(){
    if(stopPromise)return stopPromise;
-   closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);
+   closed=true;ready=false;revision++;desired.clear();installed.clear();clearTimeout(timer);signal?.removeEventListener('abort',abort);
    stopPromise=Promise.resolve().then(()=>connection.stop()).catch(()=>{});return stopPromise;
   }
   function abort(){rejectAbort?.(Error('Cancelled'));void stop();}
-  function subscribeCandles(){
-   if(interval)void connection.invoke('SubscribeCandles',[symbol],interval).catch(()=>{if(!closed)onStatus('candle-unavailable');});
+  // Documented same-hub candle subscriptions. Serial reconciliation, not a new socket.
+  function reconcileCandles(){
+   const work=async()=>{const generation=revision;if(closed||!ready)return;
+    for(const interval of [...installed]){if(desired.has(interval))continue;await connection.invoke('UnsubscribeCandles',[symbol],interval);if(closed||!ready||revision!==generation)return;installed.delete(interval);}
+    for(const interval of desired){if(installed.has(interval))continue;await connection.invoke('SubscribeCandles',[symbol],interval);if(closed||!ready||revision!==generation)return;installed.add(interval);}
+   };
+   changes=changes.then(work,work);return changes.catch(()=>{if(!closed)onStatus('candle-unavailable');});
   }
+  stop.setResolutions=async resolutions=>{if(closed)throw Error('Cancelled');if(!Array.isArray(resolutions)||resolutions.length>7)throw Error('Invalid candle subscriptions');const next=new Set(resolutions.map(timeframe));desired.clear();for(const x of next)desired.add(x);await reconcileCandles();};
   connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
   connection.on('ReceiveCandle',raw=>{
-   if(closed||!interval||raw?.symbol!==symbol||raw.interval!==interval)return;
-   try{const c=bar(raw,interval);if(c.closeTime>clock()+10000)return;onCandle({...c,isOpen:false,providerClosed:true});}catch{/* Malformed provider events are ignored. */}
+   if(closed||raw?.symbol!==symbol||!desired.has(raw.interval))return;
+   try{const c=bar(raw,raw.interval);if(c.closeTime>clock()+10000)return;const resolution=Object.keys(intervals).find(k=>intervals[k]===raw.interval);onCandle({...c,resolution,isOpen:false,providerClosed:true});}catch{/* Malformed provider events are ignored. */}
   });
   if(automaticReconnect){
-   connection.onreconnecting(()=>{if(!closed)onStatus('reconnecting');});
+   connection.onreconnecting(()=>{if(!closed){ready=false;revision++;installed.clear();onStatus('reconnecting');}});
    connection.onreconnected(async()=>{
     if(closed)return;
-    try{await connection.invoke('Subscribe',[symbol]);if(closed)return;subscribeCandles();await onResync();if(!closed)onStatus('connected');}
+    try{await connection.invoke('Subscribe',[symbol]);if(closed)return;ready=true;installed.clear();await reconcileCandles();await onResync();if(!closed)onStatus('connected');}
     catch{if(!closed)onStatus('error');}
    });
   }
-  connection.onclose(()=>{if(!closed)onStatus('disconnected');});
+  connection.onclose(()=>{ready=false;revision++;installed.clear();if(!closed)onStatus('disconnected');});
   try{
    if(signal?.aborted)throw Error('Cancelled');
    const cancelled=new Promise((_,reject)=>{rejectAbort=reject;});
@@ -131,7 +137,7 @@ function createBiquoteStream({signalR,clock=Date.now,automaticReconnect=false}={
    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Streaming timeout')),9000);});
    const startup=(async()=>{await connection.start();if(closed)throw Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})();
    await Promise.race([startup,deadline,cancelled]);
-   clearTimeout(timer);rejectAbort=null;if(closed)throw Error('Cancelled');onStatus('connected');subscribeCandles();
+   clearTimeout(timer);rejectAbort=null;if(closed)throw Error('Cancelled');ready=true;onStatus('connected');await reconcileCandles();
   }catch(e){rejectAbort=null;await stop();throw e;}
   return stop;
  };
@@ -271,8 +277,9 @@ function createAdapter({id,caps,driver,contextFor,clock=Date.now,maxRequests=8,m
   if(signal?.aborted){await stop();throw fail('CANCELLED','Cancelled');}
   const deliverStatus=v=>{if(!valid())return;const next={connected:'connected',reconnecting:'reconnecting',disconnected:'disconnected',error:'degraded','candle-unavailable':'degraded'}[v];if(next&&state!=='authentication-required'){if(next==='connected'&&['disconnected','unavailable'].includes(state))set('connecting');set(next);}onStatus(v);};
   rec.start=(async()=>{
-   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{const tick=normalizeEvent(raw,ctx,{receivedAt:clock()});const result=rec.window.accept(tick);if(result!=='accepted'){dropped++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,ctx,{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
+   const off=await driver.subscribe(symbol,{resolution,signal:rec.abort.signal,onTick:raw=>{if(!valid())return;try{const tick=normalizeEvent(raw,ctx,{receivedAt:clock()});const result=rec.window.accept(tick);if(result!=='accepted'){dropped++;return;}received=tick.receivedAt;onTick(tick);}catch{dropped++;}},onCandle:raw=>{if(!valid())return;try{const c=candle(raw,raw.resolution==null?ctx:context(symbol,raw.resolution),{now:clock()});onCandle(c);}catch{dropped++;}},onStatus:deliverStatus,onResync:async()=>{if(valid())await onResync();}});
    if(typeof off!=='function')throw fail('INVALID_ADAPTER');rec.stop=off;
+   if(typeof off.setResolutions==='function')stop.setResolutions=values=>off.setResolutions(values);
   })();
   try{await rec.start;if(!valid())throw fail('CANCELLED','Cancelled');if(state==='connecting'||state==='degraded'||state==='rate-limited')set('connected');return stop;}
   catch(e){if(valid())report(e);await stop();throw e;}
@@ -291,4 +298,152 @@ function createExistingBiquoteAdapter({fetcher=fetch,signalR,clock=Date.now,auto
  return createAdapter({id:'biquote',caps:biquoteCapabilities,clock,contextFor,driver:{...rest,subscribe,async active(signal){const rows=await rest.active(signal);knownTypes.clear();for(const row of rows.slice(0,4096))if(row.type)knownTypes.set(row.symbol,row.type);return rows;}}});
 }
 Object.defineProperty(globalThis,'PSPMarketData',{value:Object.freeze({TF,WIDTH,STATES,capabilities,checkState,timestamp,normalizeEvent,candle,history,storageKey,createEventWindow,classify,validateAdapter,createAdapter,createExistingBiquoteAdapter,biquoteCapabilities}),configurable:false,writable:false});
+})();
+
+
+/* Step 04: bounded parallel streaming. In-process only; no new provider URLs, secrets, persistence or routing. */
+(()=>{'use strict';
+const m=globalThis.PSPMarketData;
+const err=(code,message=code)=>Object.assign(Error(message),{code});
+const defaultLimits=Object.freeze({providers:3,connectionsPerProvider:1,subscriptions:3,consumersPerSubscription:8,pendingRequests:6,requestsPerMinute:120,queue:128,startupMs:12000,maxRetries:4});
+function integer(v,min,max){if(!Number.isSafeInteger(v)||v<min||v>max)throw err('INVALID_LIMIT');return v;}
+function createManager({definitions,create,clock=Date.now,mono=()=>globalThis.performance?.now?.()??Date.now(),limits={},authorize=()=>{throw err('INELIGIBLE');}}={}){
+ if(!Array.isArray(definitions)||typeof create!=='function'||typeof authorize!=='function')throw err('INVALID_MANAGER');
+ const L=Object.freeze({...defaultLimits,...limits});for(const k of Object.keys(defaultLimits))integer(L[k],1,k==='startupMs'?30000:k==='requestsPerMinute'?15000:k==='queue'?2048:k==='maxRetries'?8:32);
+ const defs=new Map(),slots=new Map();for(const d of definitions){if(!d||typeof d.id!=='string'||typeof d.resolve!=='function'||defs.has(d.id))throw err('INVALID_PROVIDER');defs.set(d.id,Object.freeze({...d}));}
+ let disposed=false,total=0,requests=0;const metrics={peakConnections:0,peakSubscriptions:0,peakQueue:0,peakRequests:0,listenerCount:0,overflow:0,rejected:0,processed:0};
+ function alive(){if(disposed)throw err('DISPOSED');}
+ function resolve(id,symbol,use){alive();const def=defs.get(id);if(!def)throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);const mapped=def.resolve(symbol);if(!mapped||typeof mapped.instrument!=='string'||typeof mapped.providerSymbol!=='string')throw err('UNSUPPORTED_INSTRUMENT');return mapped;}
+ function slot(id,use,symbol){
+  alive();if(!defs.has(id))throw err('UNKNOWN_PROVIDER');authorize(id,use,symbol);
+  if(slots.has(id))return slots.get(id);if(slots.size>=L.providers)throw err('PROVIDER_LIMIT');
+  const adapter=m.validateAdapter(create(id));if(adapter.id!==id)throw err('PROVIDER_IDENTITY_MISMATCH');
+  const s={id,adapter,records:new Map(),scope:new AbortController(),requests:0,requestTimes:[],metrics:{events:0,rejected:0,overflow:0,delivered:0,consumerErrors:0,queuePeak:0,lastMessageAt:null,lastEventAt:null,lastDeliveryAt:null,lastQueueMs:null,lastDeliveryMs:null,startupMs:null,reconnections:0,reconnectMs:null,requests:0,rateLimited:0},state:'disconnected',cooldown:0};slots.set(id,s);return s;
+ }
+ const keyOf=(mapped)=>mapped.instrument+'|'+mapped.providerSymbol;
+ function safe(fn,...args){try{return fn?.(...args);}catch{return undefined;}}
+ function clearConsumer(c){if(c.removed)return;c.removed=true;c.queue.length=0;if(c.signal){c.signal.removeEventListener('abort',c.abort);metrics.listenerCount--;}c.rec.consumers.delete(c.key);}
+ function recordState(s,rec,state){rec.state=state;s.state=state;}
+ function connectionCount(){let n=0;for(const s of slots.values())n+=s.records.size;return n;}
+ function notePeaks(){metrics.peakConnections=Math.max(metrics.peakConnections,connectionCount());metrics.peakSubscriptions=Math.max(metrics.peakSubscriptions,total);}
+ function recover(c,reason){
+  if(c.removed||c.degraded)return;c.degraded=true;c.queue.length=0;const {rec}=c;rec.s.metrics.overflow++;metrics.overflow++;
+  safe(c.onStatus,'degraded');safe(c.onOverflow,{provider:rec.s.id,instrument:rec.mapped.instrument,reason,historyReconciliationRequired:true});
+  // No silent resume after loss: consumer must explicitly confirm successful history reconciliation.
+  if(c.onResync)Promise.resolve().then(()=>c.onResync()).then(ok=>{if(ok===true&&!c.removed){c.degraded=false;safe(c.onStatus,'connected');}},()=>{});
+ }
+ function deliver(c,item){
+  if(c.removed||c.degraded)return;
+  if(c.busy){if(c.queue.length>=L.queue){recover(c,'queue-overflow');return;}c.queue.push(item);c.rec.s.metrics.queuePeak=Math.max(c.rec.s.metrics.queuePeak,c.queue.length);metrics.peakQueue=Math.max(metrics.peakQueue,c.queue.length);return;}
+  const {rec}=c,sm=rec.s.metrics;let result;
+  try{const start=mono();sm.lastQueueMs=Math.max(0,start-item.queued);result=item.kind==='tick'?c.onTick?.(item.value):c.onCandle?.(item.value);sm.lastDeliveryMs=Math.max(0,mono()-start);sm.lastDeliveryAt=clock();sm.delivered++;}
+  catch{sm.consumerErrors++;recover(c,'consumer-error');return;}
+  if(result&&typeof result.then==='function'){c.busy=true;Promise.resolve(result).catch(()=>{sm.consumerErrors++;recover(c,'consumer-error');}).finally(()=>{c.busy=false;while(!c.removed&&!c.degraded&&!c.busy&&c.queue.length)deliver(c,c.queue.shift());});}
+ }
+ function ingest(rec,kind,value){
+  if(rec.closing||rec.abort.signal.aborted)return;
+  const s=rec.s,sm=s.metrics;sm.lastMessageAt=clock();
+  // Adapter is responsible for normalization; validate identity and required numerical fields without re-normalizing.
+  const identity=value&&value.provider===s.id&&value.instrument===rec.mapped.instrument&&value.providerSymbol===rec.mapped.providerSymbol;
+  const valid=kind==='tick'?identity&&Number.isSafeInteger(value.time)&&Number.isSafeInteger(value.receivedAt)&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].every(v=>v==null||Number.isFinite(v))&&[value.bid,value.ask,value.mid,value.lastTraded,value.reportedLast].some(Number.isFinite):identity&&Number.isSafeInteger(value.openTime)&&Number.isSafeInteger(value.closeTime)&&value.closeTime>=value.openTime&&[value.open,value.high,value.low,value.close].every(Number.isFinite)&&value.low<=Math.min(value.open,value.close)&&value.high>=Math.max(value.open,value.close);
+  if(!valid){sm.rejected++;metrics.rejected++;return;}
+  if(kind==='tick'){sm.events++;sm.lastEventAt=value.receivedAt;metrics.processed++;}
+  const item={kind,value,queued:mono()};
+  for(const c of rec.consumers.values()){if(kind==='candle'&&c.resolution!==value.resolution)continue;deliver(c,item);}
+ }
+ function stateEvent(rec,state){
+  if(rec.closing)return;const s=rec.s,sm=s.metrics;
+  if(state==='reconnecting'){rec.reconnectAt=mono();sm.reconnections++;}
+  if(state==='connected'&&rec.reconnectAt!=null){sm.reconnectMs=mono()-rec.reconnectAt;rec.reconnectAt=null;}
+  recordState(s,rec,state==='connected'?'subscribed':state);
+  for(const c of rec.consumers.values())if(!c.removed)safe(c.onStatus,state);
+ }
+ function resolutions(rec){return [...new Set([...rec.consumers.values()].filter(c=>!c.removed&&c.resolution!=null).map(c=>c.resolution))].sort();}
+ function syncResolution(rec){
+  if(rec.closing||!rec.stop||rec.holds&&rec.consumers.size===0)return Promise.resolve();
+  const next=resolutions(rec),signature=next.join(',');
+  if(signature===rec.signature)return Promise.resolve();
+  if(typeof rec.stop.setResolutions!=='function')return Promise.reject(err('UNSUPPORTED_CAPABILITY','Unsupported timeframe subscription change'));
+  rec.signature=signature;
+  rec.change=rec.change.then(()=>{if(rec.closing)return;return rec.stop.setResolutions(next);}).catch(e=>{rec.signature=null;stateEvent(rec,'candle-unavailable');throw e;});
+  return rec.change;
+ }
+ function closeRecord(rec){
+  if(rec.closing)return rec.closing;rec.abort.abort();for(const c of [...rec.consumers.values()])clearConsumer(c);rec.holds=0;rec.state='stopping';
+  rec.closing=Promise.resolve(rec.start).catch(()=>{}).then(()=>rec.stop?.()).catch(()=>{}).finally(()=>{rec.s.records.delete(rec.key);total--;if(!rec.s.records.size)rec.s.state='disconnected';});
+  return rec.closing;
+ }
+ function release(c){
+  if(c.releasePromise)return c.releasePromise;
+  clearConsumer(c);const rec=c.rec;
+  c.releasePromise=!rec.consumers.size&&!rec.holds?closeRecord(rec):syncResolution(rec).catch(()=>{});
+  return c.releasePromise;
+ }
+ function start(rec,resolution){
+  const started=mono(),s=rec.s;recordState(s,rec,'connecting');
+  // The accepted adapter owns physical timeout and cancellation. Manager deadline aborts independently.
+  const timer=setTimeout(()=>rec.abort.abort(),L.startupMs);
+  rec.start=Promise.resolve(s.adapter.subscribe(rec.mapped.providerSymbol,{resolution,signal:rec.abort.signal,onTick:v=>ingest(rec,'tick',v),onCandle:v=>ingest(rec,'candle',v),onStatus:v=>stateEvent(rec,v),onResync:async()=>{if(rec.closing)return;await Promise.allSettled([...rec.consumers.values()].filter(c=>!c.removed&&c.onResync).map(c=>Promise.resolve().then(()=>c.onResync())));}})).then(stop=>{
+   rec.stop=stop;if(rec.abort.signal.aborted||rec.closing)throw err('CANCELLED','Cancelled');
+   rec.signature=resolution==null?'':String(resolution);s.metrics.startupMs=mono()-started;recordState(s,rec,'subscribed');return syncResolution(rec);
+  }).catch(e=>{recordState(s,rec,m.classify(e));throw e;}).finally(()=>clearTimeout(timer));
+ }
+ async function subscribe(id,symbol,{resolution,signal,consumerId,onTick,onCandle,onStatus,onResync,onOverflow}={}){
+  const mapped=resolve(id,symbol,'stream'),s=slot(id,'stream',symbol);if(!s.adapter.capabilities.stream)throw err('UNSUPPORTED_CAPABILITY');if(signal?.aborted)throw err('CANCELLED','Cancelled');
+  if(resolution!=null&&!Object.hasOwn(m.TF,resolution))throw err('UNSUPPORTED_CAPABILITY','Unsupported timeframe');
+  const key=keyOf(mapped);let rec=s.records.get(key);
+  if(rec?.closing){await rec.closing;alive();if(signal?.aborted)throw err('CANCELLED','Cancelled');rec=s.records.get(key);}
+  // A different-symbol switch waits for the old slot's teardown, never overlaps a second socket.
+  const closing=[...s.records.values()].filter(x=>x.closing);if(!rec&&closing.length){await Promise.all(closing.map(x=>x.closing));alive();if(signal?.aborted)throw err('CANCELLED','Cancelled');rec=s.records.get(key);}
+  let created=false;
+  if(!rec){const cap=Math.min(L.connectionsPerProvider,defs.get(id).maxConnections??L.connectionsPerProvider);if(s.records.size>=cap||total>=L.subscriptions)throw err('SUBSCRIPTION_LIMIT');
+   rec={s,key,mapped,abort:new AbortController(),consumers:new Map(),holds:0,start:null,stop:null,closing:null,signature:null,change:Promise.resolve(),state:'connecting',reconnectAt:null};s.records.set(key,rec);total++;notePeaks();created=true;
+  }
+  const ckey=consumerId??Symbol();if(rec.consumers.has(ckey))throw err('DUPLICATE_CONSUMER');if(rec.consumers.size>=L.consumersPerSubscription)throw err('CONSUMER_LIMIT');
+  const c={rec,key:ckey,resolution,signal,onTick,onCandle,onStatus,onResync,onOverflow,removed:false,busy:false,degraded:false,queue:[],releasePromise:null};rec.consumers.set(ckey,c);
+  c.abort=()=>{void release(c);};if(signal){signal.addEventListener('abort',c.abort,{once:true});metrics.listenerCount++;}
+  if(created)start(rec,resolution);
+  try{
+   await rec.start;if(c.removed||rec.abort.signal.aborted||disposed)throw err('CANCELLED','Cancelled');await syncResolution(rec);
+   if(c.removed||disposed)throw err('CANCELLED','Cancelled');const off=()=>release(c);return off;
+  }catch(e){await release(c);throw e;}
+ }
+ // Explicit same-symbol handoff by the existing chart; no idle grace timer or extra connection.
+ function retain(id,symbol){
+  const s=slots.get(id);if(!s||disposed)return ()=>{};
+  const mapped=resolve(id,symbol,'stream'),rec=s.records.get(keyOf(mapped));if(!rec||rec.closing||!rec.stop||rec.state!=='subscribed')return ()=>{};
+  rec.holds++;let done=false;return ()=>{if(done)return;done=true;if(rec.closing)return;rec.holds--;if(!rec.holds&&!rec.consumers.size)void closeRecord(rec);else void syncResolution(rec).catch(()=>{});};
+ }
+ function request(id,use,symbol,signal,fn){
+  if(symbol!=null)resolve(id,symbol,use);const s=slot(id,use,symbol);if(signal?.aborted)return Promise.reject(err('CANCELLED','Cancelled'));
+  const now=clock();if(now<Math.max(s.cooldown,s.adapter.restBlockedUntil()))return Promise.reject(Object.assign(err('RATE_LIMITED'),{status:429,retryAt:Math.max(s.cooldown,s.adapter.restBlockedUntil())}));
+  while(s.requestTimes.length&&s.requestTimes[0]<=now-60000)s.requestTimes.shift();
+  const quota=Math.min(L.requestsPerMinute,defs.get(id).requestsPerMinute??L.requestsPerMinute);
+  if(s.requestTimes.length>=quota){s.metrics.rateLimited++;return Promise.reject(Object.assign(err('REQUEST_RATE_BUDGET'),{status:429,retryAt:s.requestTimes[0]+60000}));}
+  if(requests>=L.pendingRequests||s.requests>=L.pendingRequests)return Promise.reject(err('REQUEST_BUDGET'));
+  requests++;s.requests++;s.requestTimes.push(now);s.metrics.requests++;metrics.peakRequests=Math.max(metrics.peakRequests,requests);
+  const combined=AbortSignal.any([s.scope.signal,...(signal?[signal]:[])]);
+  return Promise.resolve().then(()=>fn(s.adapter,combined)).catch(e=>{if(e?.status===429||e?.status===503){s.metrics.rateLimited++;s.cooldown=Math.max(s.cooldown,e.retryAt??now+10000);}throw e;}).finally(()=>{requests--;s.requests--;});
+ }
+ function view(id){return Object.freeze({
+  id,subscribe:(symbol,opts)=>subscribe(id,symbol,opts),retain:symbol=>retain(id,symbol),
+  latest:(symbol,signal,options)=>request(id,'quote',symbol,signal,(a,s)=>a.latest(symbol,s,options)),
+  candles:(symbol,resolution,count,signal)=>request(id,'history',symbol,signal,(a,s)=>a.candles(symbol,resolution,count,s)),
+  active:signal=>request(id,'catalogue',null,signal,(a,s)=>a.active(s)),
+  restBlockedUntil:()=>Math.max(slots.get(id)?.cooldown??0,slots.get(id)?.adapter.restBlockedUntil()??0),
+  dispose:()=>dispose(),health:()=>health()
+ });}
+ function health(){return {limits:L,activeProviders:[...slots.values()].filter(s=>s.records.size).length,connections:connectionCount(),subscriptions:total,pendingRequests:requests,...metrics,providers:[...slots.values()].map(s=>({id:s.id,state:s.state,connections:s.records.size,consumers:[...s.records.values()].reduce((n,r)=>n+r.consumers.size,0),queue:[...s.records.values()].reduce((n,r)=>n+[...r.consumers.values()].reduce((a,c)=>a+c.queue.length,0),0),...s.metrics,adapter:s.adapter.health()}))};}
+ async function disconnect(id){const s=slots.get(id);if(!s)return;s.scope.abort();await Promise.all([...s.records.values()].map(closeRecord));await s.adapter.dispose();s.requestTimes.length=0;slots.delete(id);}
+ let disposal;
+ function dispose(){if(disposal)return disposal;disposed=true;disposal=Promise.all([...slots.keys()].map(disconnect)).then(()=>{});return disposal;}
+ async function startMany(specs){alive();if(!Array.isArray(specs)||specs.length>L.subscriptions)throw err('SUBSCRIPTION_LIMIT');return Promise.allSettled(specs.map(x=>subscribe(x.id,x.symbol,x.options)));}
+ return Object.freeze({subscribe,view,retain,startMany,disconnect,dispose,health});
+}
+function createExistingBiquoteManager(options={}){
+ // Only the existing read-only Biquote scope. No fixture registrations in this factory.
+ const core=globalThis.PSPBiquoteCore;
+ return createManager({definitions:[{id:'biquote',maxConnections:1,requestsPerMinute:15000,resolve:symbol=>{core.symbolName(symbol);return {instrument:'BIQUOTE:'+symbol,providerSymbol:symbol};}}],authorize:(id,use)=>{if(id!=='biquote'||!['stream','history','quote','catalogue'].includes(use))throw err('INELIGIBLE');},create:()=>m.createExistingBiquoteAdapter(options)});
+}
+Object.defineProperty(globalThis,'PSPParallelMarket',{value:Object.freeze({createManager,createExistingBiquoteManager,defaultLimits}),configurable:false,writable:false});
 })();
