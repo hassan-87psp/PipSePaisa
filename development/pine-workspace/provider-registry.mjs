@@ -8,7 +8,7 @@ const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinit
 const url=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!u.searchParams.has('token')&&!u.searchParams.has('key');}catch{return false;}};
 export function validateProvider(p){
  if(!p||typeof p!=='object'||! /^[a-z][a-z0-9-]{1,63}$/.test(p.id)||typeof p.name!=='string'||!p.name.trim()||![p.website,p.docs,p.terms].every(url)||!date(p.verifiedAt)||!date(p.reviewBy)||p.reviewBy<p.verifiedAt)throw Error('Invalid provider identity/evidence');
- if(!Array.isArray(p.assetClasses)||!Array.isArray(p.transports)||!p.instruments||typeof p.instruments!=='object'||Array.isArray(p.instruments)||Object.entries(p.instruments).some(([k,v])=>!/^[A-Z0-9:._-]{1,80}$/.test(k)||typeof v!=='string'||! /^[A-Z0-9:._/-]{1,80}$/.test(v)))throw Error('Invalid instruments');
+ if(!Array.isArray(p.assetClasses)||p.assetClasses.some(x=>typeof x!=='string'||!x)||!Array.isArray(p.transports)||p.transports.some(x=>!['rest','signalr','websocket','http-stream','fix','itch','java','jforex','forexconnect'].includes(x))||![true,false,null].includes(p.streaming)||![true,false,null].includes(p.history)||!p.instruments||typeof p.instruments!=='object'||Array.isArray(p.instruments)||Object.entries(p.instruments).some(([k,v])=>!/^[A-Z0-9:._-]{1,80}$/.test(k)||typeof v!=='string'||! /^[A-Z0-9:._/-]{1,80}$/.test(v)))throw Error('Invalid instruments');
  if(!p.auth||!['none','unknown','institutional','account','bearer','api-key'].includes(p.auth.type)||!Array.isArray(p.auth.refs)||p.auth.refs.some(x=>typeof x!=='string'||! /^[A-Z][A-Z0-9_]{2,79}$/.test(x))||p.auth.type!=='none'&&p.auth.type!=='unknown'&&(!p.auth.refs.length||p.auth.serverOnly!==true)||p.auth.type==='none'&&p.auth.refs.length)throw Error('Invalid credential reference');
  if(!p.cost||!['monthly','deposit','tradingVolume'].every(k=>own(p.cost,k)&&finiteOrNull(p.cost[k]))||!['ongoing','trialOnly'].every(k=>[true,false,null].includes(p.cost[k]))||p.cost.monthly!==null&&!/^[A-Z]{3}$/.test(p.cost.currency))throw Error('Invalid cost');
  if(!p.limits||!['requestsPerMinute','connections','subscriptions','historicalBars'].every(k=>own(p.limits,k)&&(p.limits[k]===null||Number.isSafeInteger(p.limits[k])&&p.limits[k]>0)))throw Error('Invalid rate limits');
@@ -35,6 +35,7 @@ export function zeroCost(p){
 export function evaluateDefinition(p,{use,instrument,region,now=new Date(),ownerAuthorized=false,credentialRefs=[],serverReady=false,requestedPerMinute=1,connections=1,subscriptions=1}={}){
  validateProvider(p);
  const reasons=zeroCost(p);
+ if(!Array.isArray(credentialRefs)||credentialRefs.some(x=>typeof x!=='string'))return Object.freeze({eligible:false,reasons:Object.freeze(['invalid-credential-reference-state'])});
  if(!uses.includes(use))reasons.push('unknown-use');
  if(!own(p.instruments,instrument))reasons.push('unsupported-or-unverified-instrument');
  if(p.technical!=='verified')reasons.push('technical-not-verified');
@@ -53,5 +54,7 @@ export function evaluateDefinition(p,{use,instrument,region,now=new Date(),owner
 export function evaluateProvider(id,request){return evaluateDefinition(registry.get(id),request);}
 // Only a trusted server integration may construct this guard with authoritative state, never HTTP request parameters.
 // Currently no approved new providers exist; do not add a public activation API.
-export function requireEligible(id,request){const verdict=evaluateProvider(id,request);if(!verdict.eligible)throw Error('Provider ineligible: '+verdict.reasons.join(','));return registry.get(id);}
+// Authoritative deployment policy is deliberately empty until a reviewed provider approval is committed.
+const trustedActivation=Object.freeze(Object.create(null));
+export function requireEligible(id,{use,instrument,requestedPerMinute=1,connections=1,subscriptions=1}={}){const provider=registry.get(id);const trusted=trustedActivation[id];if(!trusted)throw Error('Provider ineligible: no authorized server activation');const verdict=evaluateDefinition(provider,{use,instrument,requestedPerMinute,connections,subscriptions,...trusted,now:new Date()});if(!verdict.eligible)throw Error('Provider ineligible: '+verdict.reasons.join(','));return provider;}
 export function publicCapabilities(){return registry.list().map(p=>({id:p.id,name:p.name,assetClasses:[...p.assetClasses],streaming:p.streaming,history:p.history,technical:p.technical,approval:p.approval,activation:p.activation}));}
