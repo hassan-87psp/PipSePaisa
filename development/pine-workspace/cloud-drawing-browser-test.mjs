@@ -11,8 +11,8 @@ const client={auth:{getUser:async()=>({data:{user:{id:uid}}})},from(table){
  const filters={};return {select(){return this},eq(k,v){filters[k]=v;return this},async maybeSingle(){return {data:db.get([filters.user_id,filters.symbol,filters.resolution].join('/'))||null}},async upsert(row){if(row.user_id!==uid)throw Error('owner mismatch');db.set([row.user_id,row.symbol,row.resolution].join('/'),structuredClone(row));return {error:null}}};
 }};
 window.mount=(next='A')=>{
- bridge?.dispose();frame?.remove();uid=next;frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style.cssText='width:100%;height:700px';frame.src='/advanced-chart-preview/';document.body.append(frame);
- const owner=uid;bridge=prepareDrawingFrame({frame,client,owner,isCurrent:()=>uid===owner&&frame.isConnected});frame.src=bridge.url;
+ bridge?.dispose();frame?.remove();uid=next;frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-scripts');frame.style.cssText='width:100%;height:700px';frame.src='about:blank';document.body.append(frame);
+ const owner=uid;bridge=prepareDrawingFrame({frame,client,owner,sourceUrl:'/advanced-chart-preview/',isCurrent:()=>uid===owner&&frame.isConnected});frame.src=bridge.url;
 };
 window.saved=(owner,symbol='XAUUSD',resolution='1')=>db.get([owner,symbol,resolution].join('/'))?.drawings||[];
 window.mount();
@@ -33,10 +33,10 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
- page.on('pageerror',e=>errors.push(e.message));
+ page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type()))console.log('Browser diagnostic:',m.text());});page.on('requestfailed',r=>console.log('Request failed:',new URL(r.url()).pathname,r.failure()?.errorText));
  await page.goto('http://127.0.0.1:'+server.address().port);
  const frame=page.frameLocator('iframe');
- async function ready(){await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:30000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});}
+ async function ready(){try{await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:30000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});}catch(e){console.log('Drawing state:',await frame.locator('.drawing-note').textContent().catch(()=>null),'Chart status:',await frame.locator('#status').textContent().catch(()=>null),'Page errors:',errors);throw e;}}
  await ready();
  await frame.locator('[data-drawing="horizontal"]').click();
  await frame.locator('#chart').click({position:{x:160,y:100}});
