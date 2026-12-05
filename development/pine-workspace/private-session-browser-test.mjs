@@ -59,6 +59,11 @@ try{
  await page.evaluate(()=>window.switchAccount('A'));await page.waitForFunction(()=>window.layers()===2);
  await page.getByRole('combobox',{name:'Saved indicators'}).selectOption({label:'Owner A'});
  assert.equal(await page.getByLabel('Indicator line color').inputValue(),'#2468ac');assert.equal(await page.getByLabel('Indicator line width').inputValue(),'4');
+ await page.getByRole('textbox',{name:'Pine Script source'}).fill('//@version=6\nindicator("Invalid edit",overlay=true)');
+ await page.getByRole('button',{name:'Add to Chart',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'unsupported fixture'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.layers()),2);
+ assert.equal((await page.evaluate(()=>window.saved())).find(r=>r.name==='Owner A').enabled,true);
  await page.getByRole('button',{name:'Hide',exact:true}).click();await page.waitForFunction(()=>window.layers()===1);
  await page.evaluate(()=>window.remount());assert.equal(await page.evaluate(()=>window.layers()),1);
  assert.deepEqual(errors,[]);console.log('PASS private editor save/add/restore/hide and two-account browser lifecycle (fixture only)');

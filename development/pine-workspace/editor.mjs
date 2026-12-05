@@ -23,8 +23,11 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
    settings.hidden=settings.children.length===1;
   }
   source.addEventListener('change',renderSettings);inputValues.addEventListener('change',renderSettings);
+  let colorOverride=false,widthOverride=false;
+  const originalStyle=node('button','Use script styling');originalStyle.type='button';
   const color=node('input'),width=node('select');color.type='color';color.setAttribute('aria-label','Indicator line color');
   width.setAttribute('aria-label','Indicator line width');for(const n of [1,2,3,4])width.add(new Option(String(n),String(n)));
+  color.oninput=()=>{colorOverride=true;};width.onchange=()=>{widthOverride=true;};originalStyle.onclick=()=>{colorOverride=false;widthOverride=false;status.textContent='Original script styling selected.';};
   name.placeholder='Indicator name';name.maxLength=120;name.setAttribute('aria-label','Indicator name');
   source.rows=14;source.spellcheck=false;source.setAttribute('aria-label','Pine Script source');
   status.setAttribute('role','status');
@@ -32,19 +35,19 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   for(const b of [newButton,save,add,hide,remove,duplicate])b.type='button';
   list.setAttribute('aria-label','Saved indicators');
   let records=[];
-  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);color.value=row?.display_settings?.lineColor||'#f59e0b';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';renderSettings();}
+  function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);colorOverride=!!row?.display_settings?.lineColor;widthOverride=!!row?.display_settings?.lineWidth;color.value=row?.display_settings?.lineColor||'#2962ff';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';renderSettings();}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
-  async function task(fn){if(busy||disposed)return;busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove,duplicate])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove,duplicate])el.disabled=false;}}
+  async function task(fn){if(busy||disposed)return;busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=false;}}
   async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
-  async function persist(){const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{lineColor:color.value,lineWidth:Number(width.value)},input_overrides:parseInputs(inputValues.value)});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
+  async function persist(activate=false){const active=records.find(x=>x.id===selected)?.enabled===true;const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{...(colorOverride?{lineColor:color.value}:{}),...(widthOverride?{lineWidth:Number(width.value)}:{})},input_overrides:parseInputs(inputValues.value)},{activate,candles:activate||active?await getCandles():undefined});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
   list.onchange=()=>display(records.find(x=>x.id===list.value));
   newButton.onclick=()=>display(null);
   save.onclick=()=>task(async()=>{if(await persist())status.textContent='Private script saved.';});
-  add.onclick=()=>task(async()=>{const row=await persist();if(!row)return;await workspace.addToChart(row.id,await getCandles());if(!disposed)status.textContent='Indicator added to your chart.';});
-  hide.onclick=()=>task(async()=>{if(selected)await workspace.hide(selected);status.textContent='Indicator hidden.';});
+  add.onclick=()=>task(async()=>{const row=await persist(true);if(!row)return;if(!disposed)status.textContent='Indicator added to your chart.';});
+  hide.onclick=()=>task(async()=>{if(selected){await workspace.hide(selected);records=records.map(r=>r.id===selected?{...r,enabled:false}:r);}status.textContent='Indicator hidden.';});
   duplicate.onclick=()=>task(async()=>{if(!selected)throw Error('Choose a saved indicator first.');const row=await workspace.duplicate(selected);if(disposed)return;records=[row,...records];display(row);render();status.textContent='Private script duplicated.';});
   remove.onclick=()=>task(async()=>{if(!selected)return;if(!window.confirm('Delete this private indicator?'))return;await workspace.remove(selected);if(disposed)return;records=records.filter(x=>x.id!==selected);display(null);render();status.textContent='Deleted.';});
-  root.replaceChildren(title,privacy,list,newButton,name,source,settings,inputLabel,color,width,save,add,hide,duplicate,remove,status);
+  root.replaceChildren(title,privacy,list,newButton,name,source,settings,inputLabel,color,width,originalStyle,save,add,hide,duplicate,remove,status);
   display(null);task(refresh);
   return ()=>{disposed=true;workspace.dispose();root.replaceChildren();};
 }

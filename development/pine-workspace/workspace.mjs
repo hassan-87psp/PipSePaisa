@@ -22,11 +22,42 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
     guard(request);if(await store.identity()!==uid){dispose();throw new Error('Account changed.');}
     guard(request);owner=uid;scripts=new Map(records.map(row=>[row.id,row]));return records;
   }
-  async function save(draft){
+  async function save(draft,{candles,activate=false}={}){
     ensure();const request=epoch;
     if(draft.id&&!scripts.has(draft.id))throw new Error('Indicator not found in your workspace.');
-    if(draft.id)bump(draft.id);
-    return mutation(draft.id,async()=>{guard(request);await checkOwner();guard(request);const row=await store.save(draft,owner);guard(request);await checkOwner();guard(request);bump(row.id);clearLayer(row.id);scripts.set(row.id,row);return row;});
+    const previous=draft.id?scripts.get(draft.id):null;
+    const enabled=activate||previous?.enabled===true;
+    if(enabled&&(!Array.isArray(candles)||!candles.length||candles.length>5000))throw Error('Load chart history before changing an active indicator.');
+    if(draft.id&&mutations.has(draft.id))throw Error('Indicator change in progress.');
+    const revision=draft.id?bump(draft.id):undefined;
+    return mutation(draft.id,async()=>{
+      const check=()=>guard(request,draft.id,revision);
+      check();await checkOwner();check();
+      let layer=null,calculationKey=null;
+      try{
+        if(enabled){
+          const snapshot=prepareSnapshot?await prepareSnapshot({source:draft.source,candles,inputOverrides:draft.input_overrides||{}}):undefined;
+          check();await checkOwner();check();
+          const plots=await runtime.run({source:draft.source,candles,inputOverrides:draft.input_overrides||{},...(snapshot?{snapshot}:{})});
+          check();await checkOwner();check();
+          const safe=validatePineOutput(plots,candles);
+          calculationKey=snapshot?JSON.stringify([fingerprint(candles),snapshot]):fingerprint(candles);
+          // Validate real rendering before committing replacement storage.
+          layer=chart.add(draft.id||'pending-new',safe,draft.display_settings);
+        }
+        check();await checkOwner();check();
+        const row=await store.save({...draft,enabled},owner);
+        // A chart switch after the database commits must not resurrect old visuals.
+        // The accepted configuration is retained for the next chart restore.
+        if(!disposed&&owner&&await store.identity()===owner){
+          scripts.set(row.id,row);
+          if(request!==epoch){if(layer)chart.remove(layer);layer=null;return row;}
+        }else{dispose();throw Error('Account changed.');}
+        check();bump(row.id);clearLayer(row.id);
+        if(layer){layers.set(row.id,layer);fingerprints.set(row.id,calculationKey);layer=null;}
+        return row;
+      }finally{if(layer)chart.remove(layer);}
+    });
   }
   async function addToChart(id,candles,{persist=true,key=null}={}){
     ensure();const row=scripts.get(id);

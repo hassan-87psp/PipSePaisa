@@ -158,3 +158,31 @@ test('duplicate creates disabled private copy with identical source and independ
  copy.input_overrides.Length=11;assert.equal(records[0].input_overrides.Length,7);assert.equal(layers.size,1);
  await assert.rejects(workspace.duplicate('unknown'),/not found/);workspace.dispose();
 });
+
+test('active draft edit preserves previous source and visuals if execution, rendering or persistence fails',async()=>{
+ const {workspace,store,records,runtime,chart,layers}=harness();
+ store.save=async d=>{records[0]={...records[0],...d};return records[0];};
+ await workspace.load();await workspace.addToChart('owned',candles);const old=[...layers.keys()][0];
+ const draft={id:'owned',name:'Edited',source:sample.replace('3)','5)')};
+ const run=runtime.run;runtime.run=async()=>{throw Error('invalid draft');};
+ await assert.rejects(workspace.save(draft,{candles}),/invalid draft/);
+ assert.equal(records[0].source,sample);assert.ok(layers.has(old));
+ runtime.run=run;const add=chart.add;chart.add=()=>{throw Error('render failed');};
+ await assert.rejects(workspace.save(draft,{candles}),/render failed/);
+ assert.equal(records[0].source,sample);assert.ok(layers.has(old));chart.add=add;
+ const save=store.save;store.save=async()=>{throw Error('storage failed');};
+ await assert.rejects(workspace.save(draft,{candles}),/storage failed/);
+ assert.equal(records[0].source,sample);assert.equal(layers.size,1);assert.ok(layers.has(old));
+ store.save=save;const result=await workspace.save(draft,{candles});assert.equal(result.enabled,true);assert.equal(result.source,draft.source);assert.equal(layers.size,1);assert.ok(!layers.has(old));workspace.dispose();
+});
+test('draft execution cannot commit after chart context switches',async()=>{
+ const {workspace,store,runtime,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);
+ let finish,started;const ready=new Promise(r=>started=r);runtime.run=()=>new Promise(r=>{finish=r;started();});
+ store.save=async()=>assert.fail('obsolete draft written');
+ const pending=workspace.save({id:'owned',name:'Draft',source:sample},{candles});await ready;workspace.chartChanged();
+ finish([{title:'SMA',points:[{time:candles[0].openTime/1000,value:101}]}]);await assert.rejects(pending,/Workspace changed/);assert.equal(layers.size,0);workspace.dispose();
+});
+test('style overrides are optional and explicitly validated',async()=>{
+ const {validateDisplaySettings}=await import('./private-store.mjs');
+ assert.deepEqual(validateDisplaySettings(),{});assert.deepEqual(validateDisplaySettings({lineWidth:4}),{lineWidth:4});assert.throws(()=>validateDisplaySettings({lineColor:'bad'}),/Invalid/);
+});
