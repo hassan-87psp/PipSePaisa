@@ -24,7 +24,7 @@ const server=createServer(async(req,res)=>{
  if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><html><body><script type="module" src="/fixture.js"></script></body></html>');}
  if(path==='/fixture.js'){res.setHeader('Content-Type','application/javascript');return res.end(parent);}
  if(path==='/advanced-chart-preview/'){res.setHeader('Content-Type','text/html');return res.end(await readFile('../../advanced-chart-preview/index.html'));}
- if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('../..'+path));}
+ if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js','/advanced-chart-preview/chart-core.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('../..'+path));}
  if(/^\/development\/pine-workspace\/[a-z-]+\.mjs$/.test(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('.'+path.slice('/development/pine-workspace'.length)));}
  res.statusCode=404;res.end();
  }catch(e){res.statusCode=500;res.end();}
@@ -39,6 +39,7 @@ try{
  async function ready(){try{await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor({timeout:30000});await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:30000});await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:30000});}catch(e){console.log('Drawing state:',await frame.locator('.drawing-note').textContent().catch(()=>null),'Chart status:',await frame.locator('#status').textContent().catch(()=>null),'Page errors:',errors);throw e;}}
  await ready();
  await frame.locator('[data-drawing="horizontal"]').click();
+ await frame.locator('[data-drawing="horizontal"][aria-pressed="true"]').waitFor();
  await frame.locator('#chart').click({position:{x:160,y:100}});
  await page.waitForFunction(()=>window.saved('A').length===1);
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();

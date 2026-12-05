@@ -1,8 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('advanced-chart-preview/preview.js','utf8');
-const start=source.indexOf('const intervals='),end=source.indexOf('// Controllable chart adapter.',start);
+const start=source.indexOf('const {intervals,durations,historyCaps,'),end=source.indexOf('// Controllable chart adapter.',start);
 assert.ok(start>=0&&end>start);
-const {normalizeHistory,reconcileHistory,historyHasGap,applyTick,createBiquoteFeed}=vm.runInNewContext(source.slice(start,end)+';({normalizeHistory,reconcileHistory,historyHasGap,applyTick,createBiquoteFeed})',{URLSearchParams,AbortSignal,fetch,Date});
+const {normalizeHistory,reconcileHistory,historyHasGap,applyTick,createBiquoteFeed}=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+'\n'+source.slice(start,end)+';({normalizeHistory,reconcileHistory,historyHasGap,applyTick,createBiquoteFeed})',{URLSearchParams,AbortSignal,fetch,Date});
 const t=Date.parse('2026-12-04T12:00:00Z');
 const raw=(at,open=false,close=3701)=>({openTime:new Date(at).toISOString(),open:3700,high:3705,low:3699,close,tickVolume:10,isOpen:open});
 const norm=rows=>Array.from(normalizeHistory(rows,'1m',t+600000));

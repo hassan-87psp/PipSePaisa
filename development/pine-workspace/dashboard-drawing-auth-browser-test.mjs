@@ -4,15 +4,19 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
 import {chromium} from 'playwright';
 import {createClient} from '@supabase/supabase-js';
 const url=process.env.API_URL,anon=process.env.ANON_KEY,service=process.env.SERVICE_ROLE_KEY;
 assert.ok(['http://127.0.0.1:54321','http://localhost:54321'].includes(url),'Non-local Supabase refused');assert.ok(anon&&service);
 const admin=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
-const source=await readFile('../../user-app-core-v29.js','utf8');
+const currentRoot=resolve('../..'),rollbackRoot=process.env.PSP_ROLLBACK_ROOT;
+let releaseRoot=currentRoot;
+async function shellFor(dir){
+const source=await readFile(resolve(dir,'user-app-core-v29.js'),'utf8');
 const start=source.indexOf('  function pspInstallAdvancedChartsPreview(){'),end=source.indexOf('  function showPage(page, el) {',start);
 assert.ok(start>=0&&end>start);
-const shell=source.slice(start,end)+`
+return source.slice(start,end)+`
 const sb=window.supabase.createClient(${JSON.stringify(url)},${JSON.stringify(anon)});
 let currentUser=null;
 function showPage(page){pspSetAdvancedPreviewActive(page==='advancedcharts');document.getElementById('page-charts').hidden=page!=='charts';}
@@ -23,18 +27,20 @@ window.fixtureReady=(async()=>{const {data}=await sb.auth.getSession();if(data.s
 window.fixtureRows=async(symbol='XAUUSD',resolution='1')=>{const {data,error}=await sb.from('psp_private_chart_drawings').select('drawings').eq('symbol',symbol).eq('resolution',resolution).maybeSingle();if(error)throw error;return data?.drawings||[];};
 document.querySelector('[data-page="charts"]').onclick=()=>showPage('charts');
 `;
+}
+const currentShell=await shellFor(currentRoot),previousShell=rollbackRoot?await shellFor(rollbackRoot):null;
 const ids=[];
 async function account(label){const email=label+'-'+randomUUID()+'@example.test',password=randomUUID()+'!A9';const result=await admin.auth.admin.createUser({email,password,email_confirm:true});assert.ifError(result.error);ids.push(result.data.user.id);return {email,password,id:result.data.user.id};}
 const server=createServer(async(req,res)=>{
  try{
  const path=new URL(req.url,'http://localhost').pathname;
- res.setHeader('Access-Control-Allow-Origin','*');
+ res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Cache-Control','no-store');
  if(path==='/'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="sidebar"><button class="menu-item" data-page="charts">Original Live Charts</button></div><div id="page-charts"><div id="original">Original chart fixture</div></div><script src="/supabase.js"></script><script type="module" src="/shell.js"></script>');}
  if(path==='/supabase.js'){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('node_modules/@supabase/supabase-js/dist/umd/supabase.js'));}
- if(path==='/shell.js'){res.setHeader('Content-Type','application/javascript');return res.end(shell);}
- if(path==='/advanced-chart-preview/'){res.setHeader('Content-Type','text/html');return res.end(await readFile('../../advanced-chart-preview/index.html'));}
- if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('../..'+path));}
- if(/^\/development\/pine-workspace\/[a-z-]+\.mjs$/.test(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile('.'+path.slice('/development/pine-workspace'.length)));}
+ if(path==='/shell.js'){res.setHeader('Content-Type','application/javascript');return res.end(releaseRoot===currentRoot?currentShell:previousShell);}
+ if(path==='/advanced-chart-preview/'){res.setHeader('Content-Type','text/html');return res.end(await readFile(resolve(releaseRoot,'advanced-chart-preview/index.html')));}
+ if(['/advanced-chart-preview/preview.js','/advanced-chart-preview/drawing-client.js','/advanced-chart-preview/biquote-core.js','/advanced-chart-preview/chart-core.js'].includes(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile(resolve(releaseRoot,path.slice(1))));}
+ if(/^\/development\/pine-workspace\/[a-z-]+\.mjs$/.test(path)){res.setHeader('Content-Type','application/javascript');return res.end(await readFile(resolve(releaseRoot,path.slice(1))));}
  res.statusCode=404;res.end();
  }catch(e){console.log('Fixture request error:',e.message);res.statusCode=500;res.end();}
 });
@@ -71,6 +77,81 @@ try{
  await frame.locator('.drawing-note').filter({hasText:/^Cloud saved$/}).waitFor();
  await page.reload();frame=await ready(page);
  assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ // Explicit feature-level rollback in the actual dashboard mount, not a production toggle.
+ async function remount(tab){
+  await tab.getByRole('button',{name:'Original Live Charts'}).click();
+  assert.equal(await tab.locator('iframe').count(),0);
+  assert.ok(await tab.locator('#original').isVisible());
+  await tab.locator('[data-page="advancedcharts"]').click();
+ }
+ await page.evaluate(()=>{window.__pspPrivateScriptsEnabled=false;});
+ await remount(page);frame=await ready(page);
+ assert.equal(await page.getByRole('region',{name:'Private Pine scripts'}).count(),0);
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await page.evaluate(()=>{window.__pspPrivateScriptsEnabled=true;window.__pspCloudDrawingsEnabled=false;});
+ await remount(page);frame=page.frameLocator('iframe[title="Advanced Charts live market preview"]');
+ await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});
+ await frame.locator('#price').filter({hasText:/[0-9]/}).waitFor({timeout:45000});
+ await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+ assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ // Session-only drawing remains usable while cloud persistence is disabled.
+ await frame.locator('[data-drawing="horizontal"]').click();
+ await frame.locator('#chart').click({position:{x:160,y:100}});
+ await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await page.evaluate(()=>{window.__pspCloudDrawingsEnabled=true;});
+ await remount(page);frame=await ready(page);
+ assert.equal(await page.evaluate(async()=> (await window.fixtureRows()).length),1);
+ await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+ console.log('PASS independent script-storage and drawing-persistence rollback switches; chart history, session drawing, stored source and cloud records preserved');
+ // Switch the actual release files on the same origin and disposable database.
+ // No database rollback or production hosting change is performed.
+ if(rollbackRoot){
+  const before=await page.evaluate(()=>window.fixtureRows());
+  for(const dir of [rollbackRoot,currentRoot]){
+   releaseRoot=dir;await page.reload();frame=await ready(page);
+   await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+   await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+   assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+   assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),before);
+   assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+   await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
+  }
+  console.log('PASS isolated previous deployed release rollback and forward restore; exact private source and drawing records preserved on unchanged schema');
+ }
+
+ // Fault injection affects only public provider traffic; real isolated Auth and storage remain online.
+ const savedDrawings=await page.evaluate(()=>window.fixtureRows());
+ const providerRoute='https://biquote.io/**',blockProvider=route=>route.abort();
+ await page.route(providerRoute,blockProvider);
+ try{
+  await remount(page);frame=page.frameLocator('iframe[title="Advanced Charts live market preview"]');
+  await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
+  await frame.locator('#symbol').selectOption('EURUSD');
+  await frame.locator('[data-resolution="5"]').click();
+  await frame.locator('#history-status[data-state="unavailable"]').waitFor({state:'attached',timeout:45000});
+  assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
+  assert.equal(await frame.locator('#resolution').inputValue(),'5');
+  assert.equal(await frame.locator('#status').filter({hasText:/^Live(?: · 1s)?$/}).count(),0);
+  await root.getByRole('combobox',{name:'Saved indicators'}).locator('option[value="'+savedId+'"]').waitFor({state:'attached'});
+  await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+  assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
+  assert.equal(await root.getByRole('button',{name:'Add to Chart'}).count(),0);
+ }finally{await page.unroute(providerRoute,blockProvider);}
+ await frame.locator('#retry').click();
+ await frame.locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});
+ assert.equal(await frame.locator('#symbol').inputValue(),'EURUSD');
+ assert.equal(await frame.locator('#resolution').inputValue(),'5');
+ await frame.locator('#symbol').selectOption('XAUUSD');
+ await frame.locator('[data-resolution="1"]').click();
+ frame=await ready(page);
+ await frame.locator('#draw-select option').nth(1).waitFor({state:'attached'});
+ assert.deepEqual(await page.evaluate(()=>window.fixtureRows()),savedDrawings);
+ await root.getByRole('combobox',{name:'Saved indicators'}).selectOption(savedId);
+ assert.equal(await root.getByRole('textbox',{name:'Pine Script source'}).inputValue(),privateSource);
+ console.log('PASS actual provider transport fault injection and recovery; chart selection, private source and cloud drawing records preserved');
  await page.getByRole('button',{name:'Original Live Charts'}).click();assert.equal(await page.locator('iframe').count(),0);assert.ok(await page.locator('#original').isVisible());
  await page.locator('[data-page="advancedcharts"]').click();frame=await ready(page);
  await page.evaluate(()=>window.fixtureLogout());assert.equal(await page.locator('iframe').count(),0);

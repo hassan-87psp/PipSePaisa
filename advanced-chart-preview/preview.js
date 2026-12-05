@@ -2,111 +2,11 @@
 const status=document.getElementById('status'),error=document.getElementById('error'),price=document.getElementById('price'),symbol=document.getElementById('symbol'),resolution=document.getElementById('resolution');
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
-const intervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'});
-const durations={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000};
-const historyCaps=Object.freeze({'1m':300,'5m':288,'15m':192,'30m':192,'1h':168,'4h':180,'1d':500});
-const base='https://biquote.io';
-function symbolName(symbol){if(typeof symbol!=='string'||! /^[A-Z0-9._-]{1,32}$/.test(symbol))throw new Error('Invalid symbol');return symbol;}
-function timeframe(resolution){if(!Object.hasOwn(intervals,resolution))throw new Error('Unsupported timeframe');return intervals[resolution];}
-function bar(row,interval){
- const openTime=parseProviderTime(row.openTime),{open,high,low,close}=row;
- const volume=row.tickVolume??row.volume;
- if(!Number.isSafeInteger(openTime)||![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close,high)||high<Math.max(open,close,low)||volume<0)throw new Error('Invalid provider candle');
- return {openTime,closeTime:openTime+durations[interval]-1,open,high,low,close,volume,isOpen:row.isOpen===true};
-}
-// Provider's timestamp is ISO 8601 UTC; MT5 display field "time" has no timezone.
-function parseProviderTime(value){
- if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value))return NaN;
- return Date.parse(value);
-}
-function normalizeTick(row,symbol){
- if(!row||row.symbol!==symbol)return null;
- const {bid,ask}=row,timestamp=parseProviderTime(row.timestamp);
- const time=row.lastQuoteAt==null?timestamp:parseProviderTime(row.lastQuoteAt);
- if(![bid,ask,timestamp,time].every(Number.isFinite)||bid<=0||ask<bid)return null;
- const quoteAgeSeconds=typeof row.quoteAgeSeconds==='number'&&Number.isFinite(row.quoteAgeSeconds)&&row.quoteAgeSeconds>=0?row.quoteAgeSeconds:null;
- const marketState=typeof row.marketState==='string'?row.marketState.toLowerCase():null;
- return {symbol,time,bid,ask,mid:(bid+ask)/2,stale:row.stale===true,marketState,quoteAgeSeconds};
-}
-function isFreshQuote(q,now,maxAgeMs=15000){
- return Number.isFinite(q.time)&&q.time<=now+10000&&now-q.time<=maxAgeMs&&!q.stale&&(q.marketState===null||q.marketState==='open')&&(q.quoteAgeSeconds===null||q.quoteAgeSeconds*1000<=maxAgeMs);
-}
-function retryDelayMs(header,status,now){
- const fallback=status===429?60000:10000;
- if(header==null||String(header).trim()==='')return fallback;
- const raw=String(header).trim();
- const delay=/^\d+(?:\.\d+)?$/.test(raw)?Number(raw)*1000:Date.parse(raw)-now;
- return Number.isFinite(delay)?Math.max(1000,delay):fallback;
-}
-function restError(status,retryAt,message){
- const e=new Error(message||'Biquote request failed: '+status);e.status=status;e.retryAt=retryAt;return e;
-}
+const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
 function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
- let blockedUntil=0,blockedStatus=0;
- async function json(path,signal){
-  if(signal?.aborted)throw new Error('Cancelled');
-  if(clock()<blockedUntil)throw restError(blockedStatus,blockedUntil,'Provider REST cooldown');
-  const deadline=AbortSignal.timeout(10000);
-  const res=await fetcher(base+path,{signal:signal?AbortSignal.any([signal,deadline]):deadline,credentials:'omit',cache:'no-store',redirect:'error'});
-  if(!res.ok){
-   if(res.status===429||res.status===503){blockedStatus=res.status;blockedUntil=Math.max(blockedUntil,clock()+retryDelayMs(res.headers?.get('Retry-After'),res.status,clock()));throw restError(res.status,blockedUntil);}
-   throw restError(res.status,0);
-  }
-  return res.json();
- }
- async function latest(symbol,signal){symbolName(symbol);const tick=normalizeTick(await json('/api/'+encodeURIComponent(symbol),signal),symbol);if(!tick)throw new Error('Invalid latest tick');return tick;}
- async function active(signal){
-  const rows=await json('/api/active',signal);
-  if(!Array.isArray(rows))throw new Error('Invalid symbol catalogue');
-  return rows.filter(x=>typeof x.name==='string'&&/^[A-Z0-9._-]{1,32}$/.test(x.name)).map(x=>({symbol:x.name,description:String(x.description||x.name),type:String(x.type||'')}));
- }
- async function candles(symbol,resolution,count=500,signal){
-  symbolName(symbol);const interval=timeframe(resolution);
-  if(!Number.isInteger(count)||count<1||count>1000)throw new Error('Invalid candle count');
-  const data=await json('/api/'+encodeURIComponent(symbol)+'/ohlc?'+new URLSearchParams({interval,limit:String(Math.min(count,historyCaps[interval]))}),signal);
-  if(data.symbol!==symbol||data.interval!==interval||!Array.isArray(data.bars))throw new Error('Unexpected history response');
-  return normalizeHistory(data.bars,interval,Date.now());
- }
- async function subscribe(symbol,{resolution,onTick,onCandle=()=>{},onStatus=()=>{},onResync=()=>{},signal}){
-  symbolName(symbol);if(!signalR)throw new Error('SignalR client unavailable');
-  const connection=new signalR.HubConnectionBuilder().withUrl(base+'/hubs/tick',{withCredentials:false,timeout:8000}).build();
-  let closed=false,last=-Infinity,timer,stopPromise;
-  connection.serverTimeoutInMilliseconds=30000;
-  function stop(){if(stopPromise)return stopPromise;closed=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);stopPromise=Promise.resolve().then(()=>connection.stop()).catch(()=>{});return stopPromise;}
-  function abort(){void stop();}
-  connection.on('ReceiveTick',raw=>{if(closed)return;const tick=normalizeTick(raw,symbol);if(!tick||tick.time<last)return;last=tick.time;onTick(tick);});
-  
-  const interval=resolution==null?null:timeframe(resolution);
-  connection.on('ReceiveCandle',raw=>{
-   if(closed||!interval||raw?.symbol!==symbol||raw.interval!==interval)return;
-   try{const c=bar(raw,interval);if(c.closeTime>clock()+10000)return;onCandle({...c,isOpen:false,providerClosed:true});}catch(e){/* Malformed provider events are ignored. */}
-  });
-  connection.onclose(()=>{if(!closed)onStatus('disconnected');});
-  signal?.addEventListener('abort',abort,{once:true});
-  try{
-   if(signal?.aborted)throw new Error('Cancelled');
-   await Promise.race([(async()=>{await connection.start();if(closed)throw new Error('Cancelled');await connection.invoke('Subscribe',[symbol]);})(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Streaming timeout')),9000);})]);
-   clearTimeout(timer);if(closed)throw new Error('Cancelled');onStatus('connected');
-   // A failed optional candle subscription must not disable genuine tick streaming.
-   if(interval)void connection.invoke('SubscribeCandles',[symbol],interval).catch(()=>{if(!closed)onStatus('candle-unavailable');});
-  }catch(e){await stop();throw e;}
-  return stop;
- }
- return {active,candles,subscribe,latest,restBlockedUntil:()=>blockedUntil};
-}
-// Provider history is a rolling window. Closed bars take precedence over open duplicates.
-function normalizeHistory(raw,interval,now){
- const unique=new Map();let rejected=0;
- for(const row of raw){
-  try{
-   const c=bar(row,interval);
-   if(c.openTime>now+10000)throw new Error('Future candle');
-   const prior=unique.get(c.openTime);
-   if(!prior||(prior.isOpen&&!c.isOpen)||(prior.isOpen===c.isOpen&&c.volume>=prior.volume))unique.set(c.openTime,c);
-  }catch(e){rejected++;}
- }
- if(!unique.size||rejected>Math.max(2,raw.length*0.05))throw new Error('Invalid provider OHLC response');
- return [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
+ const rest=createBiquoteRest({fetcher,clock});
+ const subscribe=createBiquoteStream({signalR,clock});
+ return {...rest,subscribe};
 }
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
@@ -137,15 +37,8 @@ function historyHasGap(rows,resolution,quoteTime){
  const last=provider.at(-1);
  return !last||bucket-last.openTime>width;
 }
-// Mid-price candle aggregation, no synthetic bars across gaps.
-function applyTick(previous,tick,resolution){
- const interval=timeframe(resolution),width=durations[interval],openTime=Math.floor(tick.time/width)*width;
- if(previous&&(openTime<previous.openTime||(openTime===previous.openTime&&!previous.isOpen)))return previous;
- if(!previous||openTime>previous.openTime)return {openTime,closeTime:openTime+width-1,open:tick.mid,high:tick.mid,low:tick.mid,close:tick.mid,volume:1,isOpen:true,partial:true};
- return {...previous,high:Math.max(previous.high,tick.mid),low:Math.min(previous.low,tick.mid),close:tick.mid,volume:previous.volume+1,isOpen:true,partial:true};
-}
-
 // Controllable chart adapter. No market-data provider or script execution is embedded here.
+const {normalizeChartCandle,normalizeChartCandles,projectChartPoint,chartPaneBounds,drawChartGeometry}=globalThis.PSPChartCore;
 const {createChart,CandlestickSeries,LineSeries}=window.LightweightCharts;
 const palette=['#f59e0b','#38bdf8','#a78bfa','#22c55e','#f472b6'];
 function createPineChart(root){
@@ -153,22 +46,15 @@ function createPineChart(root){
   const candleSeries=chart.addSeries(CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
   const active=new Set();
   let disposed=false;
-  function normalize(row){
-    const time=Math.floor(row.openTime/1000);
-    const {open,high,low,close}=row;
-    if(!Number.isSafeInteger(time)||![open,high,low,close].every(Number.isFinite)||high<Math.max(open,close,low)||low>Math.min(open,close))throw new Error('Invalid OHLC candle');
-    return {time,open,high,low,close};
-  }
   let lastTime=-Infinity;
   function setCandles(rows){
     if(disposed)throw new Error('Chart closed');
-    const values=rows.map(normalize);
-    if(values.some((v,i)=>i>0&&v.time<=values[i-1].time))throw new Error('Candles must be chronological');
+    const values=normalizeChartCandles(rows);
     const first=lastTime===-Infinity;candleSeries.setData(values);lastTime=values.at(-1)?.time??-Infinity;if(first&&values.length){try{chart.timeScale().fitContent();chart.timeScale().setVisibleLogicalRange({from:Math.max(0,values.length-110),to:values.length+8});}catch(e){console.warn('Chart viewport:',e.message);}}
   }
   function updateCandle(row){
     if(disposed)throw new Error('Chart closed');
-    const value=normalize(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
+    const value=normalizeChartCandle(row);if(value.time<lastTime)throw new Error('Out-of-order tick');
     candleSeries.update(value);lastTime=value.time;
   }
   function add(id,plots){
@@ -184,9 +70,9 @@ function createPineChart(root){
   }
   function remove(layer){if(!active.delete(layer))return;for(const line of layer.series)chart.removeSeries(line);}
   function dispose(){if(disposed)return;disposed=true;active.clear();chart.remove();}
-  function project(p){const x=chart.timeScale().timeToCoordinate(p.time),y=candleSeries.priceToCoordinate(p.price);return x===null||y===null?null:{x,y};}
+  function project(p){return projectChartPoint(chart,candleSeries,p);}
   function onAnchor(fn){const cb=e=>{const rect=root.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;const bounds=paneBounds();if(x<0||y<0||x>=bounds.width||y>=bounds.height)return;const scale=chart.timeScale(),logical=scale.coordinateToLogical(x);if(!Number.isFinite(logical))return;const i=Math.round(logical),nearest=candleSeries.dataByIndex(i,-1)||candleSeries.dataByIndex(i,1);const time=nearest?.time,price=candleSeries.coordinateToPrice(y);if(Number.isSafeInteger(time)&&Number.isFinite(price)&&price>0)fn({time,price});};root.addEventListener('click',cb,true);return ()=>root.removeEventListener('click',cb,true);}
-  function paneBounds(){return {width:chart.timeScale().width(),height:Math.max(0,root.clientHeight-chart.timeScale().height())};}
+  function paneBounds(){return chartPaneBounds(root,chart);}
   function zoom(factor){
     if(disposed||lastTime===-Infinity||!Number.isFinite(factor)||factor<=0)return;
     const scale=chart.timeScale(),range=scale.getVisibleLogicalRange();
@@ -373,15 +259,7 @@ function mountSessionDrawings(root,chart,session){
    const w=Math.round(width*ratio),h=Math.round(height*ratio);
    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;canvas.style.width=width+'px';canvas.style.height=height+'px';}
    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';
-   function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
-   for(const row of session.rows()){
-    ctx.strokeStyle=row.color;ctx.fillStyle=row.color;
-    const [a,b]=row.points.map(p=>chart.project(p));if(!a||(!b&&row.kind!=='horizontal'))continue;
-    if(row.kind==='horizontal')line(0,a.y,width,a.y);
-    else if(row.kind==='trendline')line(a.x,a.y,b.x,b.y);
-    else if(row.kind==='rectangle'){ctx.globalAlpha=.12;ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.globalAlpha=1;ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);}
-    else if(row.kind==='fibonacci'){for(const n of [0,.236,.382,.5,.618,.786,1]){const p=row.points[0],q=chart.project({time:p.time,price:p.price+(row.points[1].price-p.price)*n});if(q){line(Math.min(a.x,b.x),q.y,Math.max(a.x,b.x),q.y);ctx.font='11px sans-serif';ctx.fillText(n.toFixed(3),Math.min(a.x,b.x)+4,q.y-3);}}}
-   }
+   drawChartGeometry(ctx,session.rows(),chart.project,width,.12);
   }
   frame=requestAnimationFrame(render);
  }
