@@ -314,37 +314,51 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
 function createDrawingSession(){
- const books=new Map();let key=null,kind=null,points=[],cloud=null,ready=true,awaitingCloud=false,sequence=0,id=0;
+ const books=new Map();let key=null,kind=null,points=[],cloud=null,ready=true,awaitingCloud=false,sequence=0,id=0,editId=null,revision=0;
  function open(symbol,resolution){
-  const request=++sequence;key=JSON.stringify([symbol,resolution]);kind=null;points=[];
+  const request=++sequence;key=JSON.stringify([symbol,resolution]);kind=null;points=[];editId=null;revision++;
   if(!cloud){ready=!awaitingCloud;return;}
   ready=false;books.set(key,[]);
-  void cloud.open(symbol,resolution).then(rows=>{if(request!==sequence)return;books.set(key,rows);ready=true;}).catch(()=>{});
+  void cloud.open(symbol,resolution).then(rows=>{if(request!==sequence)return;books.set(key,rows);ready=true;revision++;}).catch(()=>{});
  }
  function setCloud(value){cloud=value;awaitingCloud=false;if(key){const [s,r]=JSON.parse(key);open(s,r);}}
  function suspend(){awaitingCloud=true;ready=false;cancel();}
- function select(next){if(!ready||!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];}
- function cancel(){kind=null;points=[];}
+ function select(next){if(!ready||!['trendline','rectangle','fibonacci','horizontal'].includes(next))return;kind=next;points=[];editId=null;}
+ function cancel(){kind=null;points=[];editId=null;}
  function rows(){return (books.get(key)||[]).map(r=>({...r,points:r.points.map(p=>({...p}))}));}
  function save(){if(cloud)void cloud.replace(rows()).catch(()=>{});}
  function add(point){
   if(!ready||!kind||key===null||!Number.isSafeInteger(point.time)||point.time<=0||!Number.isFinite(point.price)||point.price<=0)return false;
   points.push({time:point.time,price:point.price});
   if(points.length<(kind==='horizontal'?1:2))return false;
-  const list=rows();if(list.length>=200){cancel();return false;}
-  list.push({id:globalThis.crypto?.randomUUID?.()||('draw-'+Date.now()+'-'+(++id)),kind,points,color:'#2962ff'});books.set(key,list);cancel();save();return true;
+  const list=rows();
+  if(editId){const index=list.findIndex(r=>r.id===editId);if(index<0){cancel();return false;}list[index]={...list[index],points};}
+  else{if(list.length>=200){cancel();return false;}list.push({id:globalThis.crypto?.randomUUID?.()||('draw-'+Date.now()+'-'+(++id)),kind,points,color:'#2962ff'});}
+  books.set(key,list);revision++;cancel();save();return true;
  }
- function undo(){if(ready&&key!==null){books.set(key,rows().slice(0,-1));save();}cancel();}
+ function undo(){if(ready&&key!==null){books.set(key,rows().slice(0,-1));revision++;save();}cancel();}
+ function edit(id){if(!ready)return false;const row=rows().find(r=>r.id===id);if(!row)return false;kind=row.kind;points=[];editId=id;return true;}
+ function erase(id){if(!ready||!rows().some(r=>r.id===id))return false;cancel();books.set(key,rows().filter(r=>r.id!==id));revision++;save();return true;}
+ function recolor(id,color){if(!ready||!/^#[0-9a-fA-F]{6}$/.test(color)||!rows().some(r=>r.id===id))return false;books.set(key,rows().map(r=>r.id===id?{...r,color}:r));revision++;save();return true;}
  function retry(){return cloud?.retry();}
  function close(){cloud?.close();}
- return {open,select,cancel,rows,add,undo,setCloud,suspend,retry,close,selected:()=>kind};
+ return {open,select,cancel,rows,add,undo,edit,erase,recolor,setCloud,suspend,retry,close,selected:()=>kind,revision:()=>revision,ready:()=>ready};
 }
 function mountSessionDrawings(root,chart,session){
  const canvas=document.createElement('canvas');canvas.setAttribute('aria-hidden','true');
  Object.assign(canvas.style,{position:'absolute',left:'0',top:'0',pointerEvents:'none',zIndex:'2'});
  root.style.position='relative';root.append(canvas);
  const buttons=[...document.querySelectorAll('[data-drawing]')],ctx=canvas.getContext('2d');
- function sync(){for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.drawing===session.selected()));}
+ const picker=document.getElementById('draw-select'),edit=document.getElementById('draw-edit'),remove=document.getElementById('draw-delete'),color=document.getElementById('draw-color');let shownRevision=-1;
+ function manager(){
+  if(shownRevision!==session.revision()){shownRevision=session.revision();const id=picker.value,rows=session.rows();picker.replaceChildren(new Option('Drawings',''));rows.forEach((r,i)=>picker.add(new Option(r.kind+' '+(i+1),r.id)));if(rows.some(r=>r.id===id))picker.value=id;}
+  const selected=session.rows().find(r=>r.id===picker.value);const disabled=!selected||!session.ready();edit.disabled=remove.disabled=color.disabled=disabled;if(selected)color.value=selected.color;
+ }
+ picker.onchange=()=>{session.cancel();sync();};
+ edit.onclick=()=>{if(session.edit(picker.value))sync();};
+ remove.onclick=()=>{session.erase(picker.value);sync();};
+ color.onchange=()=>{session.recolor(picker.value,color.value);sync();};
+ function sync(){for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.drawing===session.selected()));manager();}
  for(const b of buttons)b.addEventListener('click',()=>{session.selected()===b.dataset.drawing?session.cancel():session.select(b.dataset.drawing);sync();});
  document.getElementById('draw-undo').addEventListener('click',()=>{session.undo();sync();});
  document.getElementById('draw-cancel').addEventListener('click',()=>{session.cancel();sync();});
@@ -352,6 +366,7 @@ function mountSessionDrawings(root,chart,session){
  let frame=0,closed=false;
  function render(){
   if(closed)return;
+  if(shownRevision!==session.revision())sync();
   const {width,height}=chart.paneBounds(),ratio=window.devicePixelRatio||1;
   if(width>0&&height>0&&ctx){
    const w=Math.round(width*ratio),h=Math.round(height*ratio);
@@ -359,6 +374,7 @@ function mountSessionDrawings(root,chart,session){
    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.lineWidth=1.5;ctx.strokeStyle='#2962ff';ctx.fillStyle='#2962ff';
    function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
    for(const row of session.rows()){
+    ctx.strokeStyle=row.color;ctx.fillStyle=row.color;
     const [a,b]=row.points.map(p=>chart.project(p));if(!a||(!b&&row.kind!=='horizontal'))continue;
     if(row.kind==='horizontal')line(0,a.y,width,a.y);
     else if(row.kind==='trendline')line(a.x,a.y,b.x,b.y);
