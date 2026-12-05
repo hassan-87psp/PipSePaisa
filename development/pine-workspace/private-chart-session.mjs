@@ -5,19 +5,30 @@ import {createDrawingStore,createDrawingWorkspace} from './drawing-store.mjs';
 import {createPrivatePineWorkspace} from './workspace.mjs';
 import {mountPineEditor} from './editor.mjs';
 import {mountDrawingTools} from './drawing-tools.mjs';
-export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,onStatus=()=>{}}){
+export async function mountPrivateChartSession({approval,client,runtime,chart,controller,chartRoot,drawingToolbar,editorRoot,snapshotLoader,resolveDependencies,onStatus=()=>{}}){
  if(approval?.license!==true||approval?.runtimeIsolation!==true||approval?.databaseIsolation!==true||approval?.dataPermission!==true)throw new Error('Private chart release gates not satisfied');
  if(!runtime||typeof runtime.run!=='function'||typeof runtime.dispose!=='function')throw new Error('Isolated runtime required');
  const store=createPrivatePineStore(client),drawingStore=createDrawingStore(client);
  const owner=await store.identity();let closed=false,sequence=0,chartReady=false;
- const pine=createPrivatePineWorkspace({store,runtime,chart});
+ let context=null;
+ // Dependency resolution is injected by the host; no guessed symbol metadata,
+ // no source sent to the data provider and no unsupported interval fallback.
+ const prepareSnapshot=snapshotLoader&&resolveDependencies?async({source,candles,inputOverrides})=>{
+  const selected=context;if(!selected||selected.abort.signal.aborted)throw Error('Chart context unavailable');
+  const requirements=await resolveDependencies({source,inputOverrides,symbol:selected.symbol,resolution:selected.resolution});
+  if(context!==selected||selected.abort.signal.aborted)throw Error('Snapshot request superseded');
+  const snapshot=await snapshotLoader.load({symbol:selected.symbol,chartResolution:selected.resolution,candles,resolutions:requirements.resolutions,minBars:requirements.minBars??1,signal:selected.abort.signal});
+  if(context!==selected||selected.abort.signal.aborted)throw Error('Snapshot request superseded');
+  return snapshot;
+ }:undefined;
+ const pine=createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot});
  const drawing=createDrawingWorkspace({store:drawingStore,render:()=>{},onStatus:s=>onStatus('drawings',s)});
  let unmountDrawing,unmountEditor,authSubscription,timer,queue=Promise.resolve();
  function assertOpen(){if(closed)throw new Error('Session closed');}
  async function checkOwner(){assertOpen();if(await store.identity()!==owner){dispose();throw new Error('Account changed');}assertOpen();}
  async function getCandles(){await checkOwner();if(!chartReady)throw new Error('Chart loading');const rows=controller.candles();if(!rows.length)throw new Error('No valid chart history');return rows;}
  function open(symbol,resolution){
-  assertOpen();const request=++sequence;chartReady=false;pine.chartChanged();
+  assertOpen();const request=++sequence;chartReady=false;context?.abort.abort();snapshotLoader?.clear();context={symbol,resolution,abort:new AbortController()};pine.chartChanged();
   const work=queue.then(async()=>{
    await checkOwner();if(request!==sequence)return;
    await drawing.flush();
@@ -41,7 +52,7 @@ export async function mountPrivateChartSession({approval,client,runtime,chart,co
  }
  function dispose(){
   if(closed)return;closed=true;sequence++;chartReady=false;
-  clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
+  context?.abort.abort();snapshotLoader?.dispose();clearInterval(timer);authSubscription?.unsubscribe();unmountEditor?.();unmountDrawing?.();drawing.dispose();pine.dispose();controller.dispose();chart.dispose();
  }
  try{
   const initialRecords=await pine.load();await checkOwner();

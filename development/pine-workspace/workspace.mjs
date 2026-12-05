@@ -1,6 +1,6 @@
 import {validatePineOutput} from './pine-output.mjs';
 // Prototype only. Requires a licensed, isolated runtime and a controllable chart.
-export function createPrivatePineWorkspace({store,runtime,chart}) {
+export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}) {
   let epoch=0,disposed=false,owner=null,scripts=new Map(),layers=new Map(),revisions=new Map(),fingerprints=new Map(),mutations=new Map(),running=new Map(),writes=Promise.resolve();
   function ensure(){if(disposed)throw new Error('Workspace closed.');}
   function clearLayer(id){fingerprints.delete(id);const layer=layers.get(id);if(layer){chart.remove(layer);layers.delete(id);}}
@@ -35,12 +35,17 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
     if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw new Error('Invalid candle window.');
     if(mutations.has(id))throw new Error('Indicator change in progress.');
     if(!persist&&(!row.enabled||running.has(id)))return null;
-    if(!persist&&layers.has(id)&&fingerprints.get(id)===key&&key!==null)return null;
+    if(!prepareSnapshot&&!persist&&layers.has(id)&&fingerprints.get(id)===key&&key!==null)return null;
     const request=epoch,revision=bump(id),token={};
     running.set(id,token);
     try{
     await checkOwner();guard(request,id,revision);
-    const plots=await runtime.run({source:row.source,candles,inputOverrides:row.input_overrides||{}});
+    const snapshot=prepareSnapshot?await prepareSnapshot({source:row.source,candles,inputOverrides:row.input_overrides||{}}):undefined;
+    guard(request,id,revision);await checkOwner();guard(request,id,revision);
+    // Include historical dependencies and metadata, not just the primary candle.
+    const calculationKey=snapshot?JSON.stringify([key??fingerprint(candles),snapshot]):key??fingerprint(candles);
+    if(!persist&&layers.has(id)&&fingerprints.get(id)===calculationKey)return null;
+    const plots=await runtime.run({source:row.source,candles,inputOverrides:row.input_overrides||{},...(snapshot?{snapshot}:{})});
     guard(request,id,revision);await checkOwner();guard(request,id,revision);
     const safe=validatePineOutput(plots,candles);
     return await write(async()=>{
@@ -50,7 +55,7 @@ export function createPrivatePineWorkspace({store,runtime,chart}) {
         if(persist)await store.setEnabled(id,true,owner);
         guard(request,id,revision);await checkOwner();guard(request,id,revision);
       }catch(e){chart.remove(layer);throw e;}
-      clearLayer(id);layers.set(id,layer);fingerprints.set(id,key??fingerprint(candles));scripts.set(id,{...row,enabled:true});return safe;
+      clearLayer(id);layers.set(id,layer);fingerprints.set(id,calculationKey);scripts.set(id,{...row,enabled:true});return safe;
     });
     }finally{if(running.get(id)===token)running.delete(id);}
   }

@@ -137,3 +137,15 @@ test('ten independent indicators restore without repeat calculation on unchanged
  await workspace.load();assert.deepEqual(await workspace.restore(candles),[]);assert.equal(layers.size,10);
  await workspace.restore(candles);assert.equal(calls,10);await workspace.hide('ind-3');assert.equal(layers.size,9);workspace.dispose();assert.equal(layers.size,0);
 });
+
+test('higher timeframe revisions recalculate unchanged primary candles and retain valid layer on failure',async()=>{
+ const {store,runtime,chart,records,layers}=harness();records[0].enabled=true;
+ let higher=10,fail=false,calls=0;const run=runtime.run;
+ runtime.run=async a=>{calls++;assert.equal(a.snapshot.history['60'][0].close,higher);if(fail)throw Error('fixture runtime failure');return run(a);};
+ const workspace=createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot:async()=>({symbol:'TEST',chartResolution:'1',history:{'60':[{...candles[0],open:higher,high:higher,low:higher,close:higher}]}})});
+ await workspace.load();assert.deepEqual(await workspace.restore(candles),[]);assert.equal(calls,1);
+ await workspace.restore(candles);assert.equal(calls,1);
+ higher=11;await workspace.restore(candles);assert.equal(calls,2);assert.equal(layers.size,1);
+ const old=[...layers.keys()][0];higher=12;fail=true;assert.equal((await workspace.restore(candles)).length,1);assert.equal(layers.has(old),true);
+ fail=false;await workspace.restore(candles);assert.equal(calls,4);assert.equal(layers.has(old),false);workspace.dispose();
+});
