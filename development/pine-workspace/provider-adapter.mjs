@@ -20,3 +20,9 @@ export function createParallelProviderManager(options={}){
   if(!Object.hasOwn(p.instruments,symbol))throw Error('Unsupported instrument');return {instrument:symbol,providerSymbol:p.instruments[symbol]};
  }})),authorize:(id,use,symbol)=>{const p=registry.get(id);if(p.activation==='existing-only'&&id==='biquote'&&['stream','history','quote','catalogue'].includes(use))return;requireEligible(id,{use:use==='quote'||use==='catalogue'?'display':use,instrument:symbol});},create:id=>createProviderAdapter(id,options)});
 }
+
+// Server factory never accepts caller-supplied eligibility decisions. Future candidates require
+// independent provider registry approval and verified contract equivalence before inclusion.
+export function createEligibleProviderRouter(options={}){
+ return globalThis.PSPProviderSelection.createExistingBiquoteRouter({...options,automaticReconnect:true});
+}
