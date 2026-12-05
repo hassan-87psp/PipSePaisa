@@ -138,6 +138,17 @@ try{
  assert.equal(await frame.locator('[data-drawing="trendline"]').getAttribute('aria-pressed'),'false','Two valid anchors complete drawing');
  await frame.locator('#draw-undo').click();
  console.log('PASS chart drawing toolbar and anchor interaction');
+ await frame.locator('[data-drawing="rectangle"]').click();
+ await chartArea.click({position:{x:180,y:130}});await chartArea.click({position:{x:300,y:220}});
+ const picker=frame.locator('#draw-select');const ids=await picker.locator('option').evaluateAll(options=>options.map(x=>x.value).filter(Boolean));assert.equal(ids.length,1);
+ await picker.selectOption(ids[0]);await frame.locator('#draw-text').fill('Support');await frame.locator('#draw-text').blur();
+ await frame.locator('#draw-extend').selectOption('right');await frame.locator('#draw-duplicate').click();assert.equal(await picker.locator('option').count(),3);
+ await frame.locator('#draw-undo').click();assert.equal(await picker.locator('option').count(),2);
+ await frame.locator('#draw-redo').click();assert.equal(await picker.locator('option').count(),3);
+ await frame.locator('#chart-theme').click();assert.equal(await frame.locator('body').getAttribute('data-theme'),'dark');await frame.locator('#chart-theme').click();
+ await frame.locator('#record-mode').click();assert.equal(await frame.locator('.catalogue-bar').isVisible(),false);await frame.locator('#record-mode').click();
+ await picker.selectOption(ids[0]);await frame.locator('#draw-delete').click();await picker.selectOption({index:1});await frame.locator('#draw-delete').click();
+ console.log('PASS premium rectangle creation/style/duplicate/undo/redo, theme and recording controls');
  const first=await frame.locator('#price').innerText();assert.notEqual(first,'—');
  let changed=false;
  for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500));const p=await frame.locator('#price').innerText();if(p!==first&&p!=='—'){changed=true;break;}}
