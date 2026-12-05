@@ -17,6 +17,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Checkout previous known-good production revision for isolated rollback
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2b93e4026b0521ed6c1d05f44ddf188ac95ce46e
+          path: _rollback-baseline
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -49,6 +55,8 @@ jobs:
           timeout 90s node runtime-auth-api.test.mjs
           node --test drawing-store.test.mjs drawing-port.test.mjs drawing-frame-bridge.test.mjs cloud-drawing-session.test.mjs
           node cloud-drawing-browser-test.mjs
+          export PSP_ROLLBACK_ROOT="$GITHUB_WORKSPACE/_rollback-baseline"
+          test "$(git -C "$PSP_ROLLBACK_ROOT" rev-parse HEAD)" = '2b93e4026b0521ed6c1d05f44ddf188ac95ce46e'
           node dashboard-drawing-auth-browser-test.mjs
       - name: Stop isolated stack
         if: always()
