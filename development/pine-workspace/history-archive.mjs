@@ -92,20 +92,20 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
   return changed;
  }
  function failState(e){return /storage-constrained|SQLITE_FULL/.test(e.message)?'storage-constrained':/permission|ineligible/i.test(e.message)?'awaiting-permission':e.name==='AbortError'?'recovery-required':'recovery-required';}
- async function execute(k,d,signal,force){
+ async function execute(k,d,signal,force,range){
   if(signal.aborted||closed)throw Error('History cancelled');authorize(d);
   const at=now(),s=stateStmt.get(k);if(at<Math.max(blockedUntil,s.retry_at??0))throw Error('Provider cooldown');
   if(!force&&freshness.has(k)&&at-freshness.get(k)<ttlMs)return coverage(k);
   progress.run('synchronizing',at,null,s.cursor,null,null,0,k);
-  let cursor=['recovery-required','partial-coverage','storage-constrained'].includes(s.state)?s.cursor:null,seen=new Set(),changed=0,exhausted=false;
+  let cursor=!range&&['recovery-required','partial-coverage','storage-constrained'].includes(s.state)?s.cursor:null,seen=new Set(),changed=0,exhausted=false;
   try{
    for(let page=0;page<maxPages;page++){
     if(signal.aborted||closed)throw Error('History cancelled');authorize(d);const v=countStmt.get(k);
     // A provider without documented pagination receives only its existing latest-window request.
     const gap=d.pagination?gapRecords(k,d).find(g=>g.status==='unclassified-session-gap'):null;
-    const recoveringGap=gap&&!cursor&&page===0;
+    const requestedRange=range&&!cursor&&page===0;const recoveringGap=!requestedRange&&gap&&!cursor&&page===0;
     const backfill=!cursor&&!recoveringGap&&(s.state==='partial-coverage'||page>0)&&v.n<d.target;
-    const request={context:d,limit:d.pageSize,...(d.pagination?{cursor,after:!cursor&&!backfill&&!recoveringGap&&page===0?v.latest:null,before:recoveringGap?gap.before:backfill?v.first:null,from:recoveringGap?gap.after+1:null}: {})};
+    const request={context:d,limit:d.pageSize,...(d.pagination?{cursor,after:!cursor&&!backfill&&!recoveringGap&&!requestedRange&&page===0?v.latest:null,before:requestedRange?range.before:recoveringGap?gap.before:backfill?v.first:null,from:requestedRange?(range.from??null):recoveringGap?gap.after+1:null}: {})};
     if(transport.size>=maxConcurrent)throw Error('Provider request still draining');
     const timeout=AbortSignal.timeout(requestTimeoutMs),pageSignal=AbortSignal.any([signal,timeout]);request.signal=pageSignal;
     let work;try{work=Promise.resolve(readPage(request));}catch(e){work=Promise.reject(e);}transport.add(work);void work.then(()=>transport.delete(work),()=>transport.delete(work));
@@ -128,10 +128,10 @@ function openArchive({filename,series,readPage,authorize,now=Date.now,maxBytes=2
    if(!closed)progress.run(failState(e),at,null,cursor,retry,String(e.message).slice(0,160),changed?1:0,k);throw e;
   }
  }
- function drain(){while(!closed&&active<maxConcurrent&&queue.length){const job=queue.shift();active++;const ac=job.ac;controllers.add(ac);const finish=()=>{active--;controllers.delete(ac);pending.delete(job.k);drain();};void execute(job.k,job.d,ac.signal,job.force).then(v=>{finish();job.resolve(v);},e=>{finish();job.reject(e);});}}
- function synchronize(c,{signal,force=false}={}){
-  const [k,d]=get(c);if(signal?.aborted)return Promise.reject(Error('History cancelled'));let job=pending.get(k);
-  if(!job){if(pending.size>=maxPending)return Promise.reject(Error('Archive synchronization busy'));const ac=new AbortController();let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});job={k,d,ac,promise,resolve,reject,force};pending.set(k,job);queue.push(job);queue.sort((a,b)=>(priority.indexOf(a.d.providerSymbol)<0?999:priority.indexOf(a.d.providerSymbol))-(priority.indexOf(b.d.providerSymbol)<0?999:priority.indexOf(b.d.providerSymbol)));drain();}
+ function drain(){while(!closed&&active<maxConcurrent&&queue.length){const job=queue.shift();active++;const ac=job.ac;controllers.add(ac);const finish=()=>{active--;controllers.delete(ac);pending.delete(job.k);drain();};void execute(job.k,job.d,ac.signal,job.force,job.range).then(v=>{finish();job.resolve(v);},e=>{finish();job.reject(e);});}}
+ function synchronize(c,{signal,force=false,range=null}={}){
+  const [k,d]=get(c);if(range&&(!d.pagination||!bounded(range.before,1,Number.MAX_SAFE_INTEGER)||range.from!=null&&(!bounded(range.from,0,Number.MAX_SAFE_INTEGER)||range.from>=range.before)))return Promise.reject(Error('Historical range unsupported'));if(signal?.aborted)return Promise.reject(Error('History cancelled'));let job=pending.get(k);
+  if(!job){if(pending.size>=maxPending)return Promise.reject(Error('Archive synchronization busy'));const ac=new AbortController();let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});job={k,d,ac,promise,resolve,reject,force,range};pending.set(k,job);queue.push(job);queue.sort((a,b)=>(priority.indexOf(a.d.providerSymbol)<0?999:priority.indexOf(a.d.providerSymbol))-(priority.indexOf(b.d.providerSymbol)<0?999:priority.indexOf(b.d.providerSymbol)));drain();}
   if(!signal)return job.promise;
   // Caller cancellation never cancels another consumer's shared job. All jobs remain bounded and cancellable at shutdown.
   return new Promise((resolve,reject)=>{const abort=()=>reject(Error('History cancelled'));signal.addEventListener('abort',abort,{once:true});job.promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));});

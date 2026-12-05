@@ -84,5 +84,23 @@ export function discoverPineDependencies({source,resolution,inputOverrides={}}){
    resolutions.add(aliases[value]);
   }
  }
- return {resolutions:[...resolutions].filter(tf=>tf!==aliases[resolution]),minBars:1};
+ // Conservative lower-bound warm-up for known literal/constant integer lengths only.
+ const integerInputs=new Map();
+ for(const def of describePineInputs(source).filter(x=>x.type==='int')){
+  const value=Object.hasOwn(inputOverrides,def.title)?inputOverrides[def.title]:def.value;
+  if(!Number.isSafeInteger(value)||def.min!=null&&value<def.min||def.max!=null&&value>def.max||def.options&&!def.options.includes(value))throw Error('Invalid integer input: '+def.title);
+  const writes=tokens.filter((t,i)=>t.kind==='word'&&t.value===def.variable&&(tokens[i+1]?.value==='='&&tokens[i+2]?.value!=='='||tokens[i+1]?.value===':'&&tokens[i+2]?.value==='=')).length;
+  if(writes===1)integerInputs.set(def.variable,value);
+ }
+ const lengthOf=arg=>{if(arg?.length===1&&arg[0].kind==='word')return integerInputs.get(arg[0].value);const v=arg?.map(t=>t.kind==='punct'?t.value:'?').join('');return /^\d+$/.test(v??'')?Number(v):null;};
+ let minBars=1;
+ for(let i=0;i<tokens.length-3;i++){
+  if(!matches(tokens.slice(i,i+2),['ta','.'])||tokens[i+3].value!=='(')continue;
+  const method=tokens[i+2].value;if(!['sma','ema','rma','wma','highest','lowest','stdev','atr','rsi'].includes(method))continue;
+  const args=argumentsAt(tokens,i+3),named=args.find(a=>a[0]?.value==='length'&&a[1]?.value==='=');
+  const len=lengthOf(named?named.slice(2):method==='atr'?args[0]:args.length===1?args[0]:args[1]);
+  if(Number.isSafeInteger(len)&&len>0)minBars=Math.max(minBars,len+(method==='rsi'?1:0));
+ }
+ if(minBars>5000)throw Error('Indicator lookback exceeds supported snapshot quota');
+ return {resolutions:[...resolutions].filter(tf=>tf!==aliases[resolution]),minBars};
 }

@@ -28,6 +28,7 @@ export function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()
   status(s,'syncing');
   const started=now(),epoch=s.sourceEpoch;
   try{
+   if(!s.rows.length&&typeof feed.cached==='function'){const cached=await feed.cached(s.symbol,s.resolution,500,s.abort.signal);if(!current(s)||epoch!==s.sourceEpoch)return;if(cached.rows.length){s.source=cached.rows[0].provider??s.source;s.rows=s.engine.replace(cached.rows);chart.setCandles(fullRows(s));status(s,'snapshot');notify(s,'history');}}
    const rows=await feed.candles(s.symbol,s.resolution,500,s.abort.signal);
    if(!current(s)||epoch!==s.sourceEpoch)return;
    if(!rows.length||s.overflow||s.source&&rows.some(r=>r.provider&&r.provider!==s.source))throw new Error('Incomplete history window');

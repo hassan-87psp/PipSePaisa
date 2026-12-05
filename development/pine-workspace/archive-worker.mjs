@@ -11,7 +11,7 @@ function start(options,mode){
   const token=++id;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(token);reject(Error('Archive worker request timeout'));},60000);pending.set(token,{resolve,reject,timer});worker.postMessage({id:token,method,args});});
  }
  const api=Object.fromEntries(methods.map(method=>[method,(...args)=>call(method,args)]));
- api.synchronize=(c,{signal,force=false}={})=>{if(signal?.aborted)return Promise.reject(Error('History cancelled'));const work=call('synchronize',[c,{force}]);if(!signal)return work;return new Promise((resolve,reject)=>{const abort=()=>reject(Error('History cancelled'));signal.addEventListener('abort',abort,{once:true});work.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));});};
+ api.synchronize=(c,{signal,force=false,range=null}={})=>{if(signal?.aborted)return Promise.reject(Error('History cancelled'));const work=call('synchronize',[c,{force,range}]);if(!signal)return work;return new Promise((resolve,reject)=>{const abort=()=>reject(Error('History cancelled'));signal.addEventListener('abort',abort,{once:true});work.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));});};
  api.close=async()=>{if(closed)return;try{await call('close',[]);}finally{closed=true;await worker.terminate();fail(Error('Archive worker closed'));}};
  return Object.freeze(api);
 }

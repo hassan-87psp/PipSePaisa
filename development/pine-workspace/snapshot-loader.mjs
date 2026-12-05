@@ -13,12 +13,12 @@ export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000,all
   if(targets.some(tf=>!supported.has(tf)&&!((allowDerived||feed.historicalOnly?.(symbol,tf))&&['W','M'].includes(tf))))throw Error('Requested timeframe history unavailable from provider');
   const base=validateSnapshotBars(candles);if(candles.some(r=>r.provider!==candles[0].provider||r.instrument!==candles[0].instrument||r.contract!==candles[0].contract))throw Error('Incompatible chart history identity');
   if(base.length<minBars)throw Error('Insufficient chart history: '+base.length+' of '+minBars+' bars');
-  const epoch=generation;
+  const epoch=generation,source=candles.find(r=>!r.partial&&r.priceBasis!=='unknown')??candles[0],sourceKey=JSON.stringify([source.provider??null,source.instrument??null,source.contract??null,source.priceBasis??null]);
   const check=()=>{if(closed||epoch!==generation||signal?.aborted)throw Error('Snapshot request superseded');};
   function record(tf,rows,extra={}){const key=symbol+'/'+tf;if(coverageMap.size>=64&&!coverageMap.has(key))coverageMap.delete(coverageMap.keys().next().value);coverageMap.set(key,{available:rows.length,first:rows[0]?.openTime??null,last:rows.at(-1)?.closeTime??null,...extra});}
   record(chartResolution,base);
   async function history(tf){
-   check();const key=symbol+'/'+tf+'/'+(feed.historyVersion?await feed.historyVersion(symbol,tf):'direct');
+   check();const key=symbol+'/'+tf+'/'+sourceKey+'/'+(feed.historyVersion?await feed.historyVersion(symbol,tf):'direct');
    check();const hit=cache.get(key);if(hit&&now()-hit.at<ttlMs&&hit.rows.length>=minBars)return hit.rows;
    const count=Math.min(1000,Math.max(500,minBars));
    // Different depths must not share a shallower request. A caller's abort
@@ -27,7 +27,7 @@ export function createSnapshotLoader({feed,metadata,now=Date.now,ttlMs=15000,all
    let job=signal?undefined:pending.get(jobKey);
    if(!job){
     job=(async()=>{
-     const raw=await feed.candles(symbol,tf,count,signal);const source=candles[0];if(raw.some(r=>source.provider&&r.provider!==source.provider||source.instrument&&r.instrument!==source.instrument||source.contract&&r.contract!==source.contract||r.resolution!=null&&r.resolution!==tf))throw Error('Incompatible snapshot history identity');const rows=validateSnapshotBars(raw).map((r,i)=>({...raw[i],...r}));
+     const raw=await feed.candles(symbol,tf,count,signal);if(raw.some(r=>source.provider&&r.provider!==source.provider||source.instrument&&r.instrument!==source.instrument||source.contract&&r.contract!==source.contract||source.priceBasis&&source.priceBasis!=='unknown'&&r.priceBasis!==source.priceBasis||r.resolution!=null&&r.resolution!==tf))throw Error('Incompatible snapshot history identity');const rows=Object.freeze(validateSnapshotBars(raw).map((r,i)=>Object.freeze({...raw[i],...r})));
      check();
      const existing=cache.get(key);
      if(!existing||now()-existing.at>=ttlMs||rows.length>=existing.rows.length){
