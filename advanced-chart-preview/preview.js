@@ -381,11 +381,11 @@ if(cloudRequested){
  const connect=async()=>{
   drawingSession.suspend();drawingNote.textContent='Connecting drawings';
   try{
-   const {connectDrawingFrame}=await import('/development/pine-workspace/drawing-frame-bridge.mjs');
-   const {createCloudDrawingSession}=await import('/development/pine-workspace/cloud-drawing-session.mjs');
+   const {connectDrawingFrame,createCloudDrawingSession}=window.PSPCloudDrawings||{};
+   if(typeof connectDrawingFrame!=='function')throw Error('Drawing client unavailable');
    const client=await connectDrawingFrame();
    drawingSession.setCloud(createCloudDrawingSession({client,onStatus:value=>{drawingNote.textContent=value;document.getElementById('draw-retry').hidden=value!=='Unsaved drawings';}}));
-  }catch(e){drawingNote.textContent='Drawing connection failed';}
+  }catch(e){drawingNote.textContent='Drawing connection failed';console.warn('Drawing connection:',String(e?.message||e));}
  };
  void connect();
 }
