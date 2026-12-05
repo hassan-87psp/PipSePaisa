@@ -40,3 +40,45 @@ test('requests honor all seven documented rolling history caps',async()=>{
   assert.equal(url.searchParams.get('limit'),String(cap));assert.equal(url.searchParams.get('interval'),interval);
  }
 });
+
+const catalogueCore=vm.runInNewContext(fs.readFileSync('advanced-chart-preview/biquote-core.js','utf8')+'\n;PSPBiquoteCore',{AbortController,AbortSignal,URLSearchParams,fetch,Date});
+const catalogueRow=(symbol,type='forex',description=symbol)=>({symbol,type,description,provider:'biquote',providerSymbol:symbol,instrument:'BIQUOTE:'+symbol});
+test('catalogue rejects malformed, empty and duplicate discovery without silently dropping records',()=>{
+ assert.throws(()=>catalogueCore.validateCatalogue([]),/Invalid/);
+ assert.throws(()=>catalogueCore.validateCatalogue([{name:'EURUSD'},{name:'EURUSD'}]),/duplicate/);
+ assert.throws(()=>catalogueCore.validateCatalogue([{name:'bad symbol'}]),/Invalid/);
+ assert.equal(catalogueCore.validateCatalogue([{name:'XAUUSD',type:'metals'}])[0].symbol,'XAUUSD');
+});
+test('catalogue classifies provider-labelled instruments without merging contract or quote aliases',async()=>{
+ const reg=catalogueCore.createInstrumentCatalogue({load:async()=>[catalogueRow('EURUSD'),catalogueRow('USDJPY'),catalogueRow('EURGBP'),catalogueRow('USDCNH'),catalogueRow('USDCNY'),catalogueRow('BTCUSD','crypto'),catalogueRow('BTCUSDT','crypto'),catalogueRow('XAUUSD','metals','Gold'),catalogueRow('XAUUSD.F','unknown')]});
+ await reg.refresh();
+ assert.equal(reg.search('eur/usd')[0].symbol,'EURUSD');
+ assert.equal(reg.search('gold','metals')[0].symbol,'XAUUSD');
+ assert.equal(reg.get('USDJPY').category,'forex-majors');
+ assert.equal(reg.get('EURGBP').category,'forex-crosses');
+ assert.equal(reg.get('USDCNH').category,'forex-exotics');
+ assert.notEqual(reg.get('USDCNH').id,reg.get('USDCNY').id);
+ assert.notEqual(reg.get('BTCUSD').id,reg.get('BTCUSDT').id);
+ assert.equal(reg.get('XAUUSD.F').category,'other');
+ assert.equal(reg.get('XAUUSD').pricePrecision,null);
+ assert.equal(reg.get('XAUUSD').streamingAvailable,null);
+ assert.equal(reg.get('XAUUSD').contractType,null);
+ reg.dispose();
+});
+test('catalogue refresh is coalesced and bounded; invalid refresh preserves previous verified snapshot',async()=>{
+ let clock=1000,calls=0,rows=[catalogueRow('XAUUSD','metals')];
+ const reg=catalogueCore.createInstrumentCatalogue({clock:()=>clock,load:async()=>{calls++;return rows;}});
+ await Promise.all([reg.refresh(),reg.refresh()]);await reg.refresh();assert.equal(calls,1);
+ clock+=60000;rows=[catalogueRow('XAUUSD'),catalogueRow('XAUUSD')];
+ await assert.rejects(reg.refresh(),/Invalid catalogue identity/);assert.equal(reg.get('XAUUSD').category,'metals');
+ clock+=60000;rows=[catalogueRow('EURUSD')];await reg.refresh();
+ assert.equal(reg.get('XAUUSD'),null);assert.equal(reg.snapshot().removed[0],'XAUUSD');assert.equal(reg.snapshot().listed,1);
+ reg.dispose();await assert.rejects(reg.refresh(),/disposed/);
+});
+test('catalogue disposal aborts pending discovery and rejects foreign provider identities',async()=>{
+ let release;
+ const reg=catalogueCore.createInstrumentCatalogue({load:signal=>new Promise(resolve=>{release=()=>{assert.ok(signal.aborted);resolve([catalogueRow('EURUSD')]);};})});
+ const pending=reg.refresh();reg.dispose();release();await assert.rejects(pending,/cancelled/);
+ const foreign=catalogueCore.createInstrumentCatalogue({load:async()=>[{...catalogueRow('EURUSD'),provider:'other'}]});
+ await assert.rejects(foreign.refresh(),/identity/);assert.equal(foreign.snapshot().listed,0);foreign.dispose();
+});

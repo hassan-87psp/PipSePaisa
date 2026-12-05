@@ -174,7 +174,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
  function candles(){return session?.rows.map(c=>({...c}))||[];}
  async function dispose(){if(disposed)return;disposed=true;close(session);session=null;}
  function resume(){const s=session;if(!s||!current(s))return;s.failures=0;if(s.streamFault)void connect(s);void refresh(s);void poll(s);}
- return {open,candles,dispose,resume};
+ function suspend(){close(session);session=null;chart.setCandles([]);}
+ return {open,candles,dispose,resume,suspend};
 }
 
 // Session-only drawings: deliberately no persistence or user data inside the sandbox.
@@ -263,6 +264,8 @@ if(cloudRequested){
 }
 document.getElementById('draw-retry')?.addEventListener('click',()=>{void drawingSession.retry()?.catch(()=>{});});
 const feed=createBiquoteFeed({signalR:window.signalR});
+const catalogue=globalThis.PSPBiquoteCore.createInstrumentCatalogue({load:signal=>feed.active(signal)});
+const catalogueSearch=document.getElementById('instrument-search'),catalogueCategory=document.getElementById('instrument-category'),catalogueStatus=document.getElementById('catalogue-status'),catalogueRefresh=document.getElementById('catalogue-refresh');
 // Read-only source identity. No comparative ranking is shown for the only eligible provider.
 status.dataset.provider='biquote';
 const priceFormatter=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
@@ -275,15 +278,34 @@ for(const b of timeframeButtons)b.addEventListener('click',()=>{if(resolution.va
 document.getElementById('zoom-in').addEventListener('click',()=>chart.zoom(0.8));
 document.getElementById('zoom-out').addEventListener('click',()=>chart.zoom(1.25));
 document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
-async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
+async function open(){const n=++generation;if(catalogue.snapshot().verifiedAt!==null&&!catalogue.get(symbol.value)){controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';return;}syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
-feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
+function renderCatalogue(){
+ if(catalogue.snapshot().verifiedAt===null)return;
+ const selected=symbol.value,rows=catalogue.search(catalogueSearch.value,catalogueCategory.value);
+ const current=catalogue.get(selected);
+ const options=rows.slice(0,150).map(item=>new Option(item.symbol+' — '+item.description,item.symbol));
+ if(selected&&!options.some(o=>o.value===selected)){const pinned=new Option(selected+(current?' (selected)':' (not listed)'),selected);pinned.disabled=!current;options.unshift(pinned);}
+ symbol.replaceChildren(...options);if(selected)symbol.value=selected;
+ catalogueStatus.textContent=rows.length+' matches'+(rows.length>150?' · first 150 shown':'')+' · Biquote listed';
+ catalogueStatus.title='Listing verified '+new Date(catalogue.snapshot().verifiedAt).toISOString()+'; quote, history and streaming availability are separate.';
+}
+async function refreshCatalogue(){
+ catalogueRefresh.disabled=true;
+ try{await catalogue.refresh();renderCatalogue();if(!catalogue.get(symbol.value)){generation++;controller.suspend();price.textContent='—';status.textContent='Instrument unavailable';}}
+ catch{catalogueStatus.textContent=catalogue.snapshot().verifiedAt===null?'Catalogue unverified · existing symbols only':'Refresh failed · last valid listing';}
+ finally{catalogueRefresh.disabled=false;}
+}
+catalogueSearch.addEventListener('input',renderCatalogue);
+catalogueCategory.addEventListener('change',renderCatalogue);
+catalogueRefresh.addEventListener('click',()=>void refreshCatalogue());
+void refreshCatalogue();
 const resumeChart=()=>controller.resume();
 window.addEventListener('online',resumeChart);
 let lastVisibleResume=0;const visibilityResume=()=>{if(!document.hidden&&Date.now()-lastVisibleResume>=5000){lastVisibleResume=Date.now();resumeChart();}};
 document.addEventListener('visibilitychange',visibilityResume);
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
+window.addEventListener('pagehide',()=>{window.removeEventListener('online',resumeChart);document.removeEventListener('visibilitychange',visibilityResume);catalogue.dispose();drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();
