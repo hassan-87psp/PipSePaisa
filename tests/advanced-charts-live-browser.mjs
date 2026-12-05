@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import vm from 'node:vm';
 // Deterministic provider candle acceptance uses the actual production functions.
 const source=await readFile('advanced-chart-preview/preview.js','utf8');
-const context=vm.createContext({fetch,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
+const context=vm.createContext({fetch,AbortController,AbortSignal,URLSearchParams,setTimeout,clearTimeout,console});
 vm.runInContext(await readFile('advanced-chart-preview/biquote-core.js','utf8'),context);
 const core=source.slice(source.indexOf('const {intervals,durations,historyCaps,'),source.indexOf('// Controllable chart adapter'));
 const {createBiquoteFeed,reconcileClosedCandle,reconcileHistory}=vm.runInContext(core+'\n;({createBiquoteFeed,reconcileClosedCandle,reconcileHistory})',context);

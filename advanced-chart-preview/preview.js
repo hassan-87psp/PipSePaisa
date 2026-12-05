@@ -3,11 +3,7 @@ const status=document.getElementById('status'),error=document.getElementById('er
 try{
 // Biquote public read-only feed. Never send user identity or indicator code to this service.
 const {intervals,durations,historyCaps,symbolName,timeframe,bar,normalizeTick,isFreshQuote,normalizeHistory,applyTick,retryDelayMs,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
-function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
- const rest=createBiquoteRest({fetcher,clock});
- const subscribe=createBiquoteStream({signalR,clock});
- return {...rest,subscribe};
-}
+function createBiquoteFeed(options={}){return globalThis.PSPMarketData.createExistingBiquoteAdapter(options);}
 // Merge rather than resetting the locally observed chart when REST history lags.
 function reconcileHistory(previous,incoming,resolution){
  const byTime=new Map(previous.map(c=>[c.openTime,c]));
@@ -98,8 +94,8 @@ function createLiveChartController({feed,chart,onStatus=()=>{},onQuote=()=>{},on
   if(!isFreshQuote(q,now(),staleMs)){if(q.marketState==='closed'&&(!s.received||now()-s.received>staleMs))status(s,'market-closed');return;}
   if(q.time<s.lastTick)return;
   if(source==='stream'){s.streamReceived=now();s.failures=0;s.streamFault=false;s.marketClosed=false;s.pollFailures=0;s.nextPollAt=0;if(s.retry){clearTimeout(s.retry);s.retry=null;}}
-  if(q.time===s.lastTick&&q.mid===s.lastMid)return;
-  s.lastTick=q.time;s.lastMid=q.mid;s.received=now();
+  if(q.time===s.lastTick&&q.mid===s.lastMid&&q.bid===s.lastBid&&q.ask===s.lastAsk)return;
+  s.lastTick=q.time;s.lastMid=q.mid;s.lastBid=q.bid;s.lastAsk=q.ask;s.received=now();
   if(!s.ready){s.pending.push({...q,transport:source});if(s.pending.length>5000)s.pending.shift();onQuote({symbol:s.symbol,mid:q.mid,providerTime:q.time,live:true,transport:source});status(s,'quote-only');return;}
   const prior=s.rows.at(-1),next=applyTick(prior,q,s.resolution);
   if(next!==prior){
@@ -298,7 +294,7 @@ document.getElementById('fit-chart').addEventListener('click',()=>chart.fit());
 async function open(){const n=++generation;syncTimeframeButtons();drawingSession.open(symbol.value,resolution.value);drawingUI.sync();price.textContent='—';error.textContent='';try{await controller.open(symbol.value,resolution.value);}catch(e){if(n===generation)error.textContent='Feed unavailable. Use Reconnect to retry.';}}
 symbol.onchange=resolution.onchange=document.getElementById('retry').onclick=open;
 feed.active(AbortSignal.timeout(10000)).then(rows=>{const names=new Set([...symbol.options].map(x=>x.value));for(const item of rows.sort((a,b)=>a.symbol.localeCompare(b.symbol))){if(!names.has(item.symbol)){symbol.add(new Option(item.symbol,item.symbol));names.add(item.symbol);}}}).catch(()=>{});
-window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();chart.dispose();},{once:true});
+window.addEventListener('pagehide',()=>{drawingSession.close();drawingUI.dispose();controller.dispose();void feed.dispose();chart.dispose();},{once:true});
 open();
 }catch(e){status.textContent='Chart unavailable';error.textContent='Chart dependencies could not load. Reopen this tab to retry.';}
 })();

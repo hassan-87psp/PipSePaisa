@@ -6,7 +6,5 @@ export const biquoteProvider=registry.get('biquote');
 const {intervals,symbolName,normalizeTick,applyTick,isFreshQuote,createBiquoteRest,createBiquoteStream}=globalThis.PSPBiquoteCore;
 export {intervals,normalizeTick,applyTick,isFreshQuote};
 export function createBiquoteFeed({fetcher=fetch,signalR,clock=Date.now}={}){
- const rest=createBiquoteRest({fetcher,clock});
- const subscribe=createBiquoteStream({signalR,clock,automaticReconnect:true});
- return {...rest,subscribe};
+ return globalThis.PSPMarketData.createExistingBiquoteAdapter({fetcher,signalR,clock,automaticReconnect:true});
 }
