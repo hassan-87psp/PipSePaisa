@@ -1,4 +1,4 @@
-const arities=Object.freeze({"trendline":2,"rectangle":2,"fibonacci":2,"horizontal":1,"vertical":1,"horizontal-ray":1,"ray":2,"extended":2,"ellipse":2,"triangle":3,"channel":3,"fib-extension":3,"price-label":1,"text":1,"arrow":2,"price-range":2,"date-range":2,"date-price-range":2,"long-position":3,"short-position":3,"crossline":1,"circle":2,"rotated-rectangle":3});
+const arities=Object.freeze({"trendline":2,"rectangle":2,"fibonacci":2,"horizontal":1,"vertical":1,"horizontal-ray":1,"ray":2,"extended":2,"ellipse":2,"triangle":3,"channel":3,"fib-extension":3,"price-label":1,"text":1,"arrow":2,"price-range":2,"date-range":2,"date-price-range":2,"long-position":3,"short-position":3,"crossline":1,"circle":2,"rotated-rectangle":3,"fib-time-zones":2,"fib-fan":2,"pitchfork":3});
 const kinds=new Set(Object.keys(arities));
 const resolutions=new Set(['1','5','15','30','60','240','D']);
 function drawingStyle(value){
