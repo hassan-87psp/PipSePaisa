@@ -37,8 +37,19 @@ try{
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
+   const grid=page.getByLabel('Chart layout',{exact:true});
+   await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
+   assert.equal(await page.locator('#private-chart-host iframe').count(),2);
+   const secondary=page.locator('iframe[title="Analysis chart 2"]');assert.equal(await secondary.getAttribute('sandbox'),'allow-scripts allow-popups');
+   await page.frameLocator('iframe[title="Analysis chart 2"]').locator('#fixture-chart').waitFor();
+   await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>{const nonce=document.querySelector('meta[name=psp-drawing-nonce]').content;parent.postMessage({type:'psp-preferences-save',nonce,requestId:'secondary-save',value:{theme:'light'}},'https://www.pipsepaisa.com');});
+   assert.match(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:owner')),/"theme":"dark"/);
+   await grid.selectOption('4');await page.locator('#private-chart-host[data-grid="4"]').waitFor();
+   assert.equal(await page.locator('#private-chart-host iframe').count(),4);assert.equal(await iframe.count(),1);
+   await grid.selectOption('1');assert.equal(await page.locator('#private-chart-host iframe').count(),1);
+   await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
    await page.evaluate(()=>window.fixtureAuth('SIGNED_OUT',null));assert.equal(await iframe.count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);
-   assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(requests,1);
+   assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(await page.locator('#private-chart-host iframe').count(),0);assert.equal(requests,6);
   }else{
    await page.locator('#access-state').filter({hasText:mode==='guest'?'Sign in required':'Access denied'}).waitFor();
    assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);assert.equal(requests,mode==='guest'?0:1);
