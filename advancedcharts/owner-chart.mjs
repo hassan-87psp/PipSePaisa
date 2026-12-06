@@ -1,5 +1,5 @@
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=5-fibonacci';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=6-fibonacci';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=6-gann-schiff';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=7-gann-schiff';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
