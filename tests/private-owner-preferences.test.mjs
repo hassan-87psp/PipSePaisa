@@ -30,3 +30,20 @@ test('scenario drawing storage preserves anchors without storing market candles'
 test('timeframe visibility and safe tool defaults round trip without private note content',()=>{const row={id:'visibility-test',kind:'rectangle',points:[{time:1000,price:2000},{time:1300,price:2010}],color:'#2962ff',style:{visibleResolutions:['5','D','5','unknown']}};assert.deepEqual(validateDrawings([row])[0].style.visibleResolutions,['5','D']);assert.deepEqual(validateDrawings([{...row,style:{visibleResolutions:[]}}])[0].style.visibleResolutions,[]);const d=validatePreferences({drawingDefaults:{rectangle:{color:'#ff9800',style:{opacity:.5,borderWidth:3,text:'private note',hidden:true,locked:true}},unknown:{color:'#ffffff'}}}).drawingDefaults;assert.equal(d.rectangle.color,'#ff9800');assert.equal(d.rectangle.style.borderWidth,3);assert.equal(d.rectangle.style.opacity,.5);assert.equal(d.rectangle.style.text,undefined);assert.equal(d.rectangle.style.hidden,undefined);assert.equal(d.unknown,undefined);});
 
 test('expanded OHLC indicators retain their validated private layout settings',()=>{const kinds=['Aroon','CMO','Vortex','TRIX'];const layout={id:'expanded',name:'OHLC',symbol:'XAUUSD',resolution:'60',chartType:'candles',theme:'dark',indicators:kinds.map(kind=>({kind,length:14,color:'#2962ff',width:2,visible:true}))};const result=validatePreferences({layouts:[layout]});assert.deepEqual(result.layouts[0].indicators,layout.indicators);});
+
+test('Gold history bridge validates queries and keeps bearer credentials out of historical pages',async()=>{
+ const {validateGoldHistoryQuery,requestGoldHistory}=await import('../advancedcharts/gold-history-bridge.mjs');
+ const query={symbol:'XAUUSD',resolution:'5',before:Date.parse('2026-01-01T00:00:00Z'),limit:500};
+ assert.deepEqual(validateGoldHistoryQuery(query),query);
+ assert.throws(()=>validateGoldHistoryQuery({...query,limit:1001}),/Invalid/);
+ assert.throws(()=>validateGoldHistoryQuery({...query,symbol:'BTCUSD'}),/Invalid/);
+ assert.throws(()=>validateGoldHistoryQuery({...query,before:query.before+1}),/Invalid/);
+ const client={auth:{getSession:async()=>({data:{session:{user:{id:'owner'},access_token:'fixture'}}})}};
+ const page={symbol:'XAUUSD',provider:'histdata',priceBasis:'bid',resolution:'5',live:false,mode:'historical-only',bars:[],nextBefore:null};
+ let current=true,calls=0;
+ const opts={client,owner:'owner',isCurrent:()=>current,query,signal:new AbortController().signal,request:async(url,options)=>{calls++;assert.equal(url,'https://pipsepaisa-api.vercel.app/api/private-chart');assert.equal(options.headers.Authorization,'Bearer fixture');assert.deepEqual(JSON.parse(options.body),{mode:'gold-history',query});return new Response(JSON.stringify(page));}};
+ assert.deepEqual(await requestGoldHistory(opts),page);
+ await assert.rejects(requestGoldHistory({...opts,owner:'different'}),/Access denied/);
+ current=false;await assert.rejects(requestGoldHistory(opts),/Session closed/);
+ assert.equal(calls,1);
+});

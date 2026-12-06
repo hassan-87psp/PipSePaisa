@@ -1,16 +1,20 @@
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=32-studies';
+import {mountGoldHistory} from './gold-history-bridge.mjs?v=1';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
 export function mountOwnerChart({client,request=fetch,doc=document,win=window,prepare=prepareDrawingFrame,loadEditor=()=>import('/development/pine-workspace/storage-only.mjs?v=5-private-revisions')}={}){
  const panel=doc.getElementById('access-panel'),state=doc.getElementById('access-state'),login=doc.getElementById('login'),retry=doc.getElementById('retry-access'),workspace=doc.getElementById('owner-workspace'),host=doc.getElementById('private-chart-host'),editor=doc.getElementById('private-editor'),toggle=doc.getElementById('pine-toggle'),fullscreen=doc.getElementById('workspace-fullscreen');
  const resize=doc.getElementById('editor-resize'),expand=doc.getElementById('editor-expand');
+ const historyHost=doc.getElementById('gold-history-host'),historyToggle=doc.getElementById('gold-history-toggle');let historyDispose=null;
+ function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle)historyToggle.setAttribute('aria-pressed','false');toggle.disabled=!granted;}
+ if(historyToggle&&historyHost)historyToggle.onclick=()=>{if(!granted)return;if(historyDispose){closeHistory();return;}const n=epoch,id=owner;collapseEditor();toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc});};
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
  function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
-  if(event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
+  if(!historyDispose&&event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
   if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
   if(['psp-preferences-load','psp-preferences-save'].includes(event.data.type)){const n=epoch,id=owner;let result;try{const prefs=createOwnerPreferences({storage:win.localStorage,owner:id,isCurrent:()=>active(n,id)});result={ok:true,value:event.data.type==='psp-preferences-load'?prefs.load():prefs.save(event.data.value)};}catch{result={ok:false};}if(active(n,id))frame.contentWindow.postMessage({type:'psp-preferences-result',nonce:frameNonce,requestId:event.data.requestId,...result},'*');}
  }
@@ -22,7 +26,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  expand.onclick=()=>sizeEditor(editor.getBoundingClientRect().height>win.innerHeight*.65?win.innerHeight*.35:win.innerHeight-110);
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
  function destroy(message,signIn=false){
-  ++epoch;granted=false;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
+  ++epoch;granted=false;closeHistory();if(historyToggle)historyToggle.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function call(mode,nonce,signal){
   const {data,error}=await client.auth.getSession();const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
@@ -49,7 +53,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
    bridge=prepare({frame,client,owner:id,isCurrent:()=>active(n,id),nonce,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win});
-   frame.srcdoc=payload.html;panel.hidden=true;workspace.hidden=false;toggle.disabled=fullscreen.disabled=false;
+   frame.srcdoc=payload.html;panel.hidden=true;workspace.hidden=false;toggle.disabled=fullscreen.disabled=false;if(historyToggle)historyToggle.disabled=false;
    timer=setTimeout(heartbeat,15000);
   }catch(e){if(n===epoch&&!closed)destroy(e.message||'Secure workspace unavailable.',!!e.signIn);}
  }
