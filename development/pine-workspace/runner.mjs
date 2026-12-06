@@ -2,19 +2,18 @@
 import {PineTS,Indicator} from 'pinets';
 import {validateInputOverrides} from './input-overrides.mjs';
 import {normalizePineOutput} from './pine-output.mjs';
-import {createSnapshotProvider} from './snapshot-provider.mjs';
+import {createSnapshotProvider,validateSnapshotBars} from './snapshot-provider.mjs';
 let input='';
 for await(const chunk of process.stdin){
   input+=chunk;
   if(Buffer.byteLength(input)>2097152)throw new Error('Input too large');
 }
-const {source,candles,inputOverrides,snapshot}=JSON.parse(input);
+const request=JSON.parse(input);
+if(!request||typeof request!=='object'||Array.isArray(request)||Object.keys(request).some(k=>!['source','candles','inputOverrides','snapshot'].includes(k)))throw Error('Invalid Pine request');
+const {source,candles:rawCandles,inputOverrides,snapshot}=request;
+const candles=validateSnapshotBars(rawCandles);
 const overrides=validateInputOverrides(inputOverrides);
 if(typeof source!=='string'||Buffer.byteLength(source)>262144||!/^\s*\/\/@version\s*=\s*[56]\s*\r?\n/.test(source))throw new Error('Invalid Pine source');
-if(!Array.isArray(candles)||!candles.length||candles.length>5000)throw new Error('Invalid candle window');
-for(const c of candles){
-  if(!Number.isSafeInteger(c.openTime)||!Number.isSafeInteger(c.closeTime)||![c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite))throw new Error('Invalid candle');
-}
 let pine;
 if(snapshot){
  const prepared=createSnapshotProvider({...snapshot,candles});
