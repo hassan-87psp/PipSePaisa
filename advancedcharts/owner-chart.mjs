@@ -1,5 +1,5 @@
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=8-fixed-square';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=9-fixed-square';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=9-patterns';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=10-patterns';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
