@@ -1,5 +1,5 @@
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=3-line-tools';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=4-line-tools';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=4-regression';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=5-regression';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
