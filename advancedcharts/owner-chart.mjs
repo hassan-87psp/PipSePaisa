@@ -17,9 +17,9 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  async function olderArchive(event){
   if(archiveBusy)return;
   const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data,q=m.query;
-  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||!['1m','5m','15m','30m','1h','4h','1d'].includes(q.interval)||!Number.isSafeInteger(q.before)||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||![q.open,q.high,q.low,q.close].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0)||typeof q.source!=='string'||q.source.length>120)return;
+  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||!['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD'].includes(q.symbol)||!['1m','5m','15m','30m','1h','4h','1d'].includes(q.interval)||!Number.isSafeInteger(q.before)||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||![q.open,q.high,q.low,q.close].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0)||typeof q.source!=='string'||q.source.length>120)return;
   archiveBusy=true;let result;
-  try{const {data,error}=await client.rpc('psp_gold_archive_older_v1',{p_interval:q.interval,p_before:q.before,p_limit:q.limit,p_open:q.open,p_high:q.high,p_low:q.low,p_close:q.close,p_source:q.source});if(error)throw Error('Archive unavailable');result={ok:true,value:data};}
+  try{const {data,error}=await client.rpc('psp_market_archive_older_v1',{p_symbol:q.symbol,p_interval:q.interval,p_before:q.before,p_limit:q.limit,p_open:q.open,p_high:q.high,p_low:q.low,p_close:q.close,p_source:q.source});if(error)throw Error('Archive unavailable');result={ok:true,value:data};}
   catch{result={ok:false};}
   finally{archiveBusy=false;}
   if(active(n,id)&&target===frame)target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*');
