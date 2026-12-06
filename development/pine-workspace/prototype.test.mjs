@@ -186,3 +186,37 @@ test('style overrides are optional and explicitly validated',async()=>{
  const {validateDisplaySettings}=await import('./private-store.mjs');
  assert.deepEqual(validateDisplaySettings(),{});assert.deepEqual(validateDisplaySettings({lineWidth:4}),{lineWidth:4});assert.throws(()=>validateDisplaySettings({lineColor:'bad'}),/Invalid/);
 });
+
+test('isolated runner calculates original v5 and v6 multi-plot scripts against independent reference values',async()=>{
+ const {spawnSync}=await import('node:child_process');
+ const {fileURLToPath}=await import('node:url');
+ const runner=fileURLToPath(new URL('./runner.mjs',import.meta.url));
+ for(const version of [5,6]){
+  const source='//@version='+version+'\nindicator("Compatibility fixture", overlay=true)\nplot(ta.sma(close, 3), "Mean")\nplot(ta.highest(high, 4), "High")\nplot(ta.lowest(low, 4), "Low")';
+  const result=spawnSync(process.execPath,[runner],{input:JSON.stringify({source,candles}),encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024});
+  assert.equal(result.status,0,'Runner failed for Pine v'+version+': '+String(result.stderr).slice(0,500));
+  const plots=JSON.parse(result.stdout);
+  const last=candles.at(-1);
+  const expected={Mean:candles.slice(-3).reduce((n,c)=>n+c.close,0)/3,High:Math.max(...candles.slice(-4).map(c=>c.high)),Low:Math.min(...candles.slice(-4).map(c=>c.low))};
+  for(const [title,value] of Object.entries(expected)){
+   const point=plots.find(p=>p.title===title)?.points.at(-1);
+   assert.ok(point,title+' missing');assert.equal(point.time,last.openTime/1000);assert.ok(Math.abs(point.value-value)<1e-9,title+' differs from reference');
+  }
+ }
+});
+test('isolated runner rejects invalid candle windows and extra protocol fields',async()=>{
+ const {spawnSync}=await import('node:child_process');
+ const {fileURLToPath}=await import('node:url');
+ const runner=fileURLToPath(new URL('./runner.mjs',import.meta.url));
+ const invalid=[
+  {source:sample,candles:[candles[1],candles[0]]},
+  {source:sample,candles:[{...candles[0],low:500}]},
+  {source:sample,candles:[{...candles[0],volume:-1}]},
+  {source:sample,candles:[{...candles[0],closeTime:candles[0].openTime-1}]},
+  {source:sample,candles,unexpected:true}
+ ];
+ for(const request of invalid){
+  const result=spawnSync(process.execPath,[runner],{input:JSON.stringify(request),encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024});
+  assert.ifError(result.error);assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.match(result.stderr,/Invalid (snapshot candle|Pine request)/);
+ }
+});
