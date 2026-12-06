@@ -220,3 +220,24 @@ test('isolated runner rejects invalid candle windows and extra protocol fields',
   assert.ifError(result.error);assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.match(result.stderr,/Invalid (snapshot candle|Pine request)/);
  }
 });
+
+test('committed hide or delete remains effective when chart switches during persistence',async()=>{
+ for(const operation of ['hide','remove']){
+  const {workspace,store,records,layers}=harness();await workspace.load();await workspace.addToChart('owned',candles);
+  let release,entered;const started=new Promise(r=>entered=r);
+  if(operation==='hide')store.setEnabled=async(id,enabled)=>{entered();await new Promise(r=>release=r);records[0].enabled=enabled;};
+  else store.remove=async()=>{entered();await new Promise(r=>release=r);records.splice(0,1);};
+  const pending=workspace[operation]('owned');await started;workspace.chartChanged();release();await pending;
+  assert.deepEqual(await workspace.restore(candles),[]);assert.equal(layers.size,0);
+  if(operation==='remove')await assert.rejects(workspace.addToChart('owned',candles),/not found/);
+  workspace.dispose();
+ }
+});
+test('committed Add to Chart survives a context switch without publishing stale plots',async()=>{
+ const {workspace,store,records,layers}=harness();await workspace.load();
+ let release,entered;const started=new Promise(r=>entered=r);
+ store.setEnabled=async(id,enabled)=>{entered();await new Promise(r=>release=r);records[0].enabled=enabled;};
+ const pending=workspace.addToChart('owned',candles);await started;workspace.chartChanged();release();
+ await assert.rejects(pending,/Workspace changed/);assert.equal(layers.size,0);assert.equal(records[0].enabled,true);
+ assert.deepEqual(await workspace.restore(candles),[]);assert.equal(layers.size,1);workspace.dispose();
+});
