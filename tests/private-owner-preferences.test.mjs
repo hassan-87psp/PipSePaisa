@@ -47,3 +47,25 @@ test('Gold history bridge validates queries and keeps bearer credentials out of 
  current=false;await assert.rejects(requestGoldHistory(opts),/Session closed/);
  assert.equal(calls,1);
 });
+
+
+test('Gold historical viewer reaches exactly 100k via bounded pages and distinguishes cap from exhausted source',async()=>{
+ const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+ const source=readFileSync(new URL('../advancedcharts/gold-history-view.js',import.meta.url),'utf8');
+ const nodes=Object.fromEntries(['status','resolution','older','retry','chart'].map(id=>[id,{disabled:false,textContent:'',value:'60'}]));
+ const nonce='fixture-history-nonce-123456',requests=[];let receive,visible,shown=[],range={from:30,to:80};
+ const parent={postMessage:m=>requests.push(m)};
+ const timeScale={getVisibleLogicalRange:()=>range,setVisibleLogicalRange:r=>{range=r;visible(r)},fitContent:()=>{},subscribeVisibleLogicalRangeChange:f=>{visible=f}};
+ const window={parent,LightweightCharts:{},addEventListener:(type,f)=>{if(type==='message')receive=f}};
+ runInNewContext(source,{window,parent,location:{hash:'#'+nonce},document:{getElementById:id=>nodes[id]},LightweightCharts:{CandlestickSeries:{},createChart:()=>({addSeries:()=>({setData:r=>{shown=r;visible({from:0,to:50})}}),timeScale:()=>timeScale})},setTimeout:()=>1,clearTimeout:()=>{}});
+ const base=Date.UTC(2025,0,1),width=3600000;
+ function respond(count){const req=requests.at(-1),before=req.query.before??base;const bars=Array.from({length:count},(_,i)=>({time:before-(count-i)*width,open:2000,high:2001,low:1999,close:2000}));receive({source:parent,origin:'https://www.pipsepaisa.com',data:{type:'psp-gold-history-result',nonce,id:req.id,ok:true,page:{resolution:'60',priceBasis:'bid',live:false,bars,nextBefore:bars[0]?.time??null}}});}
+ assert.equal(requests[0].query.limit,1000);
+ respond(999);
+ for(let i=0;i<99;i++){nodes.older.onclick();assert.equal(requests.at(-1).query.limit,1000);respond(1000);}
+ assert.equal(shown.length,99999);nodes.older.onclick();assert.equal(requests.at(-1).query.limit,1);respond(1);
+ assert.equal(shown.length,100000);assert.equal(requests.length,101);assert.equal(nodes.older.disabled,true);assert.match(nodes.status.textContent,/100,000 candle session limit reached/);
+ nodes.older.onclick();assert.equal(requests.length,101);
+ nodes.retry.onclick();respond(3);assert.equal(shown.length,3);assert.equal(nodes.older.disabled,false);
+ nodes.older.onclick();respond(0);assert.equal(shown.length,3);assert.match(nodes.status.textContent,/no older candles returned/);assert.equal(nodes.older.disabled,true);
+});
