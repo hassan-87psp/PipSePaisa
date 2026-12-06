@@ -6,7 +6,8 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
   function clearLayer(id){fingerprints.delete(id);const layer=layers.get(id);if(layer){chart.remove(layer);layers.delete(id);}}
   function bump(id){const n=(revisions.get(id)||0)+1;revisions.set(id,n);return n;}
   function guard(request,id,revision){if(disposed||request!==epoch||(id&&revision!==revisions.get(id)))throw new Error('Workspace changed.');}
-  async function checkOwner(){ensure();const actual=await store.identity();if(!owner||actual!==owner){dispose();throw new Error('Account changed.');}}
+  async function checkOwner(){ensure();const expected=owner,actual=await store.identity();if(disposed||!expected||actual!==expected||owner!==expected){dispose();throw new Error('Account changed.');}}
+  async function confirmCommittedOwner(expected){await checkOwner();if(owner!==expected)throw Error('Account changed.');}
   function write(fn){const pending=writes.then(fn);writes=pending.catch(()=>{});return pending;}
   function mutation(id,fn){
     if(!id)return write(fn);
@@ -93,7 +94,7 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
       guard(request,id,revision);await checkOwner();guard(request,id,revision);
       const layer=chart.add(id,safe,row.display_settings);
       try{
-        if(persist)await store.setEnabled(id,true,owner);
+        if(persist){const account=owner;await store.setEnabled(id,true,account);await confirmCommittedOwner(account);if(scripts.has(id))scripts.set(id,{...scripts.get(id),enabled:true});}
         guard(request,id,revision);await checkOwner();guard(request,id,revision);
       }catch(e){chart.remove(layer);throw e;}
       clearLayer(id);layers.set(id,layer);fingerprints.set(id,calculationKey);scripts.set(id,{...row,enabled:true});return safe;
@@ -120,12 +121,12 @@ export function createPrivatePineWorkspace({store,runtime,chart,prepareSnapshot}
   async function remove(id){
     ensure();if(!scripts.has(id))throw new Error('Indicator not found in your workspace.');
     const request=epoch,revision=bump(id);
-    return mutation(id,async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.remove(id,owner);guard(request,id,revision);clearLayer(id);scripts.delete(id);});
+    return mutation(id,async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);const account=owner;await store.remove(id,account);await confirmCommittedOwner(account);clearLayer(id);scripts.delete(id);});
   }
   async function hide(id){
     ensure();const row=scripts.get(id);if(!row)throw new Error('Indicator not found in your workspace.');
     const request=epoch,revision=bump(id);
-    return mutation(id,async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);await store.setEnabled(id,false,owner);guard(request,id,revision);clearLayer(id);scripts.set(id,{...row,enabled:false});});
+    return mutation(id,async()=>{guard(request,id,revision);await checkOwner();guard(request,id,revision);const account=owner;await store.setEnabled(id,false,account);await confirmCommittedOwner(account);clearLayer(id);if(scripts.has(id))scripts.set(id,{...scripts.get(id),enabled:false});});
   }
   // Invalidate pending calculations before a symbol/timeframe switch without dropping saved scripts.
   function chartChanged(){
