@@ -1,5 +1,5 @@
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=4-regression';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=5-regression';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=5-fibonacci';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=6-fibonacci';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
