@@ -37,7 +37,7 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   list.setAttribute('aria-label','Saved indicators');
   let records=[];
   let undoStack=[],redoStack=[],previousText='',highlightFrame=0;
-  function resetHistory(){undoStack=[];redoStack=[];previousText=source.value;}
+  function resetHistory(){undoStack=[];redoStack=[];previousText=source.value;closeCompletion();}
   function snapshot(){return JSON.stringify([name.value,source.value,inputValues.value,colorOverride?color.value:null,widthOverride?width.value:null]);}
   function dirty(){return baseline!==null&&snapshot()!==baseline;}
   function allowDiscard(){return !dirty()||window.confirm('Discard unsaved private script changes?');}
@@ -45,7 +45,7 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   window.addEventListener('beforeunload',beforeUnload);
   function display(row){selected=row?.id||null;name.value=row?.name||'';source.value=row?.source||'//@version=6\nindicator("My Indicator", overlay=true)\nplot(ta.ema(close, 20))';inputValues.value=JSON.stringify(row?.input_overrides||{},null,2);colorOverride=!!row?.display_settings?.lineColor;widthOverride=!!row?.display_settings?.lineWidth;color.value=row?.display_settings?.lineColor||'#2962ff';width.value=String(row?.display_settings?.lineWidth||2);list.value=selected||'';resetHistory();renderSettings();baseline=snapshot();}
   function render(){list.replaceChildren(new Option('Choose a saved indicator',''));for(const row of records)list.add(new Option(row.name,row.id));list.value=selected||'';}
-  async function task(fn){if(busy||disposed)return;busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=false;}}
+  async function task(fn){if(busy||disposed)return;closeCompletion();busy=true;settings.disabled=true;for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=true;try{await fn();}catch(e){if(!disposed)status.textContent=e.message||'Request failed';}finally{busy=false;settings.disabled=false;renderSettings();if(!disposed)for(const el of [list,name,source,inputValues,color,width,validate,newButton,save,add,hide,remove,duplicate,originalStyle])el.disabled=false;}}
   async function refresh(){records=initialRecords??await workspace.load();if(disposed)return;render();if(!storageOnly&&restoreOnMount&&records.some(x=>x.enabled)){const failures=await workspace.restore(await getCandles());if(!disposed)status.textContent=failures.length?'Some saved indicators could not be restored.':'Saved indicators restored.';}}
   async function persist(activate=false){const active=!storageOnly&&records.find(x=>x.id===selected)?.enabled===true;const row=await workspace.save({id:selected,name:name.value,source:source.value,display_settings:{...(colorOverride?{lineColor:color.value}:{}),...(widthOverride?{lineWidth:Number(width.value)}:{})},input_overrides:parseInputs(inputValues.value)},{activate,candles:activate||active?await getCandles():undefined});if(disposed)return null;records=[row,...records.filter(x=>x.id!==row.id)];display(row);render();return row;}
   validate.onclick=()=>task(async()=>{await workspace.validateDraft({source:source.value,input_overrides:parseInputs(inputValues.value)},await getCandles());if(!disposed)status.textContent='Validation passed.';});
@@ -71,8 +71,26 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   function requestPaint(){if(!highlightFrame)highlightFrame=requestAnimationFrame(paint);}
   function remember(){if(source.value!==previousText){undoStack.push(previousText);if(undoStack.length>8)undoStack.shift();redoStack=[];previousText=source.value;}}
   function history(from,to){if(busy||!from.length)return;to.push(source.value);if(to.length>8)to.shift();source.value=from.pop();previousText=source.value;lines();renderSettings();source.focus();}
+  const completionWords=Object.freeze(['indicator','strategy','plot','plotshape','plotchar','barcolor','bgcolor','fill','hline','input.int','input.float','input.bool','input.string','input.color','input.source','ta.sma','ta.ema','ta.rsi','ta.atr','ta.highest','ta.lowest','ta.crossover','ta.crossunder','ta.macd','math.abs','math.max','math.min','request.security','line.new','box.new','label.new','table.new','open','high','low','close','volume','bar_index','syminfo.tickerid','timeframe.period']);
+  const suggest=node('button','Complete code'),suggestions=node('select'),insertSuggestion=node('button','Insert');suggest.type=insertSuggestion.type='button';suggestions.setAttribute('aria-label','Pine code suggestions');suggestions.hidden=insertSuggestion.hidden=true;
+  let completion=null;
+  function closeCompletion(){completion=null;suggestions.hidden=insertSuggestion.hidden=true;}
+  function openCompletion(){
+   if(busy||disposed)return;const a=source.selectionStart,b=source.selectionEnd;if(a!==b){closeCompletion();return;}
+   const prefix=source.value.slice(Math.max(0,a-80),a).match(/[A-Za-z_][A-Za-z0-9_.]*$/)?.[0]||'';
+   const choices=completionWords.filter(w=>w.startsWith(prefix)&&w!==prefix).slice(0,20);
+   if(!choices.length){closeCompletion();status.textContent='No matching code suggestions.';return;}
+   completion={a,b,prefix,text:source.value};suggestions.replaceChildren(...choices.map(w=>new Option(w,w)));suggestions.hidden=insertSuggestion.hidden=false;suggestions.focus();
+  }
+  function acceptCompletion(){const c=completion,word=suggestions.value;if(busy||disposed||!c||c.text!==source.value||!completionWords.includes(word)||!word.startsWith(c.prefix)){closeCompletion();return;}
+   source.setRangeText(word,c.a-c.prefix.length,c.b,'end');closeCompletion();remember();lines();renderSettings();source.focus();}
+  suggest.onclick=openCompletion;insertSuggestion.onclick=acceptCompletion;
+  suggestions.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();acceptCompletion();}else if(e.key==='Escape'){e.preventDefault();closeCompletion();source.focus();}};
   const undo=node('button','Undo edit'),redo=node('button','Redo edit');undo.type=redo.type='button';undo.onclick=()=>history(undoStack,redoStack);redo.onclick=()=>history(redoStack,undoStack);
   source.addEventListener('keydown',ev=>{
+   if((ev.ctrlKey||ev.metaKey)&&ev.code==='Space'){ev.preventDefault();openCompletion();return;}
+   if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='s'){ev.preventDefault();save.click();return;}
+   if(ev.key==='Escape'){closeCompletion();}
    if((ev.ctrlKey||ev.metaKey)&&['z','y'].includes(ev.key.toLowerCase())){ev.preventDefault();if(ev.key.toLowerCase()==='y'||ev.shiftKey)redo.click();else undo.click();return;}
    if(ev.ctrlKey||ev.metaKey||ev.altKey||ev.isComposing)return;
    const a=source.selectionStart,b=source.selectionEnd,insert=(text,caret)=>{source.setRangeText(text,a,b,'end');source.setSelectionRange(caret,caret);remember();lines();};
@@ -82,7 +100,7 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
    if(pair){ev.preventDefault();const selectedText=source.value.slice(a,b);source.setRangeText(ev.key+selectedText+pair,a,b,'end');source.setSelectionRange(a+1,a+1+selectedText.length);remember();lines();}
   });
   function lines(){const n=source.value.split('\n').length;gutter.textContent=Array.from({length:n},(_,i)=>i+1).join('\n');syncScroll();requestPaint();}
-  source.addEventListener('input',()=>{remember();lines();});source.addEventListener('scroll',syncScroll);
+  source.addEventListener('input',()=>{closeCompletion();remember();lines();});source.addEventListener('scroll',syncScroll);
   const search=node('input'),find=node('button','Find next'),replaceText=node('input'),replaceOne=node('button','Replace');replaceText.placeholder='Replace with';replaceText.setAttribute('aria-label','Replacement text');replaceOne.type='button';replaceOne.onclick=()=>{const q=search.value;if(!q)return;if(source.value.slice(source.selectionStart,source.selectionEnd)!==q){find.click();return;}source.setRangeText(replaceText.value,source.selectionStart,source.selectionEnd,'end');remember();lines();renderSettings();find.click();};search.placeholder='Find in source';search.setAttribute('aria-label','Find in Pine source');find.type='button';
   find.onclick=()=>{const q=search.value;if(!q)return;let index=source.value.indexOf(q,source.selectionEnd);if(index<0)index=source.value.indexOf(q);if(index<0){status.textContent='No match.';return;}source.focus();source.setSelectionRange(index,index+q.length);source.scrollTop=Math.max(0,(source.value.slice(0,index).split('\n').length-2)*20);};
   search.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find.click();}};
@@ -94,7 +112,7 @@ export function mountPineEditor(root,{workspace,getCandles,restoreOnMount=true,i
   const saveAs=node('button','Save As');saveAs.type='button';saveAs.onclick=()=>task(async()=>{const draftName=window.prompt('Name for new private script',name.value?name.value+' (copy)':'New indicator');if(!draftName?.trim())return;const previous=selected;selected=null;const oldName=name.value;name.value=draftName.slice(0,120);try{if(await persist())status.textContent='New private script saved.';}catch(e){selected=previous;name.value=oldName;throw e;}});
   const checkStructure=node('button','Check structure');checkStructure.type='button';checkStructure.onclick=()=>{const tokens=pineHighlight(source.value);if(!tokens){status.textContent='Source exceeds lexical check limits.';return;}const stack=[],matching={')':'(',']':'[','}':'{'};let invalid=false;for(const token of tokens){if(['string','comment'].includes(token.kind))continue;for(const c of token.text){if('([{'.includes(c))stack.push(c);if(')]}'.includes(c)&&stack.pop()!==matching[c])invalid=true;}}status.textContent=invalid||stack.length?'Unbalanced brackets. Review the source.':/^\s*\/\/@version=[56]\b/m.test(source.value)?'Basic structure check passed. This is not Pine compilation or execution validation.':'Missing supported Pine version directive (5 or 6).';};
   const addDisabled=node('button','Add to Chart');addDisabled.type='button';addDisabled.disabled=true;addDisabled.title='Pine execution requires runtime isolation, licensing and compatibility acceptance';addDisabled.setAttribute('aria-describedby','pine-execution-notice');
-  panel.append(row(name,save,saveAs,checkStructure,...(storageOnly?[addDisabled]:[validate,add])),row(search,find,replaceText,replaceOne,undo,redo,expand),sourceWrap,settings,advanced);
+  panel.append(row(name,save,saveAs,checkStructure,...(storageOnly?[addDisabled]:[validate,add])),row(search,find,replaceText,replaceOne,undo,redo,expand),row(suggest,suggestions,insertSuggestion),sourceWrap,settings,advanced);
   style.textContent+='body[data-theme=dark] .psp-pine-editor{background:#131722;color:#d1d4dc;border-color:#2a2e39}body[data-theme=dark] .psp-pine-editor button,body[data-theme=dark] .psp-pine-editor input,body[data-theme=dark] .psp-pine-editor select{background:#1e222d;color:#d1d4dc;border-color:#353a47}body[data-theme=dark] .psp-pine-editor .pine-source pre{background:#1e222d;color:#9296a3}body[data-theme=dark] .psp-pine-editor .pine-input-stack .pine-highlight{background:#131722;color:#d1d4dc}body[data-theme=dark] .psp-pine-editor .pine-input-stack.highlighted textarea{caret-color:#fff}body[data-theme=dark] .pine-token-keyword{color:#c4a7ff}body[data-theme=dark] .pine-token-string{color:#8fdaae}body[data-theme=dark] .pine-token-number{color:#8fbfff}body[data-theme=dark] .pine-token-function{color:#f8b86c}body[data-theme=dark] .pine-token-comment{color:#9296a3}.psp-pine-editor .pine-row{gap:6px;margin-bottom:6px}.psp-pine-editor .pine-row input,.psp-pine-editor .pine-row select{padding:6px;border:1px solid #d1d4dc;border-radius:4px}.psp-pine-editor .pine-source{height:clamp(140px,40vh,400px)}';
   const notice=node('p','Private scripts · execution disabled · structure check is lexical only.');notice.hidden=!storageOnly;notice.id='pine-execution-notice';
   root.replaceChildren(style,...(storageOnly?[]:[row(editorToggle,indicatorToggle)]),manager,panel,notice,status);
