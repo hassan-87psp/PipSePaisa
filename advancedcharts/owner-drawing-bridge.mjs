@@ -1,6 +1,6 @@
 // Parent of the isolated chart iframe. No credential or account ID crosses the port.
 import {bindDrawingPort,createDrawingPortClient} from './owner-drawing-port.mjs';
-import {createDrawingStore} from './owner-drawing-store.mjs?v=5-fibonacci';
+import {createDrawingStore} from './owner-drawing-store.mjs?v=6-gann-schiff';
 export function prepareDrawingFrame({frame,client,owner,isCurrent,windowObject=window,nonce=crypto.randomUUID(),sourceUrl=frame?.src}){
  if(!frame||!owner||typeof isCurrent!=='function')throw Error('Invalid drawing frame');
  const store=createDrawingStore(client);
