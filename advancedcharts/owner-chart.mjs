@@ -1,5 +1,5 @@
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=10-curves';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=11-curves';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=11-paths';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=12-paths';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
