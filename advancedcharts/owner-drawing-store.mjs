@@ -1,4 +1,4 @@
-const arities=Object.freeze({"trendline":2,"rectangle":2,"fibonacci":2,"horizontal":1,"vertical":1,"horizontal-ray":1,"ray":2,"extended":2,"ellipse":2,"triangle":3,"channel":3,"fib-extension":3,"price-label":1,"text":1,"arrow":2,"price-range":2,"date-range":2,"date-price-range":2,"long-position":3,"short-position":3,"crossline":1,"circle":2,"rotated-rectangle":3,"fib-time-zones":2,"fib-fan":2,"pitchfork":3,"info-line":2,"trend-angle":2,"disjoint-channel":3,"flat-channel":3,"regression-trend":2,"fib-channel":3,"fib-circles":2,"fib-spiral":2,"fib-arcs":2,"fib-wedge":3,"fib-trend-time":3,"fib-pitchfan":3,"gann-box":2,"gann-fan":2,"schiff-pitchfork":3,"modified-schiff":3,"gann-square":2,"inside-pitchfork":3,"gann-fixed-square":2,"elliott-impulse":6,"elliott-correction":4,"elliott-triangle":6,"elliott-double":4,"elliott-triple":6,"xabcd-pattern":5,"abcd-pattern":4,"cypher-pattern":5,"head-shoulders":7,"three-drives":6,"arc":3,"curve":3,"double-curve":4});
+const arities=Object.freeze({"trendline":2,"rectangle":2,"fibonacci":2,"horizontal":1,"vertical":1,"horizontal-ray":1,"ray":2,"extended":2,"ellipse":2,"triangle":3,"channel":3,"fib-extension":3,"price-label":1,"text":1,"arrow":2,"price-range":2,"date-range":2,"date-price-range":2,"long-position":3,"short-position":3,"crossline":1,"circle":2,"rotated-rectangle":3,"fib-time-zones":2,"fib-fan":2,"pitchfork":3,"info-line":2,"trend-angle":2,"disjoint-channel":3,"flat-channel":3,"regression-trend":2,"fib-channel":3,"fib-circles":2,"fib-spiral":2,"fib-arcs":2,"fib-wedge":3,"fib-trend-time":3,"fib-pitchfan":3,"gann-box":2,"gann-fan":2,"schiff-pitchfork":3,"modified-schiff":3,"gann-square":2,"inside-pitchfork":3,"gann-fixed-square":2,"elliott-impulse":6,"elliott-correction":4,"elliott-triangle":6,"elliott-double":4,"elliott-triple":6,"xabcd-pattern":5,"abcd-pattern":4,"cypher-pattern":5,"head-shoulders":7,"three-drives":6,"arc":3,"curve":3,"double-curve":4,"brush":0,"highlighter":0,"polygon":0,"polyline":0,"path":0});
 const kinds=new Set(Object.keys(arities));
 const resolutions=new Set(['1','5','15','30','60','240','D']);
 function drawingStyle(value){
@@ -14,7 +14,7 @@ export function validateDrawings(rows){
  return rows.map(row=>{
   if(!row||typeof row.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(row.id)||ids.has(row.id)||!kinds.has(row.kind))throw new Error('Invalid drawing');
   ids.add(row.id);
-  if(!Array.isArray(row.points)||row.points.length!==arities[row.kind])throw new Error('Invalid drawing anchors');
+  if(!Array.isArray(row.points)||(arities[row.kind]===0?(row.points.length<(row.kind==='polygon'?3:2)||row.points.length>128):row.points.length!==arities[row.kind]))throw new Error('Invalid drawing anchors');
   return {id:row.id,kind:row.kind,points:row.points.map(point),color:/^#[0-9a-fA-F]{6}$/.test(row.color||'')?row.color:'#f59e0b',...(row.style==null?{}:{style:drawingStyle(row.style)})};
  });
 }
