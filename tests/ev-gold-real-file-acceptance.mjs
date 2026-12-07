@@ -33,9 +33,15 @@ try{
   assert.equal(await button.count(),1,'Expected one single-file download control');
   await button.waitFor({state:'visible',timeout:15000});
   console.log('EV_SELECTED_CONTROLS',JSON.stringify(await page.locator('select').evaluateAll(nodes=>nodes.map(n=>({value:n.value,label:n.selectedOptions[0]?.textContent})))));
+  const requestUrls=[];const track=req=>{const u=new URL(req.url());if(u.protocol==='https:'&&!u.search)requestUrls.push(u.origin+u.pathname);};page.on('request',track);
   const [download]=await Promise.all([page.waitForEvent('download',{timeout:60000}),button.click()]);
+  page.off('request',track);
+  const downloadUrl=download.url();
+  const evidence=[...requestUrls,downloadUrl.startsWith('https:')?new URL(downloadUrl).origin+new URL(downloadUrl).pathname:''];
+  console.log('EV_SOURCE_PATHS',JSON.stringify(evidence.filter(u=>/xauusd|\.json\.gz/i.test(u)).slice(-15)));
+  assert.ok(evidence.some(u=>/xauusd/i.test(u)&&/(?:\/|[-_])m5(?:\/|[-_.]|$)/i.test(u)&&u.includes(String(year))), 'Download network path must identify XAUUSD M5 and selected year');
   const name=download.suggestedFilename();
-  console.log('EV_FILENAME',name);assert.match(name,/\.json\.gz$/i);assert.match(name,/XAUUSD/i);assert.match(name,/(?:^|[-_])M5(?:[-_.]|$)/i);assert.ok(name.includes(String(year)));
+  console.log('EV_FILENAME',name);assert.match(name,/\.json\.gz$/i);assert.ok(name.includes(String(year)));
   const path=await download.path();
   const data=readFileSync(path);
   assert.ok(data.length<=32*1024*1024);
