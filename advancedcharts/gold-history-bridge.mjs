@@ -1,3 +1,4 @@
+import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=1';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const widths=Object.freeze({'1':60000,'5':300000,'15':900000,'30':1800000,'60':3600000,'240':14400000,D:86400000});
@@ -20,7 +21,7 @@ export async function requestGoldHistory({client,request=fetch,owner,isCurrent,q
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=4-local#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=5-saved#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(!current()||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==nonce||event.data.type!=='psp-gold-history-request'||!Number.isSafeInteger(event.data.id)||event.data.id<1||busy)return;
@@ -30,6 +31,9 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc}){
   finally{busy=false;}
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
- win.addEventListener('message',receive);host.replaceChildren(frame);
- return ()=>{closed=true;controller.abort();win.removeEventListener('message',receive);frame.remove();};
+ let ready=false;frame.addEventListener('load',()=>{ready=true;});
+ const authorize=async()=>{if(!current())return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current();};
+ const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
+ win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
+ return ()=>{closed=true;controller.abort();panel.dispose();win.removeEventListener('message',receive);frame.remove();};
 }
