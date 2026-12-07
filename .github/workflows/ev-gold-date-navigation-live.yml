@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ev-gold-date-navigation-live.yml'
+      - 'tests/ev-gold-date-navigation-candidate.mjs'
   workflow_dispatch:
 permissions:
   contents: read
