@@ -2,6 +2,11 @@
  const nonce=location.hash.slice(1),status=document.getElementById('status'),resolution=document.getElementById('resolution'),older=document.getElementById('older'),retry=document.getElementById('retry');
  if(!/^[a-zA-Z0-9-]{20,80}$/.test(nonce)||window.parent===window||!window.LightweightCharts){status.textContent='Historical chart unavailable';return;}
  const chart=LightweightCharts.createChart(document.getElementById('chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});
+ const themeButton=document.getElementById('history-theme');function themeOptions(){const dark=document.body.dataset.theme==='dark';return {layout:{background:{color:dark?'#131722':'#ffffff'},textColor:dark?'#d1d4dc':'#131722',attributionLogo:true},grid:{vertLines:{color:dark?'#2a2e39':'#f0f3fa'},horzLines:{color:dark?'#2a2e39':'#f0f3fa'}},rightPriceScale:{borderColor:dark?'#2a2e39':'#e0e3eb'},timeScale:{borderColor:dark?'#2a2e39':'#e0e3eb'}};}
+ function applyTheme(dark){document.body.dataset.theme=dark?'dark':'light';if(themeButton){themeButton.setAttribute('aria-pressed',String(dark));themeButton.textContent=dark?'Light theme':'Dark theme';}chart.applyOptions(themeOptions());window.dispatchEvent(new Event('psp-history-theme'));}
+ Object.defineProperty(globalThis,'PSPHistoryThemeOptions',{value:themeOptions,configurable:false,writable:false});
+ if(themeButton)themeButton.onclick=()=>applyTheme(document.body.dataset.theme!=='dark');
+ applyTheme(new URLSearchParams(location.search).get('theme')==='dark');
  const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
  const MAX_CANDLES=100000,PAGE_SIZE=1000;
  let rows=[],cursor=null,sequence=0,pending=null,done=false,applying=false,cached=null;
