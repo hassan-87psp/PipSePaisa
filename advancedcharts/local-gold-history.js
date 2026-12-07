@@ -55,7 +55,31 @@ async function parseCompactFiles(inputs,resolution,cap,{signal,read=readLocalFil
  for(let i=0;i<count;i++){const old=order[unique-count+i]*STRIDE,j=i*STRIDE;for(let k=0;k<STRIDE;k++)data[j+k]=packed[old+k];times[i]=data[j];if(i%16384===16383){await yieldUI();guard();}}
  return {data,times,count,unique,duplicates:total-unique};
 }
-Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow}),configurable:false,writable:false});
+// UTC calendar navigation is deliberately distinct from unverified market sessions.
+function lowerBound(times,t){let lo=0,hi=times.length;while(lo<hi){const m=(lo+hi)>>>1;if(times[m]<t)lo=m+1;else hi=m;}return lo;}
+function utcPeriodTarget(t,kind){
+ if(!Number.isFinite(t))throw Error('Invalid UTC anchor');
+ if(kind==='day')return t-86400;
+ if(kind==='week')return t-7*86400;
+ if(kind!=='month')throw Error('Invalid calendar period');
+ const d=new Date(t*1000),y=d.getUTCFullYear(),m=d.getUTCMonth()-1,last=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+ return Date.UTC(y,m,Math.min(d.getUTCDate(),last),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds())/1000;
+}
+function observedDateIndex(times,t,direction){
+ if(!times.length||!Number.isFinite(t)||![-1,1].includes(direction))return -1;
+ const start=Math.floor(t/86400)*86400;
+ const i=direction<0?lowerBound(times,start)-1:lowerBound(times,start+86400);
+ if(i<0||i>=times.length)return -1;
+ return lowerBound(times,Math.floor(times[i]/86400)*86400);
+}
+function rangeIndexes(times,start,end){
+ if(!times.length||!Number.isFinite(start)||!Number.isFinite(end)||end<start)throw Error('Choose a valid UTC start and end.');
+ if(start<times[0]||end>times[times.length-1])throw Error('Requested UTC range is outside available imported history.');
+ const first=lowerBound(times,start),last=lowerBound(times,end+1)-1;
+ if(first>last||first>=times.length||last<0)throw Error('No imported candles in the requested UTC range.');
+ return {first,last,count:last-first+1};
+}
+Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow,lowerBound,utcPeriodTarget,observedDateIndex,rangeIndexes}),configurable:false,writable:false});
 const toggle=document.getElementById('local-import-toggle');if(!toggle||!globalThis.LightweightCharts)return;
 const box=document.getElementById('local-history'),files=document.getElementById('local-files'),tf=document.getElementById('local-timeframe'),load=document.getElementById('local-load'),status=document.getElementById('local-status'),confirm=document.getElementById('local-confirm'),remote=document.getElementById('chart');
 let chart=null,series=null,generation=0,timestamps=null,loadedRows=null,controller=null,compact=null,windowStart=0,windowCount=0,windowFrame=0,applyingWindow=false;
@@ -71,6 +95,9 @@ const dateLabel=document.createElement('label');dateLabel.textContent='Go to UTC
 const dateInput=document.createElement('input');dateInput.type='datetime-local';dateInput.id='local-go-date';dateInput.step='60';dateLabel.append(dateInput);nav.append(dateLabel);
 function navButton(id,text){const b=document.createElement('button');b.id=id;b.type='button';b.textContent=text;nav.append(b);return b;}
 const go=navButton('local-date-go','Go'),oldest=navButton('local-date-oldest','Oldest'),latest=navButton('local-date-latest','Latest');
+const period=document.createElement('select');period.id='local-nav-period';period.setAttribute('aria-label','Historical navigation');for(const [v,label] of [['','Jump backward / forward'],['observed-prev','Previous observed UTC date'],['observed-next','Next observed UTC date'],['day','Previous UTC day'],['week','Previous UTC week'],['month','Previous UTC month']]){const o=document.createElement('option');o.value=v;o.textContent=label;period.append(o);}nav.append(period);
+const rangeStart=document.createElement('input'),rangeEnd=document.createElement('input');for(const [e,id,label] of [[rangeStart,'local-range-start','Range start UTC'],[rangeEnd,'local-range-end','Range end UTC']]){e.type='datetime-local';e.id=id;e.step='60';e.setAttribute('aria-label',label);const l=document.createElement('label');l.textContent=label+' ';l.append(e);nav.append(l);}
+const rangeGo=navButton('local-range-go','View range');
 const navStatus=document.createElement('span');navStatus.id='local-date-status';navStatus.setAttribute('role','status');nav.append(navStatus);status.before(nav);
 const visible=document.createElement('div');visible.id='local-visible-range';visible.style.padding='2px 10px';status.after(visible);
 const readout=document.createElement('div');readout.id='local-ohlc-readout';readout.style.padding='2px 10px';readout.setAttribute('aria-live','off');visible.after(readout);
@@ -79,12 +106,27 @@ function displayOHLC(row,cursorPrice){if(!row){clearReadout();return;}for(const 
 function visibleRange(){const range=chart?.timeScale().getVisibleRange();if(!range||!timestamps?.length){visible.textContent='';delete visible.dataset.first;delete visible.dataset.last;return;}const first=range.from,last=range.to;if(!Number.isFinite(first)||!Number.isFinite(last)||first>last)return;visible.dataset.first=String(first);visible.dataset.last=String(last);visible.textContent='Visible UTC: '+formatDate(first)+' — '+formatDate(last);}
 function crosshairMove(event){const row=series&&event.seriesData?.get(series);if(!row||!event.point||!Number.isFinite(event.time)){clearReadout();return;}displayOHLC({...row,time:event.time},series.coordinateToPrice(event.point.y));}
 
-function setNavigationEnabled(enabled){for(const e of [dateInput,go,oldest,latest])e.disabled=!enabled;if(!enabled){dateInput.value='';dateInput.removeAttribute('min');dateInput.removeAttribute('max');navStatus.textContent='';delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;}}
+function setNavigationEnabled(enabled){for(const e of [dateInput,go,oldest,latest,period,rangeStart,rangeEnd,rangeGo])e.disabled=!enabled;if(!enabled){for(const e of [dateInput,rangeStart,rangeEnd]){e.value='';e.removeAttribute('min');e.removeAttribute('max');}period.value='';navStatus.textContent='';delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;}}
 function formatDate(t){return new Date(t*1000).toISOString().slice(0,16);}
 function jumpTo(index){if(!timestamps?.length||!chart)return;const current=chart.timeScale().getVisibleLogicalRange();const span=Math.max(20,Math.min(500,Math.round(current?current.to-current.from:120)));const selected=getRow(index),activeChart=chart;if(windowFrame){cancelAnimationFrame(windowFrame);windowFrame=0;}if(compact)setWindow(index-Math.floor(renderLimit()/2),{from:index-span/2,to:index+span/2});else chart.timeScale().setVisibleLogicalRange({from:index-span/2,to:index+span/2});dateInput.value=formatDate(selected.time);navStatus.textContent='Selected candle: '+new Date(selected.time*1000).toISOString();delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;requestAnimationFrame(()=>{if(chart!==activeChart)return;visibleRange();const x=chart.timeScale().timeToCoordinate(selected.time),y=series.priceToCoordinate(selected.close);if(Number.isFinite(x)&&Number.isFinite(y)){navStatus.dataset.targetX=String(x);navStatus.dataset.targetY=String(y);chart.setCrosshairPosition(selected.close,selected.time,series);displayOHLC(selected,selected.close);}});}
 function findNearest(t){let lo=0,hi=timestamps.length-1;while(lo<hi){const mid=Math.floor((lo+hi)/2);if(timestamps[mid]<t)lo=mid+1;else hi=mid;}return lo>0&&t-timestamps[lo-1]<=timestamps[lo]-t?lo-1:lo;}
 go.onclick=()=>{if(!timestamps?.length)return;const t=Date.parse(dateInput.value+'Z')/1000;if(!Number.isFinite(t)||t<timestamps[0]||t>timestamps[timestamps.length-1]){navStatus.textContent='Requested UTC date is outside available imported history.';return;}jumpTo(findNearest(t));};
 dateInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go.click();}});
+function selectedAnchor(){const t=Date.parse(dateInput.value+'Z')/1000;if(Number.isFinite(t))return t;const r=chart?.timeScale().getVisibleRange();return Number.isFinite(r?.to)?r.to:timestamps?.[timestamps.length-1];}
+period.onchange=()=>{const kind=period.value;period.value='';if(!kind||!timestamps?.length||!chart)return;const anchor=selectedAnchor();let index;
+ if(kind==='observed-prev'||kind==='observed-next'){index=observedDateIndex(timestamps,anchor,kind==='observed-prev'?-1:1);if(index<0){navStatus.textContent='No further observed UTC date in imported history; trading sessions are not verified.';return;}jumpTo(index);navStatus.textContent+=' · Observed UTC date, not a verified session.';return;}
+ const t=utcPeriodTarget(anchor,kind);if(t<timestamps[0]||t>timestamps[timestamps.length-1]){navStatus.textContent='Requested UTC date is outside available imported history.';return;}
+ jumpTo(findNearest(t));
+};
+rangeGo.onclick=()=>{if(!timestamps?.length||!chart)return;try{
+ const start=Date.parse(rangeStart.value+'Z')/1000,end=Date.parse(rangeEnd.value+'Z')/1000,r=rangeIndexes(timestamps,start,end);
+ if(windowFrame){cancelAnimationFrame(windowFrame);windowFrame=0;}
+ const bounded=compact&&r.count>Math.floor(renderLimit()/2),last=bounded?Math.min(r.last,r.first+499):r.last;
+ const globalRange={from:r.first-.25,to:Math.max(r.first+1,last+.25)};
+ if(compact)setWindow(Math.min(r.first,Math.max(0,timestamps.length-renderLimit())),globalRange);else chart.timeScale().setVisibleLogicalRange(globalRange);
+ dateInput.value=formatDate(timestamps[r.first]);delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;navStatus.textContent='Requested range: '+r.count.toLocaleString()+' available candles'+(bounded?' · Showing first '+(last-r.first+1).toLocaleString()+'; scroll to continue.':' · Range displayed.')+' No missing candles invented.';visibleRange();
+ }catch(e){navStatus.textContent=e.message;}
+};
 oldest.onclick=()=>jumpTo(0);latest.onclick=()=>jumpTo((timestamps?.length??1)-1);setNavigationEnabled(false);
 toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';load.disabled=false;mode.disabled=false;}};
 load.onclick=async()=>{
@@ -105,7 +147,7 @@ load.onclick=async()=>{
    clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
    status.textContent=result.rows.length.toLocaleString()+' displayed / '+result.unique.toLocaleString()+' unique candles · '+resolution+' · UTC · bid · private, historical only';
   }
-  setNavigationEnabled(true);dateInput.min=formatDate(timestamps[0]);dateInput.max=formatDate(timestamps[timestamps.length-1]);navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
+  setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
  }catch(e){if(n===generation)status.textContent='Import rejected: '+String(e.message).slice(0,140);}
  finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;}}
 };
