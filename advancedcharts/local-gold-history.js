@@ -32,7 +32,7 @@ const EXT_MAX=600000,EXT_FILES=8,EXT_TOTAL_TEXT=160*1024*1024,STRIDE=5;
 const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
 function compactRow(data,i){const j=i*STRIDE;return {time:data[j],open:data[j+1],high:data[j+2],low:data[j+3],close:data[j+4]};}
 async function parseCompactFiles(inputs,resolution,cap,{signal,read=readLocalFile,progress=()=>{}}={}){
- const width=widths[resolution];if(!width||![250000,500000].includes(cap)||!Array.isArray(inputs)||!inputs.length||inputs.length>EXT_FILES)throw Error('Select one to eight files of the same timeframe.');
+ const width=widths[resolution];if(!width||![250000,500000,600000].includes(cap)||!Array.isArray(inputs)||!inputs.length||inputs.length>EXT_FILES)throw Error('Select one to eight files of the same timeframe.');
  const packed=new Float64Array(EXT_MAX*STRIDE),seen=new Map();let unique=0,total=0,textBytes=0;
  function guard(){if(signal?.aborted)throw Error('Cancelled');}
  for(let index=0;index<inputs.length;index++){
@@ -79,13 +79,52 @@ function rangeIndexes(times,start,end){
  if(first>last||first>=times.length||last<0)throw Error('No imported candles in the requested UTC range.');
  return {first,last,count:last-first+1};
 }
-Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow,lowerBound,utcPeriodTarget,observedDateIndex,rangeIndexes}),configurable:false,writable:false});
+// Numerical reducer reused verbatim from backend lib/historical-candle-aggregation.mjs.
+// The strict calendar/provenance engine is not bypassed: this is an explicitly
+// observed-only private UTC view, never native-equivalent or eligible for import.
+const compatibleVolume=new Set(['tick','actual','none','unknown']);
+function summarizeOHLC(rows,volumeType){
+ if(!Array.isArray(rows)||!rows.length||!compatibleVolume.has(volumeType))throw Error('Invalid numerical bucket');
+ let high=-Infinity,low=Infinity,volume=['none','unknown'].includes(volumeType)?null:0;
+ for(const r of rows){high=Math.max(high,r.high);low=Math.min(low,r.low);if(volume!==null)volume+=r.volume;}
+ if(volume!==null&&!Number.isFinite(volume))throw Error('Volume overflow');
+ return {open:rows[0].open,high,low,close:rows.at(-1).close,volume};
+}
+
+const viewWidths=Object.freeze({'1':60,'2':120,'3':180,'5':300,'10':600,'15':900,'30':1800,'45':2700,'60':3600,'120':7200,'180':10800,'240':14400,'360':21600,'480':28800,'720':43200,'D':86400,'W':null,'M':null});
+function canView(base,target){const a=widths[base],b=viewWidths[target];return !!a&&Object.hasOwn(viewWidths,target)&&(b===null||b>=a&&b%a===0);}
+function utcBucket(t,target){const w=viewWidths[target];if(w!==null)return {start:Math.floor(t/w)*w,end:(Math.floor(t/w)+1)*w};const d=new Date(t*1000);if(target==='W'){const day=Math.floor(t/86400)*86400,start=day-((d.getUTCDay()+6)%7)*86400;return {start,end:start+604800};}const y=d.getUTCFullYear(),m=d.getUTCMonth();return {start:Date.UTC(y,m,1)/1000,end:Date.UTC(y,m+1,1)/1000};}
+function derivePrivateUTC(data,base,target,{asOf=Math.floor(Date.now()/1000)}={}){
+ if(!(data instanceof Float64Array)||data.length%STRIDE||!data.length||data.length/STRIDE>EXT_MAX||!canView(base,target)||!Number.isSafeInteger(asOf))throw Error('Unsupported private timeframe or invalid source');
+ const width=widths[base],count=data.length/STRIDE,out=new Float64Array(data.length),states=new Uint8Array(count),counts=new Uint32Array(count);let index=0,bucket=null,rows=[],last=-Infinity;
+ function flush(){if(!bucket)return;const j=index*STRIDE,ohlc=summarizeOHLC(rows,'unknown');out.set([bucket.start,ohlc.open,ohlc.high,ohlc.low,ohlc.close],j);counts[index]=rows.length;
+ // 1 = all fixed UTC slots present, not verified source-session completeness.
+ // 0 = missing/unclosed slots or calendar/session completeness unknown.
+ states[index]=target!=='D'&&target!=='W'&&target!=='M'&&bucket.end<=asOf&&rows.length===(bucket.end-bucket.start)/width&&rows[0].time===bucket.start&&rows.at(-1).time+width===bucket.end?1:0;index++;}
+ for(let i=0;i<count;i++){const r=compactRow(data,i);if(!Number.isSafeInteger(r.time)||r.time<=last||r.time%width||r.time>asOf||![r.open,r.high,r.low,r.close].every(x=>Number.isFinite(x)&&x>0&&x<1000000)||r.high<Math.max(r.open,r.low,r.close)||r.low>Math.min(r.open,r.high,r.close))throw Error('Invalid private source candle');last=r.time;const b=utcBucket(r.time,target);if(!bucket||b.start!==bucket.start){flush();bucket=b;rows=[];}rows.push(r);}flush();
+ const result=out.slice(0,index*STRIDE),times=new Float64Array(index);for(let i=0;i<index;i++)times[i]=result[i*STRIDE];
+ return {data:result,times,count:index,states:states.slice(0,index),sourceCounts:counts.slice(0,index),completeSlots:states.slice(0,index).reduce((a,b)=>a+b,0)};
+}
+Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow,lowerBound,utcPeriodTarget,observedDateIndex,rangeIndexes,canView,derivePrivateUTC}),configurable:false,writable:false});
 const toggle=document.getElementById('local-import-toggle');if(!toggle||!globalThis.LightweightCharts)return;
 const box=document.getElementById('local-history'),files=document.getElementById('local-files'),tf=document.getElementById('local-timeframe'),load=document.getElementById('local-load'),status=document.getElementById('local-status'),confirm=document.getElementById('local-confirm'),remote=document.getElementById('chart');
 let chart=null,series=null,generation=0,timestamps=null,loadedRows=null,controller=null,compact=null,windowStart=0,windowCount=0,windowFrame=0,applyingWindow=false;
 const provenance=document.getElementById('local-source-note');
 const evNote='Source: EV Trading Labs / Dukascopy · imported on this device only · no upload · no live-feed merging. Use files you have rights to use.';
-const mode=document.createElement('select');mode.id='local-history-capacity';mode.setAttribute('aria-label','Historical capacity');for(const [v,label] of [['100000','Standard · 100K'],['250000','Extensive · 250K'],['500000','Extensive · 500K']]){const option=document.createElement('option');option.value=v;option.textContent=label;mode.append(option);}const modeLabel=document.createElement('label');modeLabel.textContent='Capacity ';modeLabel.append(mode);load.before(modeLabel);
+const mode=document.createElement('select');mode.id='local-history-capacity';mode.setAttribute('aria-label','Historical capacity');for(const [v,label] of [['100000','Standard · 100K'],['250000','Extensive · 250K'],['500000','Extensive · 500K'],['600000','Extensive · 600K']]){const option=document.createElement('option');option.value=v;option.textContent=label;mode.append(option);}const modeLabel=document.createElement('label');modeLabel.textContent='Capacity ';modeLabel.append(mode);load.before(modeLabel);
+let baseData=null,baseResolution=null,baseStatus='',baseStandardRows=null,derivedState=null;
+const view=document.createElement('select');view.id='local-view-timeframe';view.setAttribute('aria-label','Historical view timeframe');view.disabled=true;const viewLabel=document.createElement('label');viewLabel.textContent='View ';viewLabel.hidden=true;viewLabel.append(view);view.style.maxWidth='85px';toggle.before(viewLabel);
+const labels={'1':'M1','2':'M2','3':'M3','5':'M5','10':'M10','15':'M15','30':'M30','45':'M45','60':'H1','120':'H2','180':'H3','240':'H4','360':'H6','480':'H8','720':'H12','D':'D1','W':'W1','M':'MN1'};
+function resetViews(){baseData=null;baseResolution=null;baseStatus='';baseStandardRows=null;derivedState=null;view.replaceChildren();view.disabled=true;viewLabel.hidden=true;delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
+function configureViews(res,data,standardRows=null){baseResolution=res;baseData=data;baseStandardRows=standardRows;baseStatus=status.textContent;derivedState=null;view.replaceChildren();for(const [key,label] of Object.entries(labels)){const o=document.createElement('option');o.value=key;o.textContent=label+(key===res?' · base':'');o.title=key===res?'Original source resolution':'UTC derived, source session not verified';o.disabled=!canView(res,key);view.append(o);}view.value=res;view.disabled=false;viewLabel.hidden=false;delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
+view.onchange=()=>{if(!baseData||!chart||!canView(baseResolution,view.value))return;const target=view.value;const anchor=selectedAnchor();try{const r=target===baseResolution?null:derivePrivateUTC(baseData,baseResolution,target);clearWindow();clearReadout();derivedState=r;loadedRows=null;
+ if(!r&&baseStandardRows){loadedRows=baseStandardRows;timestamps=Float64Array.from(loadedRows,x=>x.time);series.setData(loadedRows);chart.timeScale().fitContent();}
+ else{compact=r?r.data:baseData;timestamps=r?r.times:Float64Array.from({length:baseData.length/STRIDE},(_,i)=>baseData[i*STRIDE]);setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});}
+ status.textContent=r?r.count.toLocaleString()+' observed UTC-derived '+labels[target]+' candles · '+r.completeSlots.toLocaleString()+' full fixed UTC slots · '+(r.count-r.completeSlots).toLocaleString()+' incomplete or session-unverified · historical only · no live merge':baseStatus;
+ if(r){status.dataset.derived=target;status.dataset.uncertainBuckets=String(r.count-r.completeSlots);}else{delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
+ setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';if(Number.isFinite(anchor)&&anchor>=timestamps[0]&&anchor<=timestamps[timestamps.length-1])jumpTo(findNearest(anchor));else visibleRange();
+ }catch(e){status.textContent=String(e.message).slice(0,140);view.value=baseResolution;}};
+
 window.addEventListener('psp-history-theme',()=>{if(chart&&globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());});
 const renderLimit=()=>globalThis.matchMedia('(max-width: 600px)').matches?6000:12000;
 function getRow(i){return compact?compactRow(compact,i):loadedRows[i];}
@@ -106,7 +145,7 @@ const navStatus=document.createElement('span');navStatus.id='local-date-status';
 const visible=document.createElement('div');visible.id='local-visible-range';visible.style.padding='2px 10px';status.after(visible);
 const readout=document.createElement('div');readout.id='local-ohlc-readout';readout.style.padding='2px 10px';readout.setAttribute('aria-live','off');visible.after(readout);
 function clearReadout(){readout.textContent='';for(const key of ['time','open','high','low','close','cursorPrice'])delete readout.dataset[key];}
-function displayOHLC(row,cursorPrice){if(!row){clearReadout();return;}for(const key of ['time','open','high','low','close'])readout.dataset[key]=String(row[key]);if(Number.isFinite(cursorPrice))readout.dataset.cursorPrice=String(cursorPrice);else delete readout.dataset.cursorPrice;readout.textContent=new Date(row.time*1000).toISOString()+' · O '+row.open.toFixed(3)+' H '+row.high.toFixed(3)+' L '+row.low.toFixed(3)+' C '+row.close.toFixed(3)+(Number.isFinite(cursorPrice)?' · Cursor '+cursorPrice.toFixed(3):'');}
+function displayOHLC(row,cursorPrice){if(!row){clearReadout();return;}for(const key of ['time','open','high','low','close'])readout.dataset[key]=String(row[key]);if(Number.isFinite(cursorPrice))readout.dataset.cursorPrice=String(cursorPrice);else delete readout.dataset.cursorPrice;readout.textContent=new Date(row.time*1000).toISOString()+' · O '+row.open.toFixed(3)+' H '+row.high.toFixed(3)+' L '+row.low.toFixed(3)+' C '+row.close.toFixed(3)+(Number.isFinite(cursorPrice)?' · Cursor '+cursorPrice.toFixed(3):'');if(derivedState){const i=lowerBound(timestamps,row.time);if(timestamps[i]===row.time)readout.textContent+=' · '+derivedState.sourceCounts[i]+' source candles · '+(derivedState.states[i]?'full UTC slots; session unverified':'incomplete/session unverified');}}
 function visibleRange(){const range=chart?.timeScale().getVisibleRange();if(!range||!timestamps?.length){visible.textContent='';delete visible.dataset.first;delete visible.dataset.last;return;}const first=range.from,last=range.to;if(!Number.isFinite(first)||!Number.isFinite(last)||first>last)return;visible.dataset.first=String(first);visible.dataset.last=String(last);visible.textContent='Visible UTC: '+formatDate(first)+' — '+formatDate(last);}
 function crosshairMove(event){const row=series&&event.seriesData?.get(series);if(!row||!event.point||!Number.isFinite(event.time)){clearReadout();return;}displayOHLC({...row,time:event.time},series.coordinateToPrice(event.point.y));}
 
@@ -132,28 +171,28 @@ rangeGo.onclick=()=>{if(!timestamps?.length||!chart)return;try{
  }catch(e){navStatus.textContent=e.message;}
 };
 oldest.onclick=()=>jumpTo(0);latest.onclick=()=>jumpTo((timestamps?.length??1)-1);setNavigationEnabled(false);
-toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
+toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;resetViews();clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
 load.onclick=async()=>{
  if(!confirm.checked){status.textContent='Confirm the files are permitted XAUUSD data of the selected timeframe.';return;}
  const n=++generation,selected=[...files.files],resolution=tf.value,cap=Number(mode.value),extensive=cap!==CAP;
  if(!selected.length||selected.length>(extensive?EXT_FILES:4)){status.textContent=extensive?'Select one to eight annual files.':'Select one to four annual files.';return;}
- controller?.abort();const active=new AbortController();controller=active;load.disabled=true;mode.disabled=true;status.textContent='Reading private local files…';
+ controller?.abort();const active=new AbortController();controller=active;load.disabled=true;mode.disabled=true;view.disabled=true;status.textContent='Reading private local files…';
  try{
   if(extensive){
    const result=await parseCompactFiles(selected,resolution,cap,{signal:active.signal,progress:p=>{if(n===generation)status.textContent='Validating private candles… '+p.rows.toLocaleString();}});
    if(n!==generation)return;
    clearWindow();loadedRows=null;compact=result.data;timestamps=result.times;
    setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
-   status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique candles · '+renderLimit().toLocaleString()+' maximum rendered per window · '+resolution+' · UTC · bid · private, historical only';
+   status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique candles · '+renderLimit().toLocaleString()+' maximum rendered per window · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,result.data);
   }else{
    const texts=[];for(const f of selected){texts.push(await readLocalFile(f,active.signal));if(n!==generation)return;}
    const result=parseEVGoldFiles(texts,resolution);if(n!==generation)return;
    clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
-   status.textContent=result.rows.length.toLocaleString()+' displayed / '+result.unique.toLocaleString()+' unique candles · '+resolution+' · UTC · bid · private, historical only';
+   status.textContent=result.rows.length.toLocaleString()+' displayed / '+result.unique.toLocaleString()+' unique candles · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,Float64Array.from(result.rows.flatMap(r=>[r.time,r.open,r.high,r.low,r.close])),result.rows);
   }
   if(provenance)provenance.textContent=evNote;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
  }catch(e){if(n===generation)status.textContent='Import rejected: '+String(e.message).slice(0,140);}
- finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;}}
+ finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;view.disabled=!baseData;}}
 };
 window.addEventListener('message',event=>{
  const nonce=location.hash.slice(1),m=event.data;
@@ -168,7 +207,7 @@ window.addEventListener('message',event=>{
   clearWindow();loadedRows=null;compact=data;timestamps=times;tf.value=meta.resolution;files.value='';confirm.checked=false;load.disabled=false;mode.disabled=false;
   setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
   if(provenance){provenance.textContent='Source: owner-created, owner-declared rights · encrypted browser cache · historical bid only · no live merge';provenance.dataset.saved='true';}
-  status.textContent=meta.count.toLocaleString()+' accessible saved candles · '+meta.resolution+' · UTC · bid · private historical only';setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(times[0]);e.max=formatDate(times[times.length-1]);}navStatus.textContent='Available: '+formatDate(times[0])+' to '+formatDate(times[times.length-1])+' UTC';visibleRange();
+  status.textContent=meta.count.toLocaleString()+' accessible saved candles · '+meta.resolution+' · UTC · bid · private historical only';configureViews(meta.resolution,data);setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(times[0]);e.max=formatDate(times[times.length-1]);}navStatus.textContent='Available: '+formatDate(times[0])+' to '+formatDate(times[times.length-1])+' UTC';visibleRange();
  }catch(e){status.textContent=String(e.message).slice(0,140);}
 });
 })();
