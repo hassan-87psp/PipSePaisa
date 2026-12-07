@@ -1,0 +1,10 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const context=vm.createContext({document:{getElementById:()=>null},Float64Array,Uint8Array,Uint32Array});
+vm.runInContext(fs.readFileSync('advancedcharts/local-gold-history.js','utf8'),context);
+const {canView,derivePrivateUTC}=context.PSPLocalGoldHistory;
+const start=Date.UTC(2024,0,1)/1000;
+const data=(n,step=60)=>Float64Array.from(Array.from({length:n},(_,i)=>[start+i*step,100+i,103+i,99+i,102+i]).flat());
+test('all 18 view resolutions route only to compatible original data',()=>{const all=['1','2','3','5','10','15','30','45','60','120','180','240','360','480','720','D','W','M'];for(const tf of all)assert.ok(canView('1',tf));for(const tf of ['1','2','3'])assert.equal(canView('5',tf),false);assert.equal(canView('15','10'),false);for(const tf of all.slice(3))assert.ok(canView('5',tf));});
+test('exact OHLC and full UTC slots, no synthetic gaps',()=>{const r=derivePrivateUTC(data(6),'1','3',{asOf:start+600});assert.deepEqual(Array.from(r.data),[start,100,105,99,104,start+180,103,108,102,107]);assert.deepEqual(Array.from(r.states),[1,1]);const d=data(6);const missing=Float64Array.from([...d.slice(0,5),...d.slice(10)]);const p=derivePrivateUTC(missing,'1','3',{asOf:start+600});assert.deepEqual(Array.from(p.states),[0,1]);assert.deepEqual(Array.from(p.sourceCounts),[2,3]);});
+test('UTC week and month not native session-equivalent; do not invent missing periods',()=>{const d=Float64Array.from([start,100,103,99,102,Date.UTC(2024,2,1)/1000,200,203,199,202]);for(const tf of ['W','M']){const r=derivePrivateUTC(d,'D',tf,{asOf:Date.UTC(2024,3,1)/1000});assert.equal(r.count,2);assert.equal(r.completeSlots,0);assert.deepEqual(Array.from(r.sourceCounts),[1,1]);}});
+test('reject downsampling reversal, duplicate, invalid OHLC and unfinished bucket',()=>{assert.throws(()=>derivePrivateUTC(data(2,300),'5','1'));const d=data(2);d[5]=d[0];assert.throws(()=>derivePrivateUTC(d,'1','2'));assert.equal(derivePrivateUTC(data(2),'1','2',{asOf:start+60}).completeSlots,0);});
