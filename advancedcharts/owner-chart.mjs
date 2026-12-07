@@ -1,4 +1,4 @@
-import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=1';
+import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=2-cancel';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
 import {mountGoldHistory} from './gold-history-bridge.mjs?v=4-local';
