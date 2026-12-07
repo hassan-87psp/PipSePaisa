@@ -1,3 +1,4 @@
+import {createOwnerArchiveBridge,validateArchiveQuery} from './owner-archive-bridge.mjs?v=2-cancel';
 import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=2-details';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
@@ -19,11 +20,56 @@ export async function requestGoldHistory({client,request=fetch,owner,isCurrent,q
  if(page?.symbol!=='XAUUSD'||page.provider!=='histdata'||page.priceBasis!=='bid'||page.resolution!==checked.resolution||page.live!==false||page.mode!=='historical-only'||!Array.isArray(page.bars)||page.bars.length>checked.limit)throw Error('Invalid historical response');
  return page;
 }
-export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc}){
- const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=7-utc-views&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+// Historical-only read view of one exact archive source. No live merging or
+// production schema changes. Underlying price basis and upstream remain unknown.
+const archiveBases=Object.freeze({'1':'1','2':'1','3':'1','5':'5','10':'5','15':'15','30':'30','45':'15','60':'60','120':'60','180':'60','240':'240','360':'60','480':'240','720':'240','D':'D','W':'D','M':'D'});
+const archiveIntervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'});
+const archiveSymbols=new Set(['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD']);
+export function routeArchiveView(q){
+ if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).length!==2||!archiveSymbols.has(q.symbol)||!Object.hasOwn(archiveBases,q.resolution))throw Error('Invalid historical archive view');
+ const base=archiveBases[q.resolution];return {symbol:q.symbol,resolution:q.resolution,base,interval:archiveIntervals[base]};
+}
+export async function requestArchiveView({client,request=fetch,owner,authorize,isCurrent,query,signal,clock=Date.now,maxPages=12}){
+ const q=routeArchiveView(query),current=()=>isCurrent()&&!signal.aborted;
+ if(!Number.isInteger(maxPages)||maxPages<1||maxPages>100||!current()||!await authorize())throw Error('Access denied');
+ const response=await request('https://biquote.io/api/'+q.symbol+'/ohlc?'+new URLSearchParams({interval:q.interval,limit:'1000'}),{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+ if(!response.ok||!current())throw Error('Provider history unavailable');
+ const body=await response.json();
+ if(body?.symbol!==q.symbol||body.interval!==q.interval||!Array.isArray(body.bars)||body.bars.length>1001)throw Error('Invalid provider window');
+ const candidates=[],seen=new Map();for(const b of body.bars){
+  if(b?.isOpen!==false||b.partial===true)continue;
+  const t=Date.parse(b.openTime),source=b.source??'not-reported';if(t+widths[q.base]>clock())continue;
+  const a=validateArchiveQuery({symbol:q.symbol,interval:q.interval,before:t,limit:1000,open:b.open,high:b.high,low:b.low,close:b.close,source},clock());
+  if(seen.has(t)&&JSON.stringify(seen.get(t))!==JSON.stringify(a))throw Error('Conflicting provider history');
+  if(!seen.has(t)){seen.set(t,a);candidates.push(a);}
+ }
+ candidates.sort((a,b)=>b.before-a.before);if(!candidates.length)throw Error('No closed provider anchor');
+ const archive=createOwnerArchiveBridge({client,clock,ttl:0});let id=0,anchor=null,page=null,pages=0,rows=[];
+ const read=async a=>{if(!current())throw Error('Cancelled');let reply;await archive.load({owner,requestId:++id,query:a,isCurrent:current,reply:v=>{reply=v;}});if(!reply?.ok)throw Error('Protected archive unavailable');return reply.value;};
+ const abort=()=>archive.reset();signal.addEventListener('abort',abort,{once:true});
+ try{
+  for(const offset of [...new Set([0,1,5,20,50].map(i=>Math.min(i,candidates.length-1)))]){
+   const a=candidates[offset],result=await read(a);if(result.compatible){anchor=a;page=result;break;}
+  }
+  if(!anchor)throw Error('No exact compatible archived boundary; cannot merge or infer source');
+  // RPC establishes the anchor is an exact stored candle. Only archive rows and
+  // this verified archived anchor are displayed, not the unmatched live window.
+  rows=[{openTime:new Date(anchor.before).toISOString(),open:anchor.open,high:anchor.high,low:anchor.low,close:anchor.close,source:anchor.source}];
+  for(;;){pages++;rows=page.bars.concat(rows);if(page.bars.length<1000||pages>=maxPages)break;const b=page.bars[0];page=await read(validateArchiveQuery({symbol:q.symbol,interval:q.interval,before:Date.parse(b.openTime),limit:1000,open:b.open,high:b.high,low:b.low,close:b.close,source:anchor.source},clock()));if(!page.compatible)throw Error('Archive boundary changed');}
+  if(!current()||!await authorize())throw Error('Access denied');
+  const data=new Float64Array(rows.length*5);for(let i=0;i<rows.length;i++){const b=rows[i];data.set([Date.parse(b.openTime)/1000,b.open,b.high,b.low,b.close],i*5);}
+  return {metadata:{...q,provider:'biquote',upstream:anchor.source,priceBasis:'provider-ohlc',timezone:'UTC',count:rows.length,pageLimitReached:pages>=maxPages&&page.bars.length===1000},data};
+ }finally{signal.removeEventListener('abort',abort);archive.reset();}
+}
+export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null}){
+ const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=8-archive-views&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
+  if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-archive-view-request'){
+   const {id,query}=event.data;if(!Number.isSafeInteger(id)||id<=lastArchiveId)return;lastArchiveId=id;archiveRequest?.abort();const active=new AbortController();archiveRequest=active;const alive=()=>current()&&archiveRequest===active&&win.navigator.onLine!==false&&!active.signal.aborted;
+   try{const {metadata,data}=await requestArchiveView({client,request,owner,authorize,isCurrent:alive,query,signal:AbortSignal.any([controller.signal,active.signal])});if(alive())frame.contentWindow.postMessage({type:'psp-archive-view-result',nonce,id,ok:true,metadata,data},'*',[data.buffer]);}catch(e){if(alive())frame.contentWindow.postMessage({type:'psp-archive-view-result',nonce,id,ok:false,error:String(e.message).slice(0,140)},'*');}finally{if(archiveRequest===active)archiveRequest=null;}return;
+  }
   if(!current()||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==nonce||event.data.type!=='psp-gold-history-request'||!Number.isSafeInteger(event.data.id)||event.data.id<1||busy)return;
   const id=event.data.id;busy=true;let result;
   try{result={ok:true,page:await requestGoldHistory({client,request,owner,isCurrent:current,query:event.data.query,signal:controller.signal})};}
@@ -31,9 +77,9 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc}){
   finally{busy=false;}
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
- let ready=false;frame.addEventListener('load',()=>{ready=true;});
+ let ready=false;frame.addEventListener('load',()=>{ready=true;if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
  const authorize=async()=>{if(!current()||win.navigator.onLine===false)return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current()&&win.navigator.onLine!==false;};
  const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
- const offline=()=>panel.lock();win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
- return ()=>{closed=true;controller.abort();panel.dispose();win.removeEventListener('offline',offline);win.removeEventListener('message',receive);frame.remove();};
+ const offline=()=>{archiveRequest?.abort();panel.lock();if(current())frame.contentWindow.postMessage({type:'psp-archive-view-clear',nonce},'*');};win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
+ return ()=>{closed=true;archiveRequest?.abort();controller.abort();panel.dispose();win.removeEventListener('offline',offline);win.removeEventListener('message',receive);frame.remove();};
 }
