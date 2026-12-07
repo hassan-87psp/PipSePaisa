@@ -31,8 +31,8 @@ async function readLocalFile(file,signal){
 const EXT_MAX=600000,EXT_FILES=8,EXT_TOTAL_TEXT=160*1024*1024,STRIDE=5;
 const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
 function compactRow(data,i){const j=i*STRIDE;return {time:data[j],open:data[j+1],high:data[j+2],low:data[j+3],close:data[j+4]};}
-async function parseCompactFiles(inputs,resolution,cap,{signal,read=readLocalFile,progress=()=>{}}={}){
- const width=widths[resolution];if(!width||![250000,500000,600000].includes(cap)||!Array.isArray(inputs)||!inputs.length||inputs.length>EXT_FILES)throw Error('Select one to eight files of the same timeframe.');
+async function parseCompactFiles(inputs,resolution,cap,{signal,read=readLocalFile,progress=()=>{},maxFiles=EXT_FILES}={}){
+ const width=widths[resolution];if(!width||![250000,500000,600000].includes(cap)||!Array.isArray(inputs)||!inputs.length||!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>24||inputs.length>maxFiles)throw Error('Too many files for the selected historical range.');
  const packed=new Float64Array(EXT_MAX*STRIDE),seen=new Map();let unique=0,total=0,textBytes=0;
  function guard(){if(signal?.aborted)throw Error('Cancelled');}
  for(let index=0;index<inputs.length;index++){
@@ -43,6 +43,7 @@ async function parseCompactFiles(inputs,resolution,cap,{signal,read=readLocalFil
    if(++total>EXT_MAX)throw Error('Extensive history input exceeds 600,000 rows.');
    const raw=rows[j],[time,open,high,low,close]=Array.isArray(raw)?raw:[raw?.ts,raw?.o,raw?.h,raw?.l,raw?.c];
    if(!Number.isSafeInteger(time)||time<Date.UTC(2003,0,1)/1000||time>Math.floor(Date.now()/1000)||time%width||![open,high,low,close].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<1000000)||high<Math.max(open,low,close)||low>Math.min(open,high,close))throw Error('Invalid UTC timestamp, timeframe or bid OHLC.');
+   if(Number.isInteger(inputs[index]?.year)&&new Date(time*1000).getUTCFullYear()!==inputs[index].year)throw Error('Provider candle outside selected year.');
    const prior=seen.get(time);if(prior!==undefined){const p=prior*STRIDE;if(packed[p+1]!==open||packed[p+2]!==high||packed[p+3]!==low||packed[p+4]!==close)throw Error('Conflicting duplicate candle.');}
    else{const p=unique*STRIDE;packed[p]=time;packed[p+1]=open;packed[p+2]=high;packed[p+3]=low;packed[p+4]=close;seen.set(time,unique++);}
    rows[j]=null;
@@ -105,7 +106,32 @@ function derivePrivateUTC(data,base,target,{asOf=Math.floor(Date.now()/1000)}={}
  const result=out.slice(0,index*STRIDE),times=new Float64Array(index);for(let i=0;i<index;i++)times[i]=result[i*STRIDE];
  return {data:result,times,count:index,states:states.slice(0,index),sourceCounts:counts.slice(0,index),completeSlots:states.slice(0,index).reduce((a,b)=>a+b,0)};
 }
-Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow,lowerBound,utcPeriodTarget,observedDateIndex,rangeIndexes,canView,derivePrivateUTC}),configurable:false,writable:false});
+// Public closed-year downloads only. Private, browser-local session use; no proxy,
+// credentials, permanent cache, commercial redistribution, or access-control bypass.
+// Catalogue: https://evtradelabs.com/data (verified 2026-12-07).
+const evCoverage=Object.freeze({XAUUSD:2003,XAGUSD:2003,EURUSD:2003,GBPUSD:2003,USDJPY:2015,EURGBP:2015,GBPJPY:2015,AUDUSD:2015,USDCHF:2015,DJ:2012,NQ:2012,SP500:2015,BTCUSD:2017,ETHUSD:2017,BRENT:2013,WTI:2013,DAX:2012,FTSE:2012,NIKKEI:2012});
+const evPublicRes=Object.freeze({'5':'M5','15':'M15','60':'H1','240':'H4','D':'D1'});
+const evClosedYear=2025;
+function evDownloadSpec(symbol,resolution,first,last){
+ if(!Object.hasOwn(evCoverage,symbol)||!Object.hasOwn(evPublicRes,resolution)||!Number.isInteger(first)||!Number.isInteger(last)||first<evCoverage[symbol]||last>Math.min(evClosedYear,new Date().getUTCFullYear()-1)||first>last)throw Error('Select a published, closed-year free history range.');
+ const maxFiles=['5','15'].includes(resolution)?8:24;
+ if(last-first+1>maxFiles)throw Error('Choose at most '+maxFiles+' years for this base resolution.');
+ return {maxFiles,inputs:Array.from({length:last-first+1},(_,i)=>({symbol,resolution,year:first+i,url:'https://evtradelabs.com/api/simulator/data/'+symbol+'/'+evPublicRes[resolution]+'/'+(first+i)+'.json.gz'}))};
+}
+async function readEVPublicYear(spec,signal,{request=fetch}={}){
+ const expected=evDownloadSpec(spec.symbol,spec.resolution,spec.year,spec.year).inputs[0];
+ if(expected.url!==spec.url)throw Error('Unexpected provider file URL.');
+ const deadline=AbortSignal.timeout(35000),combined=signal?AbortSignal.any([signal,deadline]):deadline;
+ const response=await request(expected.url,{method:'GET',mode:'cors',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:combined});
+ if(!response.ok||!response.body)throw Error('Provider file unavailable ('+response.status+').');
+ const length=Number(response.headers.get('content-length'));if(Number.isFinite(length)&&length>MAX_FILE_BYTES)throw Error('Provider file exceeds download size limit.');
+ const reader=response.body.getReader(),parts=[];let size=0;
+ try{for(;;){const {done,value}=await reader.read();if(combined.aborted)throw Error('Cancelled');if(done)break;size+=value.byteLength;if(size>MAX_FILE_BYTES)throw Error('Provider file exceeds download size limit.');parts.push(value);}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ if(size<2)throw Error('Empty provider file.');
+ const blob=new Blob(parts),header=new Uint8Array(await blob.slice(0,2).arrayBuffer()),gzip=header[0]===31&&header[1]===139;
+ return readLocalFile(new File([blob],expected.symbol+'-'+expected.year+(gzip?'.json.gz':'.json')),combined);
+}
+Object.defineProperty(globalThis,'PSPLocalGoldHistory',{value:Object.freeze({parseEVGoldFiles,parseCompactFiles,compactRow,lowerBound,utcPeriodTarget,observedDateIndex,rangeIndexes,canView,derivePrivateUTC,evDownloadSpec,readEVPublicYear}),configurable:false,writable:false});
 const toggle=document.getElementById('local-import-toggle');if(!toggle||!globalThis.LightweightCharts)return;
 const box=document.getElementById('local-history'),files=document.getElementById('local-files'),tf=document.getElementById('local-timeframe'),load=document.getElementById('local-load'),status=document.getElementById('local-status'),confirm=document.getElementById('local-confirm'),remote=document.getElementById('chart');
 let chart=null,series=null,generation=0,timestamps=null,loadedRows=null,controller=null,compact=null,windowStart=0,windowCount=0,windowFrame=0,applyingWindow=false;
@@ -192,7 +218,7 @@ rangeGo.onclick=()=>{if(!timestamps?.length||!chart)return;try{
  }catch(e){navStatus.textContent=e.message;}
 };
 oldest.onclick=()=>jumpTo(0);latest.onclick=()=>jumpTo((timestamps?.length??1)-1);setNavigationEnabled(false);
-toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;archiveButton.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;resetViews();resetArchiveControls();clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
+toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;archiveButton.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;evConsent.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;resetViews();resetArchiveControls();clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
 load.onclick=async()=>{
  if(!confirm.checked){status.textContent='Confirm the files are permitted XAUUSD data of the selected timeframe.';return;}
  archivePending=null;clearTimeout(archiveTimer);const n=++generation,selected=[...files.files],resolution=tf.value,cap=Number(mode.value),extensive=cap!==CAP;
@@ -214,6 +240,43 @@ load.onclick=async()=>{
   archiveMeta=null;lastArchiveQuery=null;resetArchiveControls();archiveButton.hidden=true;if(provenance)provenance.textContent=evNote;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
  }catch(e){if(n===generation)status.textContent='Import rejected: '+String(e.message).slice(0,140);}
  finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;view.disabled=!baseData;}}
+};
+// Direct source access stays inside this owner-mounted, opaque sandbox. If the
+// provider disallows CORS, show its official download route; never proxy it.
+const evControls=document.createElement('div');evControls.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 10px;border-top:1px solid currentColor';
+const evTitle=document.createElement('strong');evTitle.textContent='Free private history';evControls.append(evTitle);
+const evSymbol=document.createElement('select');evSymbol.id='ev-public-symbol';evSymbol.setAttribute('aria-label','Free history instrument');
+for(const symbol of Object.keys(evCoverage)){const o=document.createElement('option');o.value=o.textContent=symbol;evSymbol.append(o);}evControls.append(evSymbol);
+const evTF=document.createElement('select');evTF.id='ev-public-timeframe';evTF.setAttribute('aria-label','Free history base timeframe');
+for(const [v,label] of Object.entries(evPublicRes)){const o=document.createElement('option');o.value=v;o.textContent=label;evTF.append(o);}evTF.value='240';evControls.append(evTF);
+const evFirst=document.createElement('input'),evLast=document.createElement('input');
+for(const [e,id,label] of [[evFirst,'ev-public-first','From year'],[evLast,'ev-public-last','To year']]){e.type='number';e.id=id;e.setAttribute('aria-label',label);e.style.width='80px';e.step='1';const l=document.createElement('label');l.textContent=label+' ';l.append(e);evControls.append(l);}
+function resetEVYears(){const start=evCoverage[evSymbol.value];for(const e of [evFirst,evLast]){e.min=String(start);e.max=String(evClosedYear);}evLast.value=String(evClosedYear);evFirst.value=String(['5','15'].includes(evTF.value)?Math.max(start,evClosedYear-7):start);}
+evSymbol.onchange=evTF.onchange=resetEVYears;resetEVYears();
+const evConsent=document.createElement('input');evConsent.type='checkbox';evConsent.id='ev-public-consent';const evConsentLabel=document.createElement('label');evConsentLabel.append(evConsent,document.createTextNode(' Permitted private use'));evControls.append(evConsentLabel);
+const evLoad=document.createElement('button');evLoad.type='button';evLoad.id='ev-public-load';evLoad.textContent='Load free history';evControls.append(evLoad);
+const evCancel=document.createElement('button');evCancel.type='button';evCancel.textContent='Cancel';evCancel.disabled=true;evControls.append(evCancel);
+const evInfo=document.createElement('span');evInfo.textContent='EV Trading Labs / Dukascopy · historical bid · session only · M1/current year require provider account.';evControls.append(evInfo);
+status.before(evControls);
+evCancel.onclick=()=>controller?.abort();
+evLoad.onclick=async()=>{
+ if(!evConsent.checked){status.textContent='Confirm permitted private use before downloading.';return;}
+ let spec;const symbol=evSymbol.value,resolution=evTF.value;
+ try{spec=evDownloadSpec(symbol,resolution,Number(evFirst.value),Number(evLast.value));}catch(e){status.textContent=e.message;return;}
+ const n=++generation;controller?.abort();const active=new AbortController();controller=active;resetViews();resetArchiveControls();clearWindow();clearReadout();loadedRows=null;timestamps=null;series.setData([]);setNavigationEnabled(false);
+ evLoad.disabled=true;evCancel.disabled=false;load.disabled=true;mode.disabled=true;if(title)title.textContent=symbol+' · EV private history';
+ if(provenance){delete provenance.dataset.saved;delete provenance.dataset.archive;provenance.textContent='Source: EV Trading Labs / Dukascopy · requested private historical bid data · no upload or live merge.';}
+ status.textContent='Downloading free '+symbol+' '+evPublicRes[resolution]+' history…';
+ try{
+  const result=await parseCompactFiles(spec.inputs,resolution,600000,{signal:active.signal,maxFiles:spec.maxFiles,read:async(input,signal)=>{if(n!==generation)throw Error('Cancelled');status.textContent='Downloading '+symbol+' '+evPublicRes[resolution]+' '+input.year+'…';return readEVPublicYear(input,signal);},progress:p=>{if(n===generation)status.textContent='Validating '+symbol+' · '+p.rows.toLocaleString()+' candles…';}});
+  if(n!==generation||active.signal.aborted)return;
+  displayPrecision=3;for(let i=0;i<result.data.length;i+=5)for(let j=1;j<=4;j++){const [mantissa,exponent]=String(result.data[i+j]).toLowerCase().split('e');displayPrecision=Math.min(8,Math.max(displayPrecision,(mantissa.split('.')[1]?.length??0)-Number(exponent??0)));}
+  series.applyOptions({priceFormat:{type:'price',precision:displayPrecision,minMove:10**(-displayPrecision)}});
+  compact=result.data;timestamps=result.times;setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
+  status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique '+symbol+' '+evPublicRes[resolution]+' candles · UTC · bid · private, historical only';
+  configureViews(resolution,result.data);setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
+ }catch(e){if(n===generation)status.textContent=active.signal.aborted?'Download cancelled.':'Free history unavailable: '+String(e.message).slice(0,100)+'. Use the official EV Trading Labs download page and permitted local files if browser access is restricted.';}
+ finally{if(controller===active)controller=null;evLoad.disabled=false;evCancel.disabled=true;if(n===generation){load.disabled=mode.disabled=false;view.disabled=!baseData;}}
 };
 window.addEventListener('message',event=>{
  const nonce=location.hash.slice(1),m=event.data;
