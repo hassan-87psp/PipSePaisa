@@ -10,15 +10,16 @@ try{
    const p=new URL(route.request().url()).pathname;
    if(p==='/advancedcharts/'||p==='/advancedcharts/index.html')return route.fulfill({contentType:'text/html',body:(await readFile(root+'/advancedcharts/index.html','utf8')).replace(/<script defer src="https:\/\/cdn\.jsdelivr\.net[^"]+"><\/script>/,'<script src="/fixture-auth.js"></script>')});
    if(p==='/fixture-auth.js')return route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient(){return {rpc(name,args){window.fixtureArchiveCalls=(window.fixtureArchiveCalls||0)+1;if(name==="psp_private_chart_access_v1")return Promise.resolve({data:true});if(name!=="psp_market_archive_older_v1")return Promise.resolve({error:true});return Promise.resolve({data:{compatible:true,provider:"biquote",symbol:args.p_symbol,interval:args.p_interval,continuityGuaranteed:false,bars:[{openTime:new Date(args.p_before-60000).toISOString(),open:99,high:102,low:98,close:100,tickVolume:5,source:args.p_source,isOpen:false}]}})},auth:{getSession:async()=>({data:{session:'+ (mode==='guest'?'null':JSON.stringify({access_token:'fixture.'+mode+'.token',user:{id:mode}}))+'}}),onAuthStateChange(fn){window.fixtureAuth=fn;return {data:{subscription:{unsubscribe(){}}}}},getUser:async()=>({data:{user:{id:'+JSON.stringify(mode)+'}}})}}}};'});
-   if(p.startsWith('/advancedcharts/'))return route.fulfill({contentType:p.endsWith('.css')?'text/css':'application/javascript',body:await readFile(root+p,'utf8')});
+   if(p.startsWith('/advancedcharts/'))return route.fulfill({contentType:p.endsWith('.html')?'text/html':p.endsWith('.css')?'text/css':'application/javascript',body:await readFile(root+p,'utf8')});
    return route.abort();
   });
-  let requests=0;
+  let requests=0,goldRequests=0;
   await page.route(api,async route=>{
    const req=route.request();if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, content-type'}});
-   requests++;const header=req.headers().authorization,body=req.postDataJSON();
+   const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else requests++;
    assert.equal(header,'Bearer fixture.'+mode+'.token');
    if(mode!=='owner')return route.fulfill({status:403,headers:{'access-control-allow-origin':origin},json:{error:'Access denied'}});
+   if(body.mode==='gold-history')return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:'XAUUSD',provider:'histdata',priceBasis:'bid',resolution:body.query.resolution,live:false,mode:'historical-only',bars:[],nextBefore:null}});
    const html='<!doctype html><meta name="psp-drawing-nonce" content="'+body.nonce+'"><p id="fixture-chart">Authorized protected chart</p>';
    return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:body.mode==='check'?{allowed:true}:{html}});
   });
@@ -42,6 +43,11 @@ try{
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
+   const native=await iframe.elementHandle();await page.locator('#gold-history-toggle').click();assert.equal(await page.locator('#private-chart-host').isVisible(),false);const historical=page.locator('iframe[title="Private Gold historical chart"]');await historical.waitFor();assert.equal(await historical.getAttribute('sandbox'),'allow-scripts');
+   const history=page.frameLocator('iframe[title="Private Gold historical chart"]');await history.locator('#status').filter({hasText:'No approved candles available'}).waitFor({timeout:45000});
+   await page.locator('#saved-history-panel > button').click();await page.locator('#saved-history-state').filter({hasText:'Choose a dataset'}).waitFor();await page.locator('#saved-history-panel > button').click();
+   await history.locator('#history-theme').click();assert.equal(await history.locator('body').getAttribute('data-theme'),'dark');await history.locator('#local-import-toggle').click();assert.match(await history.locator('#local-source-note').innerText(),/EV Trading Labs/);await history.locator('#history-theme').click();assert.equal(await history.locator('body').getAttribute('data-theme'),'light');
+   await page.locator('#gold-history-toggle').click();assert.equal(await historical.count(),0);assert.equal(await native.evaluate(e=>e.isConnected),true);assert.equal(await page.locator('#private-chart-host').isVisible(),true);assert.equal(goldRequests,1);
    const grid=page.getByLabel('Chart layout',{exact:true});
    await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
    assert.equal(await page.locator('#private-chart-host iframe').count(),2);
