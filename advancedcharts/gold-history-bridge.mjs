@@ -1,4 +1,4 @@
-import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=1';
+import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=2-details';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const widths=Object.freeze({'1':60000,'5':300000,'15':900000,'30':1800000,'60':3600000,'240':14400000,D:86400000});
