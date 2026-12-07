@@ -26,7 +26,7 @@ export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=
   let q;try{q=validateArchiveQuery(query,clock());}catch{return;}
   if(scope!==owner){reset();scope=owner;}
   if(requestId<=lastRequestId)return;lastRequestId=requestId;
-  const g=++generation;active?.controller.abort();const controller=new AbortController();active={controller,g};
+  const g=++generation;active?.controller.abort();const controller=new AbortController();active={controller,g,requestId};
   const current=()=>g===generation&&!controller.signal.aborted&&scope===owner&&isCurrent();
   const key=JSON.stringify(q);
   let result;
@@ -49,5 +49,6 @@ export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=
   }catch{if(current())reply({ok:false});}
   finally{if(active?.g===g)active=null;}
  }
- return Object.freeze({load,reset});
+ function cancel(owner,requestId){if(scope!==owner||!Number.isSafeInteger(requestId)||active?.requestId!==requestId)return false;generation++;active.controller.abort();active=null;return true;}
+ return Object.freeze({load,reset,cancel});
 }

@@ -1,4 +1,4 @@
-import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=1';
+import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=2-cancel';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
 import {mountGoldHistory} from './gold-history-bridge.mjs?v=4-local';
@@ -24,6 +24,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  }
  function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
+  if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
   if(event.data.type==='psp-biquote-archive-request'){void olderArchive(event);return;}
   if(!historyDispose&&event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
   if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
