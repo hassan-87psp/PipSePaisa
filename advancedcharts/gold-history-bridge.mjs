@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=8-archive-views&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=9-free-source&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-archive-view-request'){
