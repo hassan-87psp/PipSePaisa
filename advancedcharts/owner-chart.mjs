@@ -1,5 +1,5 @@
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=32-studies';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
 import {mountGoldHistory} from './gold-history-bridge.mjs?v=3-prefetch';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
