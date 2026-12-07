@@ -617,7 +617,7 @@ select option{background:#0f1729;color:#e8eaf0}
       <div class="menu-item" data-page="settings" onclick="showPage('settings', this)"><span class="menu-icon">⚙️</span>Settings</div>
       <div class="menu-item" data-page="sitetabs" onclick="showPage('sitetabs', this)"><span class="menu-icon">🧩</span>Site Tabs</div>
       <div class="menu-item" data-page="mentoraccess" onclick="showPage('mentoraccess', this)"><span class="menu-icon">🔐</span>PSP Mentor Access</div>
-      <div class="menu-item" data-page="logs" onclick="showPage('logs', this)"><span class="menu-icon">📋</span>Activity Logs</div>
+      <button type="button" class="menu-item" id="psp-history-nav" data-page="historycoverage" hidden style="width:100%;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer"><span class="menu-icon">◷</span>Historical Coverage</button>\n      <div class="menu-item" data-page="logs" onclick="showPage('logs', this)"><span class="menu-icon">📋</span>Activity Logs</div>
       <div class="menu-item" data-page="profile" onclick="showPage('profile', this)"><span class="menu-icon">👤</span>Admin Profile</div>
     </nav>
     
@@ -654,7 +654,7 @@ select option{background:#0f1729;color:#e8eaf0}
     <div class="content" id="content">
       
       <!-- ========== DASHBOARD ========== -->
-      <div class="page active" id="page-dashboard" aria-label="Admin Command Center"></div>
+      <style>#psp-history-nav[hidden]{display:none!important}#page-historycoverage td{padding:9px;border-bottom:1px solid var(--border);white-space:nowrap}#page-historycoverage th{text-align:left;padding:9px;white-space:nowrap}#page-historycoverage [data-extra]{margin-top:16px;line-height:1.7}</style>\n      <div class="page" id="page-historycoverage"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px"><h2>Historical archive</h2><button type="button" class="btn" data-refresh disabled>Refresh</button></div><p data-status role="status" style="margin-bottom:16px">Owner authorization required.</p><div class="stats-grid" data-metrics></div><div style="overflow:auto;margin-top:20px"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Symbol</th><th>Interval</th><th>Count</th><th>Earliest UTC</th><th>Latest UTC</th><th>Collector result</th><th>Status</th><th>Provider</th><th>Upstream</th><th>Price basis</th><th>Rights</th><th>Gaps</th></tr></thead><tbody></tbody></table></div><div data-extra></div><p style="margin-top:18px;color:var(--text-muted)">Read-only monitoring. Import and recovery actions remain disabled until their server-side authorization and activation are verified.</p></div>\n      <div class="page active" id="page-dashboard" aria-label="Admin Command Center"></div>
       
       <!-- ========== USERS ========== -->
       <div class="page" id="page-users">
@@ -2034,5 +2034,5 @@ window.addEventListener('load',function(){
 <script defer src="/psp-youtube-links-v1.js?v=20261030-v1"></script>
 
 <script defer src="/admin-eai-inline-correction-v512.js?v=20261031-v525-reject-presets"></script>
-</body>
+<script defer src="/admin-history-coverage-v1.js?v=1"></script>\n</body>
 </html>
