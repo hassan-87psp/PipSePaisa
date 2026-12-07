@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {gzipSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
 import {chromium} from 'playwright';
 const ctx={document:{getElementById:()=>null},fetch,AbortSignal,Blob,File,TextDecoder,DecompressionStream,setTimeout};
@@ -18,18 +19,23 @@ if(mode==='source'){
  assert.equal(new Date(parsed.times[0]*1000).getUTCFullYear(),2003);
  assert.equal(new Date(parsed.times.at(-1)*1000).getUTCFullYear(),2025);
  console.log('GOLD_H4_GENUINE_COVERAGE',JSON.stringify({count:parsed.count,first:new Date(parsed.times[0]*1000).toISOString(),last:new Date(parsed.times.at(-1)*1000).toISOString(),duplicates:parsed.duplicates,permanentImports:0}));
- for(const symbol of ['EURUSD','GBPUSD','XAGUSD','BTCUSD','ETHUSD','DJ']){
+ for(const symbol of ['EURUSD','GBPUSD','XAGUSD','BTCUSD','ETHUSD','DJ','USDJPY','EURGBP','GBPJPY','AUDUSD','USDCHF','NQ','SP500','BRENT','WTI','DAX','FTSE','NIKKEI']){
   const spec=evDownloadSpec(symbol,'D',2025,2025);
   const p=await parseCompactFiles(spec.inputs,'D',600000,{read:readEVPublicYear,maxFiles:spec.maxFiles});assert.ok(p.count>100);
   console.log('GENUINE_FREE_DAILY_SAMPLE',symbol,p.count,new Date(p.times[0]*1000).toISOString(),new Date(p.times.at(-1)*1000).toISOString());
  }
 }else{
+ const spec=evDownloadSpec('XAUUSD','240',2003,2025);
+ const gold=[];let goldCount=0;
+ for(const input of spec.inputs){const raw=await readEVPublicYear(input);goldCount+=JSON.parse(raw).length;gold.push({name:'XAUUSD-H4-'+input.year+'.json.gz',mimeType:'application/gzip',buffer:gzipSync(raw)});}
+ const eurSpec=evDownloadSpec('EURUSD','D',2025,2025).inputs[0];
+ const eurRaw=await readEVPublicYear(eurSpec),eurCount=JSON.parse(eurRaw).length,eur={name:'EURUSD-D1-2025.json.gz',mimeType:'application/gzip',buffer:gzipSync(eurRaw)};
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   const fixture='https://www.pipsepaisa.com/__free_history_candidate__';
-  const requests=[],writes=[];
-  page.on('request',r=>{if(r.url().startsWith('https://evtradelabs.com/'))requests.push(r.url());if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url());});
+  const writes=[];
+  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url());});
   await page.route(fixture,r=>r.fulfill({contentType:'text/html',body:'<!doctype html><iframe sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=9-free-source#fixture-nonce" style="width:1380px;height:800px;border:0"></iframe>'}));
   await page.route('https://www.pipsepaisa.com/advancedcharts/**',r=>{
    const name=new URL(r.request().url()).pathname.split('/').at(-1);
@@ -39,29 +45,35 @@ if(mode==='source'){
   await page.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
   const frame=page.frameLocator('iframe');
   await frame.locator('#local-import-toggle').click({timeout:30000});
-  await frame.locator('#ev-public-consent').check();
-  await frame.locator('#ev-public-first').fill('2025');
-  await frame.locator('#ev-public-last').fill('2025');
-  await frame.locator('#ev-public-load').click();
+  await frame.locator('#local-source-symbol').selectOption('XAUUSD');
+  await frame.locator('#local-timeframe').selectOption('240');
+  await frame.locator('#local-history-capacity').selectOption('600000');
+  await frame.locator('#local-files').setInputFiles(gold);
+  await frame.locator('#local-confirm').check();
+  await frame.locator('#local-load').click();
   const status=frame.locator('#local-status');
-  await status.filter({hasText:/unique XAUUSD H4 candles|Free history unavailable/}).waitFor({timeout:65000});
-  const result=await status.innerText();console.log('REAL_CROSS_ORIGIN_FREE_HISTORY',result);
-  assert.match(result,/unique XAUUSD H4 candles/,'Provider must allow direct browser access; no proxy fallback');
-  assert.ok(Number(await status.getAttribute('data-accessible-count'))>1000);
+  await status.filter({hasText:/unique candles/}).waitFor({timeout:65000});
+  assert.equal(Number(await status.getAttribute('data-accessible-count')),goldCount);
+  assert.match(await frame.locator('#local-date-status').innerText(),/2003-05-05/);
+  assert.match(await frame.locator('#local-date-status').innerText(),/2025-12-31/);
   await frame.locator('#local-view-timeframe').selectOption('480');
   await status.filter({hasText:/observed UTC-derived H8 candles/}).waitFor();
+  await frame.locator('#local-view-timeframe').selectOption('M');
+  await status.filter({hasText:/observed UTC-derived MN1 candles/}).waitFor();
   assert.ok(await frame.locator('#local-chart canvas').first().isVisible());
-  await frame.locator('#ev-public-symbol').selectOption('EURUSD');
-  await frame.locator('#ev-public-timeframe').selectOption('D');
-  await frame.locator('#ev-public-first').fill('2025');
-  await frame.locator('#ev-public-last').fill('2025');
-  await frame.locator('#ev-public-load').click();
-  await status.filter({hasText:/unique EURUSD D1 candles|Free history unavailable/}).waitFor({timeout:65000});
-  assert.match(await status.innerText(),/unique EURUSD D1 candles/);
-  assert.ok(Number(await status.getAttribute('data-accessible-count'))>100);
-  assert.ok(requests.some(u=>u.endsWith('/XAUUSD/H4/2025.json.gz')));
-  assert.ok(requests.some(u=>u.endsWith('/EURUSD/D1/2025.json.gz')));
+  await frame.locator('#local-source-symbol').selectOption('EURUSD');
+  await frame.locator('#local-timeframe').selectOption('D');
+  await frame.locator('#local-files').setInputFiles(gold.slice(0,1));
+  await frame.locator('#local-confirm').check();
+  await frame.locator('#local-load').click();
+  await status.filter({hasText:/Filename must identify/}).waitFor();
+  await frame.locator('#local-files').setInputFiles([eur]);
+  await frame.locator('#local-confirm').check();
+  await frame.locator('#local-load').click();
+  await status.filter({hasText:/unique candles.*UTC.*private/}).waitFor({timeout:65000});
+  assert.match(await frame.locator('header strong').innerText(),/EURUSD/);
+  assert.equal(Number(await status.getAttribute('data-accessible-count')),eurCount);
   assert.deepEqual(writes,[]);
-  console.log('DIRECT_FREE_HISTORY_BROWSER_PASS',JSON.stringify({goldH4:true,derivedH8:true,eurusdD1:true,uploads:0,ownerSession:false}));
+  console.log('REAL_FREE_FILE_HISTORY_BROWSER_PASS',JSON.stringify({goldH4:goldCount,goldEarliest:'2003-05-05',derivedH8:true,derivedMN1:true,eurusdD1:eurCount,wrongSymbolRejected:true,uploads:0,ownerSession:false}));
  }finally{await browser.close();}
 }
