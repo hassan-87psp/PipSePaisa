@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright';
 const html=await fs.readFile('admin-panel.html','utf8');
-assert.ok(html.includes('/admin-history-coverage-v1.js?v=1')&&html.includes('id="psp-history-nav"')&&html.includes('id="page-historycoverage"'));
+assert.ok(html.includes('/admin-history-coverage-v1.js?v=2')&&html.includes('id="psp-history-nav"')&&html.includes('id="page-historycoverage"'));
 const browser=await chromium.launch({headless:true});
 try{
 const p=await browser.newPage();
@@ -18,6 +18,10 @@ await p.waitForFunction(()=>document.querySelector('[data-metrics]').textContent
 assert.ok((await p.locator('tbody').textContent()).includes('678'));
 assert.equal(await p.locator('tbody img').count(),0);
 assert.ok((await p.locator('[data-extra]').textContent()).includes('not-activated'));
+await p.evaluate(()=>{window.snapshot.imports={state:'registry-present',staging:3,committed:7,cancelled:2};window.snapshot.recovery={state:'registry-present',pending:4,recovered:5,terminal:1};});
+await p.locator('[data-refresh]').click();
+await p.waitForFunction(()=>document.querySelector('[data-extra]').textContent.includes('Staging 3 · Committed 7 · Cancelled 2'));
+assert.ok((await p.locator('[data-extra]').textContent()).includes('Pending 4 · Recovered 5 · Terminal 1'));
 await p.evaluate(()=>{window.unavailable=true;});await p.locator('[data-refresh]').click();
 await p.waitForFunction(()=>document.querySelector('[data-status]').textContent.includes('No counts assumed'));
 assert.equal(await p.locator('tbody tr').count(),0);
