@@ -112,10 +112,10 @@ let chart=null,series=null,generation=0,timestamps=null,loadedRows=null,controll
 const provenance=document.getElementById('local-source-note');
 const evNote='Source: EV Trading Labs / Dukascopy · imported on this device only · no upload · no live-feed merging. Use files you have rights to use.';
 const mode=document.createElement('select');mode.id='local-history-capacity';mode.setAttribute('aria-label','Historical capacity');for(const [v,label] of [['100000','Standard · 100K'],['250000','Extensive · 250K'],['500000','Extensive · 500K'],['600000','Extensive · 600K']]){const option=document.createElement('option');option.value=v;option.textContent=label;mode.append(option);}const modeLabel=document.createElement('label');modeLabel.textContent='Capacity ';modeLabel.append(mode);load.before(modeLabel);
-let baseData=null,baseResolution=null,baseStatus='',baseStandardRows=null,derivedState=null,archiveMeta=null,archiveSequence=0,archivePending=null;
+let baseData=null,baseResolution=null,baseStatus='',baseStandardRows=null,derivedState=null,archiveMeta=null,archiveSequence=0,archivePending=null,lastArchiveQuery=null,displayPrecision=3;
 const view=document.createElement('select');view.id='local-view-timeframe';view.setAttribute('aria-label','Historical view timeframe');view.disabled=true;const viewLabel=document.createElement('label');viewLabel.textContent='View ';viewLabel.hidden=true;viewLabel.append(view);view.style.maxWidth='85px';toggle.before(viewLabel);
 const labels={'1':'M1','2':'M2','3':'M3','5':'M5','10':'M10','15':'M15','30':'M30','45':'M45','60':'H1','120':'H2','180':'H3','240':'H4','360':'H6','480':'H8','720':'H12','D':'D1','W':'W1','M':'MN1'};
-function resetViews(){archiveMeta=null;archivePending=null;clearTimeout(archiveTimer);baseData=null;baseResolution=null;baseStatus='';baseStandardRows=null;derivedState=null;view.replaceChildren();view.disabled=true;viewLabel.hidden=true;delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
+function resetViews(){archiveMeta=null;archivePending=null;lastArchiveQuery=null;clearTimeout(archiveTimer);baseData=null;baseResolution=null;baseStatus='';baseStandardRows=null;derivedState=null;view.replaceChildren();view.disabled=true;viewLabel.hidden=true;delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
 function configureViews(res,data,standardRows=null){baseResolution=res;baseData=data;baseStandardRows=standardRows;baseStatus=status.textContent;derivedState=null;view.replaceChildren();for(const [key,label] of Object.entries(labels)){const o=document.createElement('option');o.value=key;o.textContent=label+(key===res?' · base':'');o.title=key===res?'Original source resolution':'UTC derived, source session not verified';o.disabled=!canView(res,key);view.append(o);}view.value=res;view.disabled=false;viewLabel.hidden=false;delete status.dataset.derived;delete status.dataset.uncertainBuckets;}
 view.onchange=()=>{if(archiveMeta){const target=view.value;if(target!==archiveMeta.resolution)openArchive({symbol:archiveMeta.symbol,resolution:target});return;}renderView();};
 function renderView(){if(!baseData||!chart||!canView(baseResolution,view.value))return;const target=view.value;const anchor=selectedAnchor();try{const r=target===baseResolution?null:derivePrivateUTC(baseData,baseResolution,target);clearWindow();clearReadout();derivedState=r;loadedRows=null;
@@ -134,16 +134,19 @@ let archiveTimer=null;
 const title=document.querySelector('header strong');
 function openArchive(q){
  if(!q||!Object.hasOwn(labels,q.resolution)||![...archiveSymbol.options].some(o=>o.value===q.symbol))return;
- if(box.hidden)toggle.click();generation++;controller?.abort();controller=null;clearTimeout(archiveTimer);
+ if(box.hidden)toggle.click();generation++;controller?.abort();controller=null;resetViews();clearWindow();clearReadout();loadedRows=null;timestamps=null;series.setData([]);setNavigationEnabled(false);
+ lastArchiveQuery={symbol:q.symbol,resolution:q.resolution};
+ if(title)title.textContent=q.symbol+' · Biquote archive';
+ if(provenance){delete provenance.dataset.saved;delete provenance.dataset.archive;provenance.textContent='Protected Biquote archive requested · previous historical series cleared';}
  const id=++archiveSequence;archivePending={id,symbol:q.symbol,resolution:q.resolution};
- archiveSymbol.value=q.symbol;archiveSymbol.hidden=false;archiveButton.hidden=true;load.disabled=true;mode.disabled=true;view.disabled=true;archiveSymbol.disabled=true;
+ archiveSymbol.value=q.symbol;archiveSymbol.hidden=false;archiveButton.hidden=true;archiveButton.textContent='Retry archive';load.disabled=true;mode.disabled=true;view.disabled=true;archiveSymbol.disabled=true;
  status.textContent='Loading protected '+q.symbol+' '+labels[q.resolution]+' archive…';
- archiveTimer=setTimeout(()=>{if(archivePending?.id!==id)return;archivePending=null;status.textContent='Archive request timed out. Reopen the historical source to retry.';load.disabled=mode.disabled=archiveSymbol.disabled=false;view.disabled=!baseData;},45000);
+ archiveTimer=setTimeout(()=>{if(archivePending?.id!==id)return;archivePending=null;status.textContent='Archive request timed out. Reopen the historical source to retry.';load.disabled=mode.disabled=archiveSymbol.disabled=false;archiveButton.hidden=false;view.disabled=!baseData;},45000);
  parent.postMessage({type:'psp-archive-view-request',nonce:location.hash.slice(1),id,query:{symbol:q.symbol,resolution:q.resolution}},'*');
 }
-archiveButton.onclick=()=>openArchive({symbol:'XAUUSD',resolution:document.getElementById('resolution').value||'5'});
-archiveSymbol.onchange=()=>{if(archiveMeta)openArchive({symbol:archiveSymbol.value,resolution:archiveMeta.resolution});};
-function resetArchiveControls(){archiveSymbol.hidden=true;archiveSymbol.disabled=false;archiveButton.hidden=false;if(title)title.textContent='XAUUSD · Historical bid';if(provenance)delete provenance.dataset.archive;}
+archiveButton.onclick=()=>openArchive(lastArchiveQuery??{symbol:'XAUUSD',resolution:document.getElementById('resolution').value||'5'});
+archiveSymbol.onchange=()=>{const q=archiveMeta??lastArchiveQuery;if(q)openArchive({symbol:archiveSymbol.value,resolution:q.resolution});};
+function resetArchiveControls(){archiveSymbol.hidden=true;archiveSymbol.disabled=false;archiveButton.hidden=false;archiveButton.textContent='Biquote archive';if(title)title.textContent='XAUUSD · Historical bid';if(provenance)delete provenance.dataset.archive;}
 const renderLimit=()=>globalThis.matchMedia('(max-width: 600px)').matches?6000:12000;
 function getRow(i){return compact?compactRow(compact,i):loadedRows[i];}
 function setWindow(start,globalRange,scheduledAt=null){if(!compact||!chart)return;const limit=renderLimit(),count=timestamps.length,next=Math.max(0,Math.min(Math.max(0,count-limit),Math.round(start)));if(windowCount&&next===windowStart){if(globalRange)chart.timeScale().setVisibleLogicalRange({from:globalRange.from-windowStart,to:globalRange.to-windowStart});return;}const started=performance.now();let prepared,updated;applyingWindow=true;try{windowStart=next;windowCount=Math.min(limit,count-next);const rows=Array.from({length:windowCount},(_,i)=>getRow(next+i));prepared=performance.now();series.setData(rows);updated=performance.now();status.dataset.windowStart=String(windowStart);status.dataset.windowCount=String(windowCount);status.dataset.accessibleCount=String(count);if(globalRange)chart.timeScale().setVisibleLogicalRange({from:globalRange.from-next,to:globalRange.to-next});}finally{applyingWindow=false;}visibleRange();if(scheduledAt!==null){const ended=performance.now();status.dataset.windowTiming=JSON.stringify({scheduleMs:started-scheduledAt,prepareMs:prepared-started,chartUpdateMs:updated-prepared,restoreMs:ended-updated,totalMs:ended-scheduledAt});}}
@@ -163,7 +166,7 @@ const navStatus=document.createElement('span');navStatus.id='local-date-status';
 const visible=document.createElement('div');visible.id='local-visible-range';visible.style.padding='2px 10px';status.after(visible);
 const readout=document.createElement('div');readout.id='local-ohlc-readout';readout.style.padding='2px 10px';readout.setAttribute('aria-live','off');visible.after(readout);
 function clearReadout(){readout.textContent='';for(const key of ['time','open','high','low','close','cursorPrice'])delete readout.dataset[key];}
-function displayOHLC(row,cursorPrice){if(!row){clearReadout();return;}for(const key of ['time','open','high','low','close'])readout.dataset[key]=String(row[key]);if(Number.isFinite(cursorPrice))readout.dataset.cursorPrice=String(cursorPrice);else delete readout.dataset.cursorPrice;readout.textContent=new Date(row.time*1000).toISOString()+' · O '+row.open.toFixed(3)+' H '+row.high.toFixed(3)+' L '+row.low.toFixed(3)+' C '+row.close.toFixed(3)+(Number.isFinite(cursorPrice)?' · Cursor '+cursorPrice.toFixed(3):'');if(derivedState){const i=lowerBound(timestamps,row.time);if(timestamps[i]===row.time)readout.textContent+=' · '+derivedState.sourceCounts[i]+' source candles · '+(derivedState.states[i]?'full UTC slots; session unverified':'incomplete/session unverified');}}
+function displayOHLC(row,cursorPrice){if(!row){clearReadout();return;}for(const key of ['time','open','high','low','close'])readout.dataset[key]=String(row[key]);if(Number.isFinite(cursorPrice))readout.dataset.cursorPrice=String(cursorPrice);else delete readout.dataset.cursorPrice;readout.textContent=new Date(row.time*1000).toISOString()+' · O '+row.open.toFixed(displayPrecision)+' H '+row.high.toFixed(displayPrecision)+' L '+row.low.toFixed(displayPrecision)+' C '+row.close.toFixed(displayPrecision)+(Number.isFinite(cursorPrice)?' · Cursor '+cursorPrice.toFixed(displayPrecision):'');if(derivedState){const i=lowerBound(timestamps,row.time);if(timestamps[i]===row.time)readout.textContent+=' · '+derivedState.sourceCounts[i]+' source candles · '+(derivedState.states[i]?'full UTC slots; session unverified':'incomplete/session unverified');}}
 function visibleRange(){const range=chart?.timeScale().getVisibleRange();if(!range||!timestamps?.length){visible.textContent='';delete visible.dataset.first;delete visible.dataset.last;return;}const first=range.from,last=range.to;if(!Number.isFinite(first)||!Number.isFinite(last)||first>last)return;visible.dataset.first=String(first);visible.dataset.last=String(last);visible.textContent='Visible UTC: '+formatDate(first)+' — '+formatDate(last);}
 function crosshairMove(event){const row=series&&event.seriesData?.get(series);if(!row||!event.point||!Number.isFinite(event.time)){clearReadout();return;}displayOHLC({...row,time:event.time},series.coordinateToPrice(event.point.y));}
 
@@ -199,16 +202,16 @@ load.onclick=async()=>{
   if(extensive){
    const result=await parseCompactFiles(selected,resolution,cap,{signal:active.signal,progress:p=>{if(n===generation)status.textContent='Validating private candles… '+p.rows.toLocaleString();}});
    if(n!==generation)return;
-   clearWindow();loadedRows=null;compact=result.data;timestamps=result.times;
+   displayPrecision=3;series.applyOptions({priceFormat:{type:'price',precision:3,minMove:.001}});clearWindow();loadedRows=null;compact=result.data;timestamps=result.times;
    setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
    status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique candles · '+renderLimit().toLocaleString()+' maximum rendered per window · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,result.data);
   }else{
    const texts=[];for(const f of selected){texts.push(await readLocalFile(f,active.signal));if(n!==generation)return;}
    const result=parseEVGoldFiles(texts,resolution);if(n!==generation)return;
-   clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
+   displayPrecision=3;series.applyOptions({priceFormat:{type:'price',precision:3,minMove:.001}});clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
    status.textContent=result.rows.length.toLocaleString()+' displayed / '+result.unique.toLocaleString()+' unique candles · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,Float64Array.from(result.rows.flatMap(r=>[r.time,r.open,r.high,r.low,r.close])),result.rows);
   }
-  archiveMeta=null;resetArchiveControls();archiveButton.hidden=true;if(provenance)provenance.textContent=evNote;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
+  archiveMeta=null;lastArchiveQuery=null;resetArchiveControls();archiveButton.hidden=true;if(provenance)provenance.textContent=evNote;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
  }catch(e){if(n===generation)status.textContent='Import rejected: '+String(e.message).slice(0,140);}
  finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;view.disabled=!baseData;}}
 };
@@ -219,20 +222,20 @@ window.addEventListener('message',event=>{
  if(m.type==='psp-archive-view-clear'){if((archiveMeta||archivePending)&&!box.hidden)toggle.click();return;}
  if(m.type==='psp-archive-view-result'){
   const pending=archivePending;if(!pending||m.id!==pending.id)return;archivePending=null;clearTimeout(archiveTimer);load.disabled=mode.disabled=archiveSymbol.disabled=false;
-  if(!m.ok){status.textContent=String(m.error||'Archive unavailable').slice(0,140);view.disabled=!baseData;return;}
+  if(!m.ok){status.textContent=String(m.error||'Archive unavailable').slice(0,140);archiveButton.hidden=false;view.disabled=!baseData;return;}
   try{
    const meta=m.metadata,data=m.data;if(meta?.symbol!==pending.symbol||meta.resolution!==pending.resolution||meta.provider!=='biquote'||meta.priceBasis!=='provider-ohlc'||meta.timezone!=='UTC'||typeof meta.upstream!=='string'||!(data instanceof Float64Array)||data.length!==meta.count*5||!Number.isInteger(meta.count)||meta.count<1||meta.count>100001||!canView(meta.base,meta.resolution))throw Error('Invalid protected archive identity');
    // Validate full base data without altering source. For original daily rows
    // do not classify broker-session completeness from a UTC calendar.
-   const width=widths[meta.base];let previous=-Infinity;for(let i=0;i<meta.count;i++){const r=compactRow(data,i);if(!Number.isSafeInteger(r.time)||r.time<=previous||r.time%width||![r.open,r.high,r.low,r.close].every(x=>Number.isFinite(x)&&x>0&&x<1000000)||r.high<Math.max(r.open,r.low,r.close)||r.low>Math.min(r.open,r.high,r.close))throw Error('Invalid archive candles');previous=r.time;}
-   clearWindow();clearReadout();loadedRows=null;compact=data;timestamps=Float64Array.from({length:meta.count},(_,i)=>data[i*5]);
+   const width=widths[meta.base];let previous=-Infinity,precision=3;for(let i=0;i<meta.count;i++){const r=compactRow(data,i);if(!Number.isSafeInteger(r.time)||r.time<=previous||r.time%width||![r.open,r.high,r.low,r.close].every(x=>Number.isFinite(x)&&x>0&&x<1000000)||r.high<Math.max(r.open,r.low,r.close)||r.low>Math.min(r.open,r.high,r.close))throw Error('Invalid archive candles');previous=r.time;for(const p of [r.open,r.high,r.low,r.close]){const [mantissa,exponent]=String(p).toLowerCase().split('e');precision=Math.min(8,Math.max(precision,(mantissa.split('.')[1]?.length??0)-Number(exponent??0)));}}
+   clearWindow();clearReadout();loadedRows=null;displayPrecision=precision;series.applyOptions({priceFormat:{type:'price',precision,minMove:10**(-precision)}});compact=data;timestamps=Float64Array.from({length:meta.count},(_,i)=>data[i*5]);
    status.textContent=meta.count.toLocaleString()+' genuine archived '+meta.symbol+' '+labels[meta.base]+' candles · Biquote · upstream '+meta.upstream+' · underlying basis unknown · historical only'+(meta.pageLimitReached?' · bounded request limit reached':'');
    configureViews(meta.base,data);archiveMeta=meta;archiveSymbol.value=meta.symbol;archiveSymbol.hidden=false;archiveButton.hidden=true;if(title)title.textContent=meta.symbol+' · Biquote archive';
    for(const o of view.options){o.disabled=false;o.textContent=labels[o.value];}
    if(provenance){delete provenance.dataset.saved;provenance.dataset.archive='true';provenance.textContent='Source: Biquote protected archive · upstream '+meta.upstream+' · provider OHLC; underlying basis unknown · no live merge or persistence';}
    setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}
    view.value=meta.resolution;if(meta.base!==meta.resolution)renderView();else navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';
-  }catch(e){status.textContent=String(e.message).slice(0,140);view.disabled=!baseData;}return;
+  }catch(e){status.textContent=String(e.message).slice(0,140);archiveButton.hidden=false;view.disabled=!baseData;}return;
  }
  if(m.type==='psp-saved-history-clear'){if(provenance?.dataset.saved==='true'&&!box.hidden){toggle.click();delete provenance.dataset.saved;}return;}
  if(m.type!=='psp-saved-history-open')return;
@@ -241,10 +244,10 @@ window.addEventListener('message',event=>{
   if(meta?.instrument!=='XAUUSD'||meta.provider!=='owner-created'||meta.rights!=='owner-declared-private-persistence'||meta.priceBasis!=='bid'||meta.timezone!=='UTC'||!width||!(data instanceof Float64Array)||data.length!==meta.count*5||!Number.isInteger(meta.count)||meta.count<1||meta.count>500000||data[0]!==meta.earliest||data[data.length-5]!==meta.latest)throw Error('Invalid saved history identity.');
   const times=new Float64Array(meta.count);let prior=0;for(let i=0;i<meta.count;i++){const j=i*5,t=data[j],o=data[j+1],h=data[j+2],l=data[j+3],c=data[j+4];if(!Number.isSafeInteger(t)||t<=prior||t%width||t>Math.floor(Date.now()/1000)||![o,h,l,c].every(x=>Number.isFinite(x)&&x>0&&x<1000000)||h<Math.max(o,l,c)||l>Math.min(o,h,c))throw Error('Invalid saved candles.');times[i]=t;prior=t;}
   generation++;controller?.abort();controller=null;if(box.hidden)toggle.click();
-  clearWindow();loadedRows=null;compact=data;timestamps=times;tf.value=meta.resolution;files.value='';confirm.checked=false;load.disabled=false;mode.disabled=false;
+  displayPrecision=3;series.applyOptions({priceFormat:{type:'price',precision:3,minMove:.001}});clearWindow();loadedRows=null;compact=data;timestamps=times;tf.value=meta.resolution;files.value='';confirm.checked=false;load.disabled=false;mode.disabled=false;
   setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
   if(provenance){provenance.textContent='Source: owner-created, owner-declared rights · encrypted browser cache · historical bid only · no live merge';provenance.dataset.saved='true';}
-  status.textContent=meta.count.toLocaleString()+' accessible saved candles · '+meta.resolution+' · UTC · bid · private historical only';configureViews(meta.resolution,data);archiveMeta=null;resetArchiveControls();archiveButton.hidden=true;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(times[0]);e.max=formatDate(times[times.length-1]);}navStatus.textContent='Available: '+formatDate(times[0])+' to '+formatDate(times[times.length-1])+' UTC';visibleRange();
+  status.textContent=meta.count.toLocaleString()+' accessible saved candles · '+meta.resolution+' · UTC · bid · private historical only';configureViews(meta.resolution,data);archiveMeta=null;lastArchiveQuery=null;resetArchiveControls();archiveButton.hidden=true;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(times[0]);e.max=formatDate(times[times.length-1]);}navStatus.textContent='Available: '+formatDate(times[0])+' to '+formatDate(times[times.length-1])+' UTC';visibleRange();
  }catch(e){status.textContent=String(e.message).slice(0,140);}
 });
 })();
