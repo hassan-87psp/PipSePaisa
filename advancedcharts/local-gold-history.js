@@ -122,9 +122,9 @@ rangeGo.onclick=()=>{if(!timestamps?.length||!chart)return;try{
  const start=Date.parse(rangeStart.value+'Z')/1000,end=Date.parse(rangeEnd.value+'Z')/1000,r=rangeIndexes(timestamps,start,end);
  if(windowFrame){cancelAnimationFrame(windowFrame);windowFrame=0;}
  const bounded=compact&&r.count>Math.floor(renderLimit()/2),last=bounded?Math.min(r.last,r.first+499):r.last;
- const globalRange={from:r.first-.25,to:Math.max(r.first+1,last+.25)};
+ const globalRange={from:Math.max(0,r.first-1),to:Math.min(timestamps.length-1,Math.max(r.first+1,last+1))};
  if(compact)setWindow(Math.min(r.first,Math.max(0,timestamps.length-renderLimit())),globalRange);else chart.timeScale().setVisibleLogicalRange(globalRange);
- dateInput.value=formatDate(timestamps[r.first]);delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;navStatus.textContent='Requested range: '+r.count.toLocaleString()+' available candles'+(bounded?' · Showing first '+(last-r.first+1).toLocaleString()+'; scroll to continue.':' · Range displayed.')+' No missing candles invented.';visibleRange();
+ dateInput.value=formatDate(timestamps[r.first]);delete navStatus.dataset.targetX;delete navStatus.dataset.targetY;navStatus.textContent='Requested range: '+r.count.toLocaleString()+' available candles'+(bounded?' · Showing first '+(last-r.first+1).toLocaleString()+'; scroll to continue.':' · Range displayed.')+' No missing candles invented.';const activeChart=chart;requestAnimationFrame(()=>{if(chart===activeChart)visibleRange();});
  }catch(e){navStatus.textContent=e.message;}
 };
 oldest.onclick=()=>jumpTo(0);latest.onclick=()=>jumpTo((timestamps?.length??1)-1);setNavigationEnabled(false);
