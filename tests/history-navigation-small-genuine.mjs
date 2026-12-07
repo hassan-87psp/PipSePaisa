@@ -73,7 +73,7 @@ try{
   await date.fill(fmt(anchor));await f.locator('#local-date-go').click();const day=Math.floor(anchor/86400),prev=sample.filter(r=>Math.floor(r[0]/86400)<day).at(-1)[0],prevFirst=sample.find(r=>Math.floor(r[0]/86400)===Math.floor(prev/86400))[0];await period.selectOption('observed-prev');assert.equal(await date.inputValue(),fmt(prevFirst));assert.match(await nav.textContent(),/not a verified session/);
   await period.selectOption('observed-next');assert.equal(await date.inputValue(),fmt(sample.find(r=>Math.floor(r[0]/86400)===day)[0]));
   const a=sample[Math.floor(size*.5)][0],z=sample[Math.floor(size*.5)+120][0];await f.locator('#local-range-start').fill(fmt(a));await f.locator('#local-range-end').fill(fmt(z));await f.locator('#local-range-go').click();assert.match(await nav.textContent(),/121 available candles/);
-  const v=await visible.evaluate(e=>({...e.dataset}));assert.ok(Number(v.first)<=a&&Number(v.last)>=z);
+  let v;for(let i=0;i<60;i++){v=await visible.evaluate(e=>({...e.dataset}));if(Number(v.first)<=a&&Number(v.last)>=z)break;await page.waitForTimeout(25);}assert.ok(Number(v.first)<=a&&Number(v.last)>=z,JSON.stringify({expected:[a,z],actual:v}));
   await f.locator('#local-range-start').fill(fmt(sample[0][0]-86400));await f.locator('#local-range-go').click();assert.match(await nav.textContent(),/outside available/);
   await date.fill(fmt(anchor));await f.locator('#local-date-go').click();
   // Measure missing interaction metrics, without another 100K/250K/500K benchmark.
