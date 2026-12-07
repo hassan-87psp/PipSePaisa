@@ -81,6 +81,27 @@ try{
   let zoomMs=null,scrollMs=null,crosshairMs=null;
   if(!mobile){const before=await visible.evaluate(e=>({...e.dataset}));await page.mouse.move(box.x+box.width*.5,box.y+box.height*.5);let start=performance.now();await page.mouse.wheel(0,-350);await page.waitForFunction(()=>{const e=document.querySelector('iframe');return !!e;});for(let j=0;j<30;j++){const r=await visible.evaluate(e=>({...e.dataset}));if(r.first!==before.first||r.last!==before.last){zoomMs=Math.round(performance.now()-start);break;}await page.waitForTimeout(10);}start=performance.now();const oldRange=await visible.evaluate(e=>({...e.dataset}));await page.mouse.move(box.x+box.width*.2,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.8,box.y+box.height*.5,{steps:8});await page.mouse.up();for(let j=0;j<30;j++){const r=await visible.evaluate(e=>({...e.dataset}));if(r.first!==oldRange.first||r.last!==oldRange.last){scrollMs=Math.round(performance.now()-start);break;}await page.waitForTimeout(10);}start=performance.now();await page.mouse.move(box.x+box.width*.55,box.y+box.height*.4);for(let j=0;j<30;j++){if(await f.locator('#local-ohlc-readout').getAttribute('data-time')){crosshairMs=Math.round(performance.now()-start);break;}await page.waitForTimeout(10);}}
   const measured=await framePromise;frames=measured.times;const deltas=frames.slice(1).map((t,i)=>t-frames[i]);const fps=frames.length>1?(frames.length-1)*1000/(frames.at(-1)-frames[0]):null;
+  // Reuse this already-loaded genuine M5 sample for compatible higher timeframes.
+  const view=f.locator('#local-view-timeframe');
+  assert.equal(await view.locator('option[value="1"]').isDisabled(),true);
+  assert.equal(await view.locator('option[value="2"]').isDisabled(),true);
+  assert.equal(await view.locator('option[value="3"]').isDisabled(),true);
+  for(const [target,width] of [['15',900],['60',3600],['W',null],['M',null]]){
+    await view.selectOption(target);
+    await status.filter({hasText:/observed UTC-derived/}).waitFor();
+    assert.equal(await status.getAttribute('data-derived'),target);
+    assert.ok(Number(await status.getAttribute('data-accessible-count'))>0);
+    await f.locator('#local-date-oldest').click();
+    const read=f.locator('#local-ohlc-readout');await read.filter({hasText:/source candles/}).waitFor();
+    const actual=await read.evaluate(e=>({...e.dataset})),time=Number(actual.time);
+    const bucket=t=>{if(width)return Math.floor(t/width)*width;const d=new Date(t*1000);return target==='W'?Math.floor(t/86400)*86400-((d.getUTCDay()+6)%7)*86400:Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)/1000;};
+    const inputs=sample.filter(r=>bucket(r[0])===time);
+    assert.ok(inputs.length);
+    assert.deepEqual(['open','high','low','close'].map(k=>Number(actual[k])),[inputs[0][1],Math.max(...inputs.map(r=>r[2])),Math.min(...inputs.map(r=>r[3])),inputs.at(-1)[4]]);
+    if(!width)assert.match(await read.textContent(),/session unverified/);
+  }
+  await view.selectOption('5');await status.filter({hasText:new RegExp(size.toLocaleString('en-US')+' displayed')}).waitFor();
+  console.log('GENUINE_PRIVATE_DERIVED_TIMEFRAME_PASS',JSON.stringify({size,mobile,targets:['15','60','W','M'],base:'5',noReimport:true}));
   await f.locator('#local-import-toggle').click();assert.equal(await f.locator('#local-chart canvas').count(),0);assert.equal(await f.locator('#local-files').evaluate(e=>e.files.length),0);await cdp.send('HeapProfiler.collectGarbage');const heapClosed=await heap();assert.deepEqual(errors,[]);assert.deepEqual(uploads,[]);
   console.log('NAVIGATION_CAPACITY',JSON.stringify({size,mobile,loadedMs,frames:frames.length,rafFps:fps,longTasks:measured.longTasks.length,maxLongTaskMs:measured.longTasks.length?Math.max(...measured.longTasks):0,meanFrameMs:deltas.length?deltas.reduce((a,b)=>a+b,0)/deltas.length:null,maxFrameMs:deltas.length?Math.max(...deltas):null,zoomMs,scrollMs,crosshairMs,heapBefore,heapLoaded,heapClosed,heapScope:'top-level CDP target, not full browser',uploads:0,cleanup:true}));
   await page.close();
