@@ -1,0 +1,25 @@
+name: EV Gold production date navigation acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ev-gold-date-navigation-live.yml'
+      - 'tests/ev-gold-date-navigation-candidate.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PSP_HISTORY_LIVE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/ev-gold-date-navigation-candidate.mjs
