@@ -38,7 +38,15 @@
  }
  // Keep the same global candle indexes under the crosshair when shifting a bounded render window.
  function renderAt(start,globalRange=null){
-  const next=Math.max(0,Math.min(Math.max(0,rows.length-RENDER_CAP),Math.floor(start)));
+  const maxStart=Math.max(0,rows.length-RENDER_CAP);
+  let next=Math.max(0,Math.min(maxStart,Math.floor(start)));
+  if(globalRange){
+   // A prepend or pan must never leave the old visible candles outside the new render window.
+   const low=Math.max(0,Math.min(maxStart,Math.ceil(globalRange.to-RENDER_CAP+1)));
+   const high=Math.max(0,Math.min(maxStart,Math.floor(globalRange.from)));
+   next=low<=high?Math.max(low,Math.min(high,next)):high;
+   if(globalRange.to-globalRange.from>RENDER_CAP-1)globalRange={from:globalRange.from,to:globalRange.from+RENDER_CAP-1};
+  }
   const visible=rows.slice(next,next+RENDER_CAP);
   series.setData(visible);windowStart=next;windowCount=visible.length;
   status.dataset.renderWindow=String(windowCount);status.dataset.windowStart=String(windowStart);
