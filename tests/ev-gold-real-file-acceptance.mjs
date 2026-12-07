@@ -87,4 +87,43 @@ try{
  assert.deepEqual(unexpectedUploads,[]);
  console.log('EV_GOLD_BROWSER_RENDER_ACCEPTANCE',JSON.stringify({rows:100000,elapsedMs:Date.now()-started,sandbox:'allow-scripts',uploads:unexpectedUploads.length,clearedOnClose:true}));
  await viewer.close();
+
+ // Repeat with a mobile Chromium viewport and real touch input, not a mocked dataset.
+ const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+ const mobileUploads=[];
+ mobile.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))mobileUploads.push(r.method());});
+ await mobile.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=4-local#fixture-history-nonce-123456" style="width:100%;height:780px;border:0"></iframe>'}));
+ await mobile.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
+ const mf=mobile.frameLocator('iframe[title="Gold history fixture"]');
+ const cdp=await mobile.context().newCDPSession(mobile);
+ await cdp.send('Performance.enable');
+ const heap=async()=>{const result=await cdp.send('Runtime.getHeapUsage');return result.usedSize;};
+ const heapBefore=await heap();
+ await mf.locator('#local-import-toggle').click({timeout:30000});
+ await mf.locator('#local-timeframe').selectOption('5');
+ await mf.locator('#local-files').setInputFiles(buffers);
+ await mf.locator('#local-confirm').check();
+ const mobileStarted=performance.now();
+ await mf.locator('#local-load').click();
+ await mf.locator('#local-status').filter({hasText:/100,000 displayed \/ 142,099 unique candles/}).waitFor({timeout:30000});
+ const mc=mf.locator('#local-chart canvas').first();
+ await mc.waitFor({state:'visible',timeout:10000});
+ const mb=await mc.boundingBox();assert.ok(mb&&mb.width>100&&mb.height>100);
+ assert.ok(await mc.evaluate(c=>c.width>0&&c.height>0));
+ const loadedMs=Math.round(performance.now()-mobileStarted);
+ const heapLoaded=await heap();
+ const x=Math.round(mb.x+mb.width/2),y=Math.round(mb.y+mb.height/2);
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+ for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+i*8,y}]});
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ assert.match(await mf.locator('#local-status').innerText(),/100,000 displayed/);
+ await mf.locator('#local-import-toggle').click();
+ assert.equal(await mf.locator('#local-history').isVisible(),false);
+ assert.equal(await mf.locator('#local-files').evaluate(e=>e.files.length),0);
+ assert.deepEqual(mobileUploads,[]);
+ await cdp.send('HeapProfiler.collectGarbage');
+ const heapAfter=await heap();
+ assert.ok([heapBefore,heapLoaded,heapAfter].every(Number.isFinite));
+ console.log('EV_GOLD_MOBILE_BROWSER_ACCEPTANCE',JSON.stringify({rows:100000,viewport:'390x844',loadedMs,heapBefore,heapLoaded,heapAfter,heapScope:'page CDP target; not total browser or iframe process memory',uploads:mobileUploads.length,touchDrag:true,clearedFile:true}));
+ await mobile.close();
 }finally{await browser.close();}
