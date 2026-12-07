@@ -42,6 +42,15 @@ try{
    assert.equal(await page.locator('#private-chart-host iframe').count(),2);
    const secondary=page.locator('iframe[title="Analysis chart 2"]');assert.equal(await secondary.getAttribute('sandbox'),'allow-scripts allow-popups');
    await page.frameLocator('iframe[title="Analysis chart 2"]').locator('#fixture-chart').waitFor();
+   await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>{window.syncReceived=null;window.addEventListener('message',e=>{if(e.source===parent&&e.origin==='https://www.pipsepaisa.com'&&e.data?.type==='psp-chart-sync-timeframe'&&e.data.nonce===document.querySelector('meta[name=psp-drawing-nonce]').content)window.syncReceived=e.data.resolution;});});
+   await page.locator('#sync-timeframe').check();
+   await page.frameLocator('iframe[title="Private PipSePaisa Advanced Charts"]').locator('body').evaluate(()=>parent.postMessage({type:'psp-chart-timeframe',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,resolution:'15'},'https://www.pipsepaisa.com'));
+   const synced=await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Sync timeout')),3000);const check=()=>{if(window.syncReceived){clearTimeout(timer);resolve(window.syncReceived);}else requestAnimationFrame(check);};check();}));assert.equal(synced,'15');
+   await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>parent.postMessage({type:'psp-chart-timeframe',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,resolution:'D'},'https://www.pipsepaisa.com'));
+   await page.locator('#sync-timeframe').uncheck();await page.locator('#sync-timeframe').check();
+   await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   assert.equal(await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>window.syncReceived),'15');
+
    await page.frameLocator('iframe[title="Analysis chart 2"]').locator('body').evaluate(()=>{const nonce=document.querySelector('meta[name=psp-drawing-nonce]').content;parent.postMessage({type:'psp-preferences-save',nonce,requestId:'secondary-save',value:{theme:'light'}},'https://www.pipsepaisa.com');});
    assert.match(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:owner')),/"theme":"dark"/);
    await grid.selectOption('4');await page.locator('#private-chart-host[data-grid="4"]').waitFor();
