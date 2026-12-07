@@ -94,7 +94,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    }
    if(valid()){host.dataset.grid=String(count);gridStatus.textContent='Primary chart saves drawings; additional panes are analysis-only.';}
   }catch(e){if(valid()){clearExtra();gridStatus.textContent='Additional charts unavailable; primary chart retained.';}}
-  finally{if(active(n,id)&&(!gridAbort||gridAbort===controller)){layout.disabled=false;gridAbort=null;}}
+  finally{if(active(n,id)&&(!gridAbort||gridAbort===controller)){layout.disabled=!!historyDispose;gridAbort=null;}}
  }
  if(layout)layout.onchange=()=>void changeGrid();
  toggle.onclick=async()=>{
