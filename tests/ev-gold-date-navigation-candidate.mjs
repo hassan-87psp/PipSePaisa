@@ -73,7 +73,7 @@ try{
  // Exercise the actual deployed local importer in an opaque sandbox, as mounted by
  // the owner bridge. Only the parent fixture is intercepted; chart assets are live.
  const viewer=await browser.newPage({viewport:{width:1440,height:900}});
- viewer.on('pageerror',e=>console.log('CANDIDATE_DESKTOP_PAGE_ERROR',e.message));
+ const desktopErrors=[];viewer.on('pageerror',e=>{desktopErrors.push(e.message);console.log('CANDIDATE_DESKTOP_PAGE_ERROR',e.message);});
  const unexpectedUploads=[];
  viewer.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))unexpectedUploads.push(r.method());});
  await viewer.goto(fixture,{waitUntil:'load',timeout:60000});
@@ -96,20 +96,29 @@ try{
  await viewer.mouse.wheel(0,-550);
  await viewer.mouse.down();await viewer.mouse.move(box.x+box.width/2+100,box.y+box.height/2,{steps:12});await viewer.mouse.up();
  assert.match(await frame.locator('#local-status').innerText(),/100,000 displayed/);
- const date=frame.locator('#local-go-date'),nav=frame.locator('#local-date-status');
+ const date=frame.locator('#local-go-date'),nav=frame.locator('#local-date-status'),readout=frame.locator('#local-ohlc-readout'),range=frame.locator('#local-visible-range');
+ const byTime=new Map(result.rows.map(r=>[r.time,r]));
+ async function checkReadout(){const v=await readout.evaluate(e=>({...e.dataset}));const expected=byTime.get(Number(v.time));assert.ok(expected,'Crosshair time must identify genuine candle');for(const k of ['open','high','low','close'])assert.equal(Number(v[k]),expected[k],k+' must match original source');assert.ok(Number.isFinite(Number(v.cursorPrice)));return v;}
+ async function checkVisible(t){await range.evaluate((e,t)=>{if(!(Number(e.dataset.first)<=t&&Number(e.dataset.last)>=t))throw Error('Selected candle outside visible range');},t);}
+ async function checkMouse(){const p=await chart.boundingBox();await viewer.mouse.move(p.x+p.width*.5,p.y+p.height*.35);const a=await checkReadout();await viewer.mouse.move(p.x+p.width*.5,p.y+p.height*.65);const b=await checkReadout();assert.equal(a.time,b.time);assert.ok(Number(a.cursorPrice)>Number(b.cursorPrice),'Price scale must decrease downwards');}
  const beforeNavigation=await frame.locator('#local-chart').screenshot();
  await frame.locator('#local-date-oldest').click();
  assert.match(await nav.innerText(),/Selected candle: 2024-08-04T23:55:00/);
  assert.equal(await date.inputValue(),'2024-08-04T23:55');
  await viewer.waitForTimeout(150);
+ await checkVisible(result.rows[0].time);await checkMouse();
  const oldScreenshot=await frame.locator('#local-chart').screenshot();
  assert.notDeepEqual(oldScreenshot,beforeNavigation,'Oldest navigation must change the rendered chart');
  await frame.locator('#local-date-latest').click();
  assert.match(await nav.innerText(),/Selected candle: 2025-12-31T21:55:00/);
+ await checkVisible(result.rows.at(-1).time);await checkMouse();
  await date.fill('2025-06-02T12:00');
  await frame.locator('#local-date-go').click();
  const expected=result.rows.reduce((a,b)=>Math.abs(b.time-Date.parse('2025-06-02T12:00:00Z')/1000)<Math.abs(a.time-Date.parse('2025-06-02T12:00:00Z')/1000)?b:a);
- assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());
+ assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());await checkVisible(expected.time);await checkMouse();
+ await viewer.mouse.wheel(0,-200);await viewer.waitForTimeout(100);await checkMouse();
+ const p=await chart.boundingBox();await viewer.mouse.down();await viewer.mouse.move(p.x+p.width*.6,p.y+p.height*.65,{steps:8});await viewer.mouse.up();await viewer.waitForTimeout(100);await checkMouse();
+ assert.deepEqual(desktopErrors,[]);console.log('GENUINE_CROSSHAIR_OHLC_VISIBLE_RANGE_PRICE_DIRECTION_PASS');
  await date.fill('2000-01-01T00:00');
  await frame.locator('#local-date-go').click();
  assert.match(await nav.innerText(),/outside available imported history/);
