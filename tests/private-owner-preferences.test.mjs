@@ -68,4 +68,21 @@ test('Gold historical viewer reaches exactly 100k via bounded pages and distingu
  nodes.older.onclick();assert.equal(requests.length,101);
  nodes.retry.onclick();respond(3);assert.equal(shown.length,3);assert.equal(nodes.older.disabled,false);
  nodes.older.onclick();respond(0);assert.equal(shown.length,3);assert.match(nodes.status.textContent,/no older candles returned/);assert.equal(nodes.older.disabled,true);
+
+ // A near-edge range triggers one background request, without changing chart or status.
+ nodes.retry.onclick();respond(1000);
+ range={from:150,to:200};const priorStatus=nodes.status.textContent,priorRequests=requests.length;
+ visible(range);visible(range);
+ assert.equal(requests.length,priorRequests+1);assert.equal(shown.length,1000);assert.equal(nodes.status.textContent,priorStatus);
+ respond(1000);assert.equal(shown.length,1000);assert.equal(nodes.status.textContent,priorStatus);
+ range={from:10,to:60};visible(range);
+ assert.equal(requests.length,priorRequests+1);assert.equal(shown.length,2000);assert.deepEqual({from:range.from,to:range.to},{from:1010,to:1060});
+ // Crossing the edge while prefetch is in flight promotes that same request.
+ range={from:100,to:150};visible(range);const promoted=requests.length;
+ range={from:5,to:55};visible(range);assert.equal(requests.length,promoted);respond(1000);assert.equal(shown.length,3000);
+ // Refresh invalidates a cached page and starts from the newest boundary.
+ range={from:100,to:150};visible(range);respond(1000);assert.equal(shown.length,3000);
+ nodes.retry.onclick();assert.equal(requests.at(-1).query.before,undefined);respond(1000);
+ const beforeOlder=requests.length;nodes.older.onclick();assert.equal(requests.length,beforeOlder+1);respond(1000);assert.equal(shown.length,2000);
+
 });
