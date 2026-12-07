@@ -83,9 +83,9 @@ try{
   const measured=await framePromise;frames=measured.times;const deltas=frames.slice(1).map((t,i)=>t-frames[i]);const fps=frames.length>1?(frames.length-1)*1000/(frames.at(-1)-frames[0]):null;
   // Reuse this already-loaded genuine M5 sample for compatible higher timeframes.
   const view=f.locator('#local-view-timeframe');
-  assert.equal(await view.locator('option[value="1"]').isDisabled(),true);
-  assert.equal(await view.locator('option[value="2"]').isDisabled(),true);
-  assert.equal(await view.locator('option[value="3"]').isDisabled(),true);
+  assert.equal(await view.locator('option[value="1"]').evaluate(e=>e.disabled),true);
+  assert.equal(await view.locator('option[value="2"]').evaluate(e=>e.disabled),true);
+  assert.equal(await view.locator('option[value="3"]').evaluate(e=>e.disabled),true);
   for(const [target,width] of [['15',900],['60',3600],['W',null],['M',null]]){
     await view.selectOption(target);
     await status.filter({hasText:/observed UTC-derived/}).waitFor();
