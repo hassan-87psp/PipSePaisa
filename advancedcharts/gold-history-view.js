@@ -1,7 +1,7 @@
 (()=>{'use strict';
  const nonce=location.hash.slice(1),status=document.getElementById('status'),resolution=document.getElementById('resolution'),older=document.getElementById('older'),retry=document.getElementById('retry');
  if(!/^[a-zA-Z0-9-]{20,80}$/.test(nonce)||window.parent===window||!window.LightweightCharts){status.textContent='Historical chart unavailable';return;}
- const chart=LightweightCharts.createChart(document.getElementById('chart'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});
+ const chart=LightweightCharts.createChart(document.getElementById('chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});
  const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
  const MAX_CANDLES=100000,PAGE_SIZE=1000;
  let rows=[],cursor=null,sequence=0,pending=null,done=false,applying=false,cached=null;
