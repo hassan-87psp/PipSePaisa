@@ -12,7 +12,7 @@ const live=await fetch('https://www.pipsepaisa.com/advancedcharts/local-gold-his
  console.log('LIVE_IMPORTER_EXACT_MATCH');
 const browser=await chromium.launch({headless:true});
 try{
- const files=[];
+ const files=[],buffers=[];
  for(const year of [2024,2025]){
   // Reset the page for each year: clicking the currently selected instrument on
   // the previous page can deselect it and reveal all instrument downloads.
@@ -51,11 +51,79 @@ try{
   const parsed=JSON.parse(json);
   assert.ok(Array.isArray(parsed)&&parsed.length>50000);
   for(const row of parsed){const stamp=Array.isArray(row)?row[0]:row.ts;assert.equal(new Date(stamp*1000).getUTCFullYear(),year);}
-  files.push(json);console.log('EV_GOLD_FILE',year,'rows',parsed.length);
+  files.push(json);buffers.push({name:'XAUUSD-M5-'+year+'.json.gz',mimeType:'application/gzip',buffer:data});console.log('EV_GOLD_FILE',year,'rows',parsed.length);
   await download.delete();await page.close();
  }
  const result=parseEVGoldFiles(files,'5');
  assert.equal(result.rows.length,100000);assert.ok(result.unique>=100000);
  console.log('EV_GOLD_REAL_ACCEPTANCE',JSON.stringify({unique:result.unique,displayed:result.rows.length,duplicates:result.duplicates,first:new Date(result.rows[0].time*1000).toISOString(),last:new Date(result.rows.at(-1).time*1000).toISOString(),productionRows:0}));
+ // Exercise the actual deployed local importer in an opaque sandbox, as mounted by
+ // the owner bridge. Only the parent fixture is intercepted; chart assets are live.
+ const viewer=await browser.newPage({viewport:{width:1440,height:900}});
+ const unexpectedUploads=[];
+ viewer.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))unexpectedUploads.push(r.method());});
+ const fixture='https://www.pipsepaisa.com/__history_render_acceptance_fixture__';
+ await viewer.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=4-local#fixture-history-nonce-123456" style="width:1380px;height:800px;border:0"></iframe>'}));
+ await viewer.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
+ const frame=viewer.frameLocator('iframe[title="Gold history fixture"]');
+ await frame.locator('#local-import-toggle').click({timeout:30000});
+ await frame.locator('#local-timeframe').selectOption('5');
+ await frame.locator('#local-files').setInputFiles(buffers);
+ await frame.locator('#local-confirm').check();
+ const started=Date.now();
+ await frame.locator('#local-load').click();
+ await frame.locator('#local-status').filter({hasText:/100,000 displayed \/ 142,099 unique candles/}).waitFor({timeout:30000});
+ const chart=frame.locator('#local-chart canvas').first();
+ await chart.waitFor({state:'visible',timeout:10000});
+ assert.ok(await chart.evaluate(c=>c.width>0&&c.height>0));
+ const box=await chart.boundingBox();assert.ok(box&&box.width>100&&box.height>100);
+ await viewer.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ await viewer.mouse.wheel(0,-550);
+ await viewer.mouse.down();await viewer.mouse.move(box.x+box.width/2+100,box.y+box.height/2,{steps:12});await viewer.mouse.up();
+ assert.match(await frame.locator('#local-status').innerText(),/100,000 displayed/);
+ await frame.locator('#local-import-toggle').click();
+ assert.equal(await frame.locator('#local-history').isVisible(),false);
+ assert.equal(await frame.locator('#local-files').evaluate(e=>e.files.length),0);
+ assert.deepEqual(unexpectedUploads,[]);
+ console.log('EV_GOLD_BROWSER_RENDER_ACCEPTANCE',JSON.stringify({rows:100000,elapsedMs:Date.now()-started,sandbox:'allow-scripts',uploads:unexpectedUploads.length,clearedOnClose:true}));
+ await viewer.close();
 
+ // Repeat with a mobile Chromium viewport and real touch input, not a mocked dataset.
+ const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+ const mobileUploads=[];
+ mobile.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))mobileUploads.push(r.method());});
+ await mobile.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=4-local#fixture-history-nonce-123456" style="width:100%;height:780px;border:0"></iframe>'}));
+ await mobile.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
+ const mf=mobile.frameLocator('iframe[title="Gold history fixture"]');
+ const cdp=await mobile.context().newCDPSession(mobile);
+ await cdp.send('Performance.enable');
+ const heap=async()=>{const result=await cdp.send('Runtime.getHeapUsage');return result.usedSize;};
+ const heapBefore=await heap();
+ await mf.locator('#local-import-toggle').click({timeout:30000});
+ await mf.locator('#local-timeframe').selectOption('5');
+ await mf.locator('#local-files').setInputFiles(buffers);
+ await mf.locator('#local-confirm').check();
+ const mobileStarted=performance.now();
+ await mf.locator('#local-load').click();
+ await mf.locator('#local-status').filter({hasText:/100,000 displayed \/ 142,099 unique candles/}).waitFor({timeout:30000});
+ const mc=mf.locator('#local-chart canvas').first();
+ await mc.waitFor({state:'visible',timeout:10000});
+ const mb=await mc.boundingBox();assert.ok(mb&&mb.width>100&&mb.height>100);
+ assert.ok(await mc.evaluate(c=>c.width>0&&c.height>0));
+ const loadedMs=Math.round(performance.now()-mobileStarted);
+ const heapLoaded=await heap();
+ const x=Math.round(mb.x+mb.width/2),y=Math.round(mb.y+mb.height/2);
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+ for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+i*8,y}]});
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ assert.match(await mf.locator('#local-status').innerText(),/100,000 displayed/);
+ await mf.locator('#local-import-toggle').click();
+ assert.equal(await mf.locator('#local-history').isVisible(),false);
+ assert.equal(await mf.locator('#local-files').evaluate(e=>e.files.length),0);
+ assert.deepEqual(mobileUploads,[]);
+ await cdp.send('HeapProfiler.collectGarbage');
+ const heapAfter=await heap();
+ assert.ok([heapBefore,heapLoaded,heapAfter].every(Number.isFinite));
+ console.log('EV_GOLD_MOBILE_BROWSER_ACCEPTANCE',JSON.stringify({rows:100000,viewport:'390x844',loadedMs,heapBefore,heapLoaded,heapAfter,heapScope:'page CDP target; not total browser or iframe process memory',uploads:mobileUploads.length,touchDrag:true,clearedFile:true}));
+ await mobile.close();
 }finally{await browser.close();}
