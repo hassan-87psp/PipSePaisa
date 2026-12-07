@@ -218,65 +218,41 @@ rangeGo.onclick=()=>{if(!timestamps?.length||!chart)return;try{
  }catch(e){navStatus.textContent=e.message;}
 };
 oldest.onclick=()=>jumpTo(0);latest.onclick=()=>jumpTo((timestamps?.length??1)-1);setNavigationEnabled(false);
-toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;archiveButton.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;evConsent.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;resetViews();resetArchiveControls();clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
+toggle.onclick=()=>{generation++;controller?.abort();controller=null;const show=box.hidden;box.hidden=!show;remote.hidden=show;archiveButton.hidden=show;for(const id of ['status','resolution','older','retry'])document.getElementById(id).hidden=show;document.querySelector('footer').hidden=show;toggle.textContent=show?'Back to server archive':'Private file history';if(show&&!chart){chart=LightweightCharts.createChart(document.getElementById('local-chart'),{autoSize:true,localization:{locale:'en-US'},timeScale:{timeVisible:true,secondsVisible:false},layout:{attributionLogo:true}});if(globalThis.PSPHistoryThemeOptions)chart.applyOptions(PSPHistoryThemeOptions());series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceFormat:{type:'price',precision:3,minMove:0.001}});chart.subscribeCrosshairMove(crosshairMove);chart.timeScale().subscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().subscribeVisibleLogicalRangeChange(slideWindow);}if(!show){files.value='';confirm.checked=false;if(chart){chart.unsubscribeCrosshairMove(crosshairMove);chart.timeScale().unsubscribeVisibleTimeRangeChange(visibleRange);chart.timeScale().unsubscribeVisibleLogicalRangeChange(slideWindow);chart.remove();}chart=null;series=null;timestamps=null;loadedRows=null;resetViews();resetArchiveControls();clearWindow();clearReadout();visibleRange(null);setNavigationEnabled(false);status.textContent='No files imported.';if(provenance){provenance.textContent=evNote;delete provenance.dataset.saved;}load.disabled=false;mode.disabled=false;}};
+// Files are downloaded by the owner from the source's official public catalogue.
+// No cross-origin browser proxy or permanent storage. Dataset identity must be
+// explicitly declared; non-Gold files also require a matching source filename.
+const localSymbol=document.createElement('select');localSymbol.id='local-source-symbol';localSymbol.setAttribute('aria-label','Private historical instrument');
+for(const symbol of Object.keys(evCoverage)){const option=document.createElement('option');option.value=option.textContent=symbol;localSymbol.append(option);}
+const symbolLabel=document.createElement('label');symbolLabel.textContent='Instrument ';symbolLabel.append(localSymbol);load.before(symbolLabel);
+const helperLink=document.createElement('a');helperLink.href='https://evtradelabs.com/data';helperLink.target='_blank';helperLink.rel='noopener noreferrer';helperLink.textContent='Free source files';load.before(helperLink);
+function updateFileConsent(){confirm.checked=false;confirm.parentElement.replaceChildren(confirm,document.createTextNode(' Permitted '+localSymbol.value+' files, same timeframe'));}
+localSymbol.addEventListener('change',updateFileConsent);tf.addEventListener('change',()=>{confirm.checked=false;});
+function privateFileLimit(resolution,extensive){return extensive&&['60','240','D'].includes(resolution)?24:extensive?EXT_FILES:4;}
+function fileIdentityMatches(file,symbol,resolution){const res=evPublicRes[resolution]??(resolution==='1'?'M1':resolution==='30'?'M30':'');const parts=file.name.toUpperCase().split(/[-_.]/);return parts.includes(symbol)&&parts.includes(res);}
+function sourcePrecision(data){let p=3;for(let i=0;i<data.length;i+=5)for(let j=1;j<=4;j++){const [m,e]=String(data[i+j]).toLowerCase().split('e');p=Math.min(8,Math.max(p,(m.split('.')[1]?.length??0)-Number(e??0)));}return p;}
 load.onclick=async()=>{
- if(!confirm.checked){status.textContent='Confirm the files are permitted XAUUSD data of the selected timeframe.';return;}
- archivePending=null;clearTimeout(archiveTimer);const n=++generation,selected=[...files.files],resolution=tf.value,cap=Number(mode.value),extensive=cap!==CAP;
- if(!selected.length||selected.length>(extensive?EXT_FILES:4)){status.textContent=extensive?'Select one to eight annual files.':'Select one to four annual files.';return;}
+ if(!confirm.checked){status.textContent='Confirm the files are permitted '+localSymbol.value+' data of the selected timeframe.';return;}
+ archivePending=null;clearTimeout(archiveTimer);const n=++generation,selected=[...files.files],resolution=tf.value,cap=Number(mode.value),extensive=cap!==CAP,symbol=localSymbol.value,maxFiles=privateFileLimit(resolution,extensive);
+ if(!selected.length||selected.length>maxFiles){status.textContent='Select one to '+maxFiles+' annual files of the same resolution.';return;}
+  if(!Object.hasOwn(evCoverage,symbol)||(symbol!=='XAUUSD'&&selected.some(f=>!fileIdentityMatches(f,symbol,resolution)))){status.textContent='Filename must identify the selected instrument and timeframe.';return;}
  controller?.abort();const active=new AbortController();controller=active;load.disabled=true;mode.disabled=true;view.disabled=true;status.textContent='Reading private local files…';
  try{
   if(extensive){
-   const result=await parseCompactFiles(selected,resolution,cap,{signal:active.signal,progress:p=>{if(n===generation)status.textContent='Validating private candles… '+p.rows.toLocaleString();}});
+   const result=await parseCompactFiles(selected,resolution,cap,{signal:active.signal,maxFiles,progress:p=>{if(n===generation)status.textContent='Validating private candles… '+p.rows.toLocaleString();}});
    if(n!==generation)return;
-   displayPrecision=3;series.applyOptions({priceFormat:{type:'price',precision:3,minMove:.001}});clearWindow();loadedRows=null;compact=result.data;timestamps=result.times;
+   displayPrecision=symbol==='XAUUSD'?3:sourcePrecision(result.data);series.applyOptions({priceFormat:{type:'price',precision:displayPrecision,minMove:10**(-displayPrecision)}});clearWindow();loadedRows=null;compact=result.data;timestamps=result.times;
    setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
    status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique candles · '+renderLimit().toLocaleString()+' maximum rendered per window · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,result.data);
   }else{
    const texts=[];for(const f of selected){texts.push(await readLocalFile(f,active.signal));if(n!==generation)return;}
    const result=parseEVGoldFiles(texts,resolution);if(n!==generation)return;
-   displayPrecision=3;series.applyOptions({priceFormat:{type:'price',precision:3,minMove:.001}});clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
+   displayPrecision=symbol==='XAUUSD'?3:sourcePrecision(Float64Array.from(result.rows.flatMap(r=>[r.time,r.open,r.high,r.low,r.close])));series.applyOptions({priceFormat:{type:'price',precision:displayPrecision,minMove:10**(-displayPrecision)}});clearWindow();series.setData(result.rows);loadedRows=result.rows;timestamps=Float64Array.from(result.rows,r=>r.time);chart.timeScale().fitContent();
    status.textContent=result.rows.length.toLocaleString()+' displayed / '+result.unique.toLocaleString()+' unique candles · '+resolution+' · UTC · bid · private, historical only';configureViews(resolution,Float64Array.from(result.rows.flatMap(r=>[r.time,r.open,r.high,r.low,r.close])),result.rows);
   }
-  archiveMeta=null;lastArchiveQuery=null;resetArchiveControls();archiveButton.hidden=true;if(provenance)provenance.textContent=evNote;setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
+  archiveMeta=null;lastArchiveQuery=null;resetArchiveControls();archiveButton.hidden=true;if(title)title.textContent=symbol+' · EV private history';if(provenance){delete provenance.dataset.saved;provenance.textContent=evNote+' · '+symbol;}setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
  }catch(e){if(n===generation)status.textContent='Import rejected: '+String(e.message).slice(0,140);}
  finally{if(controller===active)controller=null;if(n===generation){load.disabled=false;mode.disabled=false;view.disabled=!baseData;}}
-};
-// Direct source access stays inside this owner-mounted, opaque sandbox. If the
-// provider disallows CORS, show its official download route; never proxy it.
-const evControls=document.createElement('div');evControls.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 10px;border-top:1px solid currentColor';
-const evTitle=document.createElement('strong');evTitle.textContent='Free private history';evControls.append(evTitle);
-const evSymbol=document.createElement('select');evSymbol.id='ev-public-symbol';evSymbol.setAttribute('aria-label','Free history instrument');
-for(const symbol of Object.keys(evCoverage)){const o=document.createElement('option');o.value=o.textContent=symbol;evSymbol.append(o);}evControls.append(evSymbol);
-const evTF=document.createElement('select');evTF.id='ev-public-timeframe';evTF.setAttribute('aria-label','Free history base timeframe');
-for(const [v,label] of Object.entries(evPublicRes)){const o=document.createElement('option');o.value=v;o.textContent=label;evTF.append(o);}evTF.value='240';evControls.append(evTF);
-const evFirst=document.createElement('input'),evLast=document.createElement('input');
-for(const [e,id,label] of [[evFirst,'ev-public-first','From year'],[evLast,'ev-public-last','To year']]){e.type='number';e.id=id;e.setAttribute('aria-label',label);e.style.width='80px';e.step='1';const l=document.createElement('label');l.textContent=label+' ';l.append(e);evControls.append(l);}
-function resetEVYears(){const start=evCoverage[evSymbol.value];for(const e of [evFirst,evLast]){e.min=String(start);e.max=String(evClosedYear);}evLast.value=String(evClosedYear);evFirst.value=String(['5','15'].includes(evTF.value)?Math.max(start,evClosedYear-7):start);}
-evSymbol.onchange=evTF.onchange=resetEVYears;resetEVYears();
-const evConsent=document.createElement('input');evConsent.type='checkbox';evConsent.id='ev-public-consent';const evConsentLabel=document.createElement('label');evConsentLabel.append(evConsent,document.createTextNode(' Permitted private use'));evControls.append(evConsentLabel);
-const evLoad=document.createElement('button');evLoad.type='button';evLoad.id='ev-public-load';evLoad.textContent='Load free history';evControls.append(evLoad);
-const evCancel=document.createElement('button');evCancel.type='button';evCancel.textContent='Cancel';evCancel.disabled=true;evControls.append(evCancel);
-const evInfo=document.createElement('span');evInfo.textContent='EV Trading Labs / Dukascopy · historical bid · session only · M1/current year require provider account.';evControls.append(evInfo);
-status.before(evControls);
-evCancel.onclick=()=>controller?.abort();
-evLoad.onclick=async()=>{
- if(!evConsent.checked){status.textContent='Confirm permitted private use before downloading.';return;}
- let spec;const symbol=evSymbol.value,resolution=evTF.value;
- try{spec=evDownloadSpec(symbol,resolution,Number(evFirst.value),Number(evLast.value));}catch(e){status.textContent=e.message;return;}
- const n=++generation;controller?.abort();const active=new AbortController();controller=active;resetViews();resetArchiveControls();clearWindow();clearReadout();loadedRows=null;timestamps=null;series.setData([]);setNavigationEnabled(false);
- evLoad.disabled=true;evCancel.disabled=false;load.disabled=true;mode.disabled=true;if(title)title.textContent=symbol+' · EV private history';
- if(provenance){delete provenance.dataset.saved;delete provenance.dataset.archive;provenance.textContent='Source: EV Trading Labs / Dukascopy · requested private historical bid data · no upload or live merge.';}
- status.textContent='Downloading free '+symbol+' '+evPublicRes[resolution]+' history…';
- try{
-  const result=await parseCompactFiles(spec.inputs,resolution,600000,{signal:active.signal,maxFiles:spec.maxFiles,read:async(input,signal)=>{if(n!==generation)throw Error('Cancelled');status.textContent='Downloading '+symbol+' '+evPublicRes[resolution]+' '+input.year+'…';return readEVPublicYear(input,signal);},progress:p=>{if(n===generation)status.textContent='Validating '+symbol+' · '+p.rows.toLocaleString()+' candles…';}});
-  if(n!==generation||active.signal.aborted)return;
-  displayPrecision=3;for(let i=0;i<result.data.length;i+=5)for(let j=1;j<=4;j++){const [mantissa,exponent]=String(result.data[i+j]).toLowerCase().split('e');displayPrecision=Math.min(8,Math.max(displayPrecision,(mantissa.split('.')[1]?.length??0)-Number(exponent??0)));}
-  series.applyOptions({priceFormat:{type:'price',precision:displayPrecision,minMove:10**(-displayPrecision)}});
-  compact=result.data;timestamps=result.times;setWindow(timestamps.length-renderLimit(),{from:Math.max(0,timestamps.length-500),to:timestamps.length-1});
-  status.textContent=result.count.toLocaleString()+' accessible / '+result.unique.toLocaleString()+' unique '+symbol+' '+evPublicRes[resolution]+' candles · UTC · bid · private, historical only';
-  configureViews(resolution,result.data);setNavigationEnabled(true);for(const e of [dateInput,rangeStart,rangeEnd]){e.min=formatDate(timestamps[0]);e.max=formatDate(timestamps[timestamps.length-1]);}navStatus.textContent='Available: '+formatDate(timestamps[0])+' to '+formatDate(timestamps[timestamps.length-1])+' UTC';visibleRange();
- }catch(e){if(n===generation)status.textContent=active.signal.aborted?'Download cancelled.':'Free history unavailable: '+String(e.message).slice(0,100)+'. Use the official EV Trading Labs download page and permitted local files if browser access is restricted.';}
- finally{if(controller===active)controller=null;evLoad.disabled=false;evCancel.disabled=true;if(n===generation){load.disabled=mode.disabled=false;view.disabled=!baseData;}}
 };
 window.addEventListener('message',event=>{
  const nonce=location.hash.slice(1),m=event.data;
