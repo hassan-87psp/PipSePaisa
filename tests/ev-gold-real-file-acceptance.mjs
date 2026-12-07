@@ -12,10 +12,12 @@ const live=await fetch('https://www.pipsepaisa.com/advancedcharts/local-gold-his
  console.log('LIVE_IMPORTER_EXACT_MATCH');
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage({acceptDownloads:true});
- await page.goto('https://evtradelabs.com/data',{waitUntil:'domcontentloaded',timeout:60000});
  const files=[];
  for(const year of [2024,2025]){
+  // Reset the page for each year: clicking the currently selected instrument on
+  // the previous page can deselect it and reveal all instrument downloads.
+  const page=await browser.newPage({acceptDownloads:true});
+  await page.goto('https://evtradelabs.com/data',{waitUntil:'domcontentloaded',timeout:60000});
   // Use actual visible controls rather than assuming a combined card title.
   for(const label of ['XAUUSD','M5',String(year)]){
    const control=page.getByRole('button',{name:label,exact:true});
@@ -50,7 +52,7 @@ try{
   assert.ok(Array.isArray(parsed)&&parsed.length>50000);
   for(const row of parsed){const stamp=Array.isArray(row)?row[0]:row.ts;assert.equal(new Date(stamp*1000).getUTCFullYear(),year);}
   files.push(json);console.log('EV_GOLD_FILE',year,'rows',parsed.length);
-  await download.delete();
+  await download.delete();await page.close();
  }
  const result=parseEVGoldFiles(files,'5');
  assert.equal(result.rows.length,100000);assert.ok(result.unique>=100000);
