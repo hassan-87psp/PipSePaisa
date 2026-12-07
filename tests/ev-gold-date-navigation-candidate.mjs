@@ -99,23 +99,30 @@ try{
  const date=frame.locator('#local-go-date'),nav=frame.locator('#local-date-status'),readout=frame.locator('#local-ohlc-readout'),range=frame.locator('#local-visible-range');
  const byTime=new Map(result.rows.map(r=>[r.time,r]));
  async function checkReadout(){const v=await readout.evaluate(e=>({...e.dataset}));const expected=byTime.get(Number(v.time));assert.ok(expected,'Crosshair time must identify genuine candle');for(const k of ['open','high','low','close'])assert.equal(Number(v[k]),expected[k],k+' must match original source');assert.ok(Number.isFinite(Number(v.cursorPrice)));return v;}
- async function checkVisible(t){await range.evaluate((e,t)=>{if(!(Number(e.dataset.first)<=t&&Number(e.dataset.last)>=t))throw Error('Selected candle outside visible range');},t);}
- async function checkMouse(){const p=await chart.boundingBox();await viewer.mouse.move(p.x+p.width*.5,p.y+p.height*.35);const a=await checkReadout();await viewer.mouse.move(p.x+p.width*.5,p.y+p.height*.65);const b=await checkReadout();assert.equal(a.time,b.time);assert.ok(Number(a.cursorPrice)>Number(b.cursorPrice),'Price scale must decrease downwards');}
+ async function checkVisible(t){let v;for(let i=0;i<60;i++){v=await range.evaluate(e=>({...e.dataset}));if(Number(v.first)<=t&&Number(v.last)>=t)return;await viewer.waitForTimeout(50);}assert.fail('Selected candle '+t+' outside actual visible range '+JSON.stringify(v));}
+ async function checkMouse(target){const p=await chart.boundingBox();let x=p.width*.5,y=p.height*.5;
+ if(target){let xy;for(let i=0;i<60;i++){xy=await nav.evaluate(e=>({...e.dataset}));if(Number.isFinite(Number(xy.targetX))&&Number.isFinite(Number(xy.targetY)))break;await viewer.waitForTimeout(50);}x=Number(xy.targetX);y=Number(xy.targetY);assert.ok(x>=0&&x<p.width&&y>=0&&y<p.height,'Known candle coordinate must be inside rendered pane');}
+ const delta=Math.min(30,y,p.height-y-1);assert.ok(delta>=1);
+ await viewer.mouse.move(p.x+x,p.y+y-delta);await viewer.waitForTimeout(30);const a=await checkReadout();
+ await viewer.mouse.move(p.x+x,p.y+y+delta);await viewer.waitForTimeout(30);const b=await checkReadout();
+ assert.equal(a.time,b.time);assert.ok(Number(a.cursorPrice)>Number(b.cursorPrice),'Price scale must decrease downwards');
+ if(target){await viewer.mouse.move(p.x+x,p.y+y);await viewer.waitForTimeout(30);const q=await checkReadout();assert.equal(Number(q.time),target.time,'Pointer must select exact genuine target candle');const perPixel=Math.abs(Number(a.cursorPrice)-Number(b.cursorPrice))/(2*delta);assert.ok(Math.abs(Number(q.cursorPrice)-target.close)<=perPixel*2+0.001,'Coordinate conversion must match known close within two physical pixels');}
+ }
  const beforeNavigation=await frame.locator('#local-chart').screenshot();
  await frame.locator('#local-date-oldest').click();
  assert.match(await nav.innerText(),/Selected candle: 2024-08-04T23:55:00/);
  assert.equal(await date.inputValue(),'2024-08-04T23:55');
  await viewer.waitForTimeout(150);
- await checkVisible(result.rows[0].time);await checkMouse();
+ await checkVisible(result.rows[0].time);await checkMouse(result.rows[0]);
  const oldScreenshot=await frame.locator('#local-chart').screenshot();
  assert.notDeepEqual(oldScreenshot,beforeNavigation,'Oldest navigation must change the rendered chart');
  await frame.locator('#local-date-latest').click();
  assert.match(await nav.innerText(),/Selected candle: 2025-12-31T21:55:00/);
- await checkVisible(result.rows.at(-1).time);await checkMouse();
+ await checkVisible(result.rows.at(-1).time);await checkMouse(result.rows.at(-1));
  await date.fill('2025-06-02T12:00');
  await frame.locator('#local-date-go').click();
  const expected=result.rows.reduce((a,b)=>Math.abs(b.time-Date.parse('2025-06-02T12:00:00Z')/1000)<Math.abs(a.time-Date.parse('2025-06-02T12:00:00Z')/1000)?b:a);
- assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());await checkVisible(expected.time);await checkMouse();
+ assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());await checkVisible(expected.time);await checkMouse(expected);
  await viewer.mouse.wheel(0,-200);await viewer.waitForTimeout(100);await checkMouse();
  const p=await chart.boundingBox();await viewer.mouse.down();await viewer.mouse.move(p.x+p.width*.6,p.y+p.height*.65,{steps:8});await viewer.mouse.up();await viewer.waitForTimeout(100);await checkMouse();
  assert.deepEqual(desktopErrors,[]);console.log('GENUINE_CROSSHAIR_OHLC_VISIBLE_RANGE_PRICE_DIRECTION_PASS');
