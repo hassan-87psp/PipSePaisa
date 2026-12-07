@@ -1,0 +1,23 @@
+name: EV Gold real private file acceptance
+on:
+  pull_request:
+    paths:
+      - 'tests/ev-gold-real-file-acceptance.mjs'
+      - '.github/workflows/ev-gold-real-file-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-file:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/ev-gold-real-file-acceptance.mjs
