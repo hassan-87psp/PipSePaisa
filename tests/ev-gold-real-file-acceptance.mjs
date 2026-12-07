@@ -28,17 +28,14 @@ try{
    }
   }
   await page.waitForLoadState('networkidle',{timeout:12000}).catch(()=>{});
-  const candidates=page.locator('button,a[download],a[href]').filter({hasText:/download|descargar|\.json\.gz/i});
-  const details=await candidates.evaluateAll((nodes,year)=>nodes.filter(n=>n.getClientRects().length).map(n=>{let a=n;let scope='';for(let i=0;a&&i<5;i++,a=a.parentElement){const t=a.innerText||'';if(t.length>1200)break;if(t.includes('XAUUSD')&&/\\bM5\\b/.test(t)&&t.includes(String(year))){scope=t.slice(0,250);break;}}return {text:(n.innerText||'').slice(0,100),scope,tag:n.tagName};}),year);
-  console.log('EV_DOWNLOAD_CONTROLS',JSON.stringify(details.slice(0,20)));
-  const visible=candidates.and(page.locator(':visible'));
-  const matching=[];
-  for(let i=0;i<details.length;i++){if(details[i].scope&&/download|descargar|\.json\.gz/i.test(details[i].text)&&!/sign up|log in|register|zip all/i.test(details[i].text))matching.push(i);}
-  assert.equal(matching.length,1,'Expected exactly one visible download in selected XAUUSD/M5/year scope');
-  const button=visible.nth(matching[0]);
+  // The actual provider page exposes one single-file button and a separate ZIP button.
+  const button=page.getByRole('button',{name:'↓ Download',exact:true});
+  assert.equal(await button.count(),1,'Expected one single-file download control');
+  await button.waitFor({state:'visible',timeout:15000});
+  console.log('EV_SELECTED_CONTROLS',JSON.stringify(await page.locator('select').evaluateAll(nodes=>nodes.map(n=>({value:n.value,label:n.selectedOptions[0]?.textContent})))));
   const [download]=await Promise.all([page.waitForEvent('download',{timeout:60000}),button.click()]);
   const name=download.suggestedFilename();
-  assert.match(name,/\.json\.gz$/i);
+  console.log('EV_FILENAME',name);assert.match(name,/\.json\.gz$/i);assert.match(name,/XAUUSD/i);assert.match(name,/(?:^|[-_])M5(?:[-_.]|$)/i);assert.ok(name.includes(String(year)));
   const path=await download.path();
   const data=readFileSync(path);
   assert.ok(data.length<=32*1024*1024);
