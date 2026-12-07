@@ -1,0 +1,30 @@
+import {createSavedHistoryStore,parseOwnedHistory} from './owner-saved-history.mjs?v=1';
+export function mountSavedHistoryPanel({doc,owner,authorize,isCurrent,signal,onOpen,onClear}){
+ const container=doc.createElement('section');container.id='saved-history-panel';
+ const toggle=doc.createElement('button');toggle.type='button';toggle.textContent='Saved private history';toggle.setAttribute('aria-expanded','false');
+ const controls=doc.createElement('div');controls.hidden=true;controls.className='saved-history-controls';
+ const note=doc.createElement('p');note.textContent='Encrypted on this browser only. Use your own lawfully created XAUUSD bid candle JSON. Third-party EV data remains session-only. A separate passphrase is required to reopen; losing it means losing the saved data. Online owner authorization is required before unlocking.';
+ const file=doc.createElement('input');file.type='file';file.accept='.json';file.id='saved-history-file';file.setAttribute('aria-label','Owner-created historical JSON');
+ const rights=doc.createElement('input');rights.type='checkbox';rights.id='saved-history-rights';const label=doc.createElement('label');label.append(rights,' I created this dataset and have private persistence rights.');
+ const pass=doc.createElement('input');pass.type='password';pass.autocomplete='off';pass.id='saved-history-passphrase';pass.placeholder='Separate cache passphrase';pass.setAttribute('aria-label','Separate cache passphrase');
+ const slots=doc.createElement('select');slots.id='saved-history-slot';slots.setAttribute('aria-label','Saved timeframe');
+ const status=doc.createElement('div');status.id='saved-history-state';status.setAttribute('role','status');
+ const evict=doc.createElement('input');evict.type='checkbox';const evictLabel=doc.createElement('label');evictLabel.append(evict,' Allow replacing least-recently-used datasets owned by me when full.');
+ const buttons=doc.createElement('div');buttons.className='saved-history-actions';
+ const store=createSavedHistoryStore({owner,authorize,signal});let op=null,dead=false;
+ const alive=()=>!dead&&!signal.aborted&&isCurrent();
+ function button(id,title,fn){const e=doc.createElement('button');e.type='button';e.id=id;e.textContent=title;e.onclick=fn;buttons.append(e);return e;}
+ function msg(s){if(alive())status.textContent=s;}
+ async function refresh(a){const rows=await store.list({signal:a});if(!alive()||a?.aborted)return;const last=slots.value;slots.replaceChildren();for(const row of rows){const o=doc.createElement('option');o.value=row.resolution;o.textContent=row.resolution+' · '+(row.bytes/1048576).toFixed(2)+' MiB · '+new Date(row.lastAccess).toLocaleString();slots.append(o);}if(rows.some(r=>r.resolution===last))slots.value=last;if(!rows.length){const o=doc.createElement('option');o.value='';o.textContent='No saved datasets';slots.append(o);}return rows;}
+ async function execute(work){if(op||!alive())return;op=new AbortController();const a=op.signal;for(const e of [save,open,remove,clear,reload])e.disabled=true;cancel.disabled=false;const password=pass.value;pass.value='';try{await work(a,password);}catch(e){msg(String(e.message||'Saved history unavailable').slice(0,200));}finally{op=null;if(alive()){for(const e of [save,open,remove,clear,reload])e.disabled=false;cancel.disabled=true;}}}
+ const reload=button('saved-history-refresh','Refresh',()=>void execute(async a=>{await refresh(a);msg('Saved slots refreshed.');}));
+ const save=button('saved-history-save','Save / replace',()=>void execute(async(a,password)=>{if(!rights.checked||!file.files[0])throw Error('Choose your own permitted file and confirm persistence rights.');msg('Validating and encrypting…');const value=await parseOwnedHistory(file.files[0],{signal:a});const result=await store.save(value,password,{signal:a,evictOldest:evict.checked});file.value='';rights.checked=false;await refresh(a);msg(result.count.toLocaleString()+' candles saved · '+(result.bytes/1048576).toFixed(2)+' MiB encrypted.');}));
+ const open=button('saved-history-open','Unlock & open',()=>void execute(async(a,password)=>{if(!slots.value)throw Error('Choose a saved timeframe.');msg('Authorizing and decrypting…');const value=await store.open(slots.value,password,{signal:a});if(!alive()||a.aborted)return;onOpen(value);const m=value.metadata;msg(m.count.toLocaleString()+' candles · owner-declared source · '+new Date(m.earliest*1000).toISOString()+' — '+new Date(m.latest*1000).toISOString());}));
+ const remove=button('saved-history-delete','Delete selected',()=>void execute(async a=>{if(!slots.value)throw Error('Choose a saved timeframe.');await store.remove(slots.value,{signal:a});onClear();await refresh(a);msg('Selected dataset removed.');}));
+ const clear=button('saved-history-clear','Clear my saved history',()=>void execute(async a=>{await store.clear({signal:a});onClear();await refresh(a);msg('Your encrypted saved datasets removed.');}));
+ const cancel=button('saved-history-cancel','Cancel',()=>op?.abort());cancel.disabled=true;
+ const example=doc.createElement('details'),summary=doc.createElement('summary'),pre=doc.createElement('pre');summary.textContent='Required file format';pre.textContent=JSON.stringify({metadata:{format:'psp-owned-history-v1',instrument:'XAUUSD',provider:'owner-created',upstream:'self-declared',resolution:'5',priceBasis:'bid',timezone:'UTC',rights:'owner-declared-private-persistence'},rows:[]},null,2)+'\nRows must be your genuine chronological [UTC seconds,open,high,low,close] observations; an empty dataset is rejected.';example.append(summary,pre);
+ controls.append(note,file,label,pass,slots,evictLabel,buttons,status,example);container.append(toggle,controls);
+ toggle.onclick=()=>{controls.hidden=!controls.hidden;toggle.setAttribute('aria-expanded',String(!controls.hidden));if(!controls.hidden)void execute(async a=>{await refresh(a);msg('Choose a dataset or save your own permitted file.');});};
+ return {element:container,dispose(){dead=true;op?.abort();pass.value='';file.value='';container.remove();}};
+}
