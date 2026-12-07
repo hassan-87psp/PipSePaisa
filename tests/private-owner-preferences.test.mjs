@@ -56,8 +56,8 @@ test('Gold historical viewer reaches exactly 100k via bounded pages and distingu
  const nonce='fixture-history-nonce-123456',requests=[];let receive,visible,shown=[],range={from:30,to:80};
  const parent={postMessage:m=>requests.push(m)};
  const timeScale={getVisibleLogicalRange:()=>range,setVisibleLogicalRange:r=>{range=r;visible(r)},fitContent:()=>{},subscribeVisibleLogicalRangeChange:f=>{visible=f}};
- const window={parent,LightweightCharts:{},addEventListener:(type,f)=>{if(type==='message')receive=f}};
- runInNewContext(source,{window,parent,location:{hash:'#'+nonce},document:{getElementById:id=>nodes[id]},LightweightCharts:{CandlestickSeries:{},createChart:()=>({addSeries:()=>({setData:r=>{shown=r;visible({from:0,to:50})}}),timeScale:()=>timeScale})},setTimeout:()=>1,clearTimeout:()=>{}});
+ const window={parent,LightweightCharts:{},dispatchEvent(){},addEventListener:(type,f)=>{if(type==='message')receive=f}};
+ runInNewContext(source,{window,parent,location:{hash:'#'+nonce,search:''},URLSearchParams,Event,document:{body:{dataset:{}},getElementById:id=>nodes[id]},LightweightCharts:{CandlestickSeries:{},createChart:()=>({applyOptions(){},addSeries:()=>({setData:r=>{shown=r;visible({from:0,to:50})}}),timeScale:()=>timeScale})},setTimeout:()=>1,clearTimeout:()=>{}});
  const base=Date.UTC(2025,0,1),width=3600000;
  function respond(count){const req=requests.at(-1),before=req.query.before??base;const bars=Array.from({length:count},(_,i)=>({time:before-(count-i)*width,open:2000,high:2001,low:1999,close:2000}));receive({source:parent,origin:'https://www.pipsepaisa.com',data:{type:'psp-gold-history-result',nonce,id:req.id,ok:true,page:{resolution:'60',priceBasis:'bid',live:false,bars,nextBefore:bars[0]?.time??null}}});}
  assert.equal(requests[0].query.limit,1000);

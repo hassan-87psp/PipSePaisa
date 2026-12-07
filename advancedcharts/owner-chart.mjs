@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=2-cancel';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory} from './gold-history-bridge.mjs?v=6-details';
+import {mountGoldHistory} from './gold-history-bridge.mjs?v=7-theme';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -13,7 +13,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  if(syncTimeframe)syncTimeframe.onchange=()=>{for(const pane of extraFrames)syncPane(pane);};
  const historyHost=doc.getElementById('gold-history-host'),historyToggle=doc.getElementById('gold-history-toggle');let historyDispose=null;
  function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle){historyToggle.setAttribute('aria-pressed','false');historyToggle.textContent='Gold History';historyToggle.title='Switch to separate private Gold historical sources';}toggle.disabled=!granted;if(layout)layout.disabled=!granted;}
- if(historyToggle&&historyHost)historyToggle.onclick=()=>{if(!granted)return;if(historyDispose){closeHistory();return;}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Back to native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc});};
+ if(historyToggle&&historyHost)historyToggle.onclick=()=>{if(!granted)return;if(historyDispose){closeHistory();return;}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc});};
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
