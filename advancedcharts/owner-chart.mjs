@@ -1,3 +1,4 @@
+import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=1';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
 import {mountGoldHistory} from './gold-history-bridge.mjs?v=4-local';
@@ -16,16 +17,10 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
- let archiveBusy=false;
- async function olderArchive(event){
-  if(archiveBusy)return;
-  const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data,q=m.query;
-  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||!['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD'].includes(q.symbol)||!['1m','5m','15m','30m','1h','4h','1d'].includes(q.interval)||!Number.isSafeInteger(q.before)||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||![q.open,q.high,q.low,q.close].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0)||typeof q.source!=='string'||q.source.length>120)return;
-  archiveBusy=true;let result;
-  try{const {data,error}=await client.rpc('psp_market_archive_older_v1',{p_symbol:q.symbol,p_interval:q.interval,p_before:q.before,p_limit:q.limit,p_open:q.open,p_high:q.high,p_low:q.low,p_close:q.close,p_source:q.source});if(error)throw Error('Archive unavailable');result={ok:true,value:data};}
-  catch{result={ok:false};}
-  finally{archiveBusy=false;}
-  if(active(n,id)&&target===frame)target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*');
+ const archiveBridge=createOwnerArchiveBridge({client});
+ function olderArchive(event){
+  const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data;
+  return archiveBridge.load({owner:id,requestId:m.requestId,query:m.query,isCurrent:()=>active(n,id)&&target===frame&&nonce===frameNonce,reply:result=>target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*')});
  }
  function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
@@ -43,7 +38,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
  function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames)pane.remove();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
-  clearExtra();if(layout)layout.disabled=true;
+  archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
   ++epoch;granted=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function call(mode,nonce,signal){
