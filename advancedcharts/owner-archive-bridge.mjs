@@ -31,7 +31,12 @@ export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=
   const key=JSON.stringify(q);
   let result;
   try{
-   const saved=cache.get(key);if(saved&&clock()-saved.time<ttl){cache.delete(key);cache.set(key,saved);result=saved.page;}
+   const saved=cache.get(key);if(saved&&clock()-saved.time<ttl){
+    // Authorization must remain server-verified even on a cached page hit.
+    let gate=client.rpc('psp_private_chart_access_v1');if(typeof gate?.abortSignal==='function')gate=gate.abortSignal(controller.signal);
+    const {data,error}=await gate;if(error||data!==true){cache.clear();throw Error('Access denied');}if(!current())return;
+    cache.delete(key);cache.set(key,saved);result=saved.page;
+   }
    else{
     cache.delete(key);
     const args={p_symbol:q.symbol,p_interval:q.interval,p_before:q.before,p_limit:q.limit,p_open:q.open,p_high:q.high,p_low:q.low,p_close:q.close,p_source:q.source};
