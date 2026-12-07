@@ -108,6 +108,7 @@ try{
  const unexpectedUploads=[];
  viewer.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))unexpectedUploads.push(r.method());});
  const frame=await openFixture(viewer,1);
+ const desktopCDP=await viewer.context().newCDPSession(viewer);const desktopHeap=async()=>{await desktopCDP.send('HeapProfiler.collectGarbage');return (await desktopCDP.send('Runtime.getHeapUsage')).usedSize;};const desktopBefore=await desktopHeap();
  await frame.locator('#local-import-toggle').click({timeout:30000});
  await frame.locator('#local-timeframe').selectOption('5');
  await frame.locator('#local-files').setInputFiles(buffers);
@@ -115,6 +116,7 @@ try{
  const started=Date.now();
  await frame.locator('#local-load').click();
  await frame.locator('#local-status').filter({hasText:/100,000 displayed \/ 142,099 unique candles/}).waitFor({timeout:30000});
+ const desktopLoaded=await desktopHeap();
  const chart=frame.locator('#local-chart canvas').first();
  await chart.waitFor({state:'visible',timeout:10000});
  assert.ok(await chart.evaluate(c=>c.width>0&&c.height>0));
@@ -135,23 +137,25 @@ try{
  assert.equal(a.time,b.time);assert.ok(Number(a.cursorPrice)>Number(b.cursorPrice),'Price scale must decrease downwards');
  if(target){await viewer.mouse.move(p.x+x,p.y+y);await viewer.waitForTimeout(30);const q=await checkReadout();assert.equal(Number(q.time),target.time,'Pointer must select exact genuine target candle');const perPixel=Math.abs(Number(a.cursorPrice)-Number(b.cursorPrice))/(2*delta);assert.ok(Math.abs(Number(q.cursorPrice)-target.close)<=perPixel*2+0.001,'Coordinate conversion must match known close within two physical pixels');}
  }
+ async function checkScale(target){const p=await chart.boundingBox(),v=await range.evaluate(e=>({...e.dataset})),xy=await nav.evaluate(e=>({...e.dataset}));const visibleRows=result.rows.filter(r=>r.time>=Number(v.first)&&r.time<=Number(v.last));assert.ok(visibleRows.length);const hi=Math.max(...visibleRows.map(r=>r.high)),lo=Math.min(...visibleRows.map(r=>r.low));const x=Number(xy.targetX);assert.ok(x>=0&&x<p.width);await viewer.mouse.move(p.x+x,p.y+5);await viewer.waitForTimeout(30);const top=await checkReadout();await viewer.mouse.move(p.x+x,p.y+p.height-5);await viewer.waitForTimeout(30);const bottom=await checkReadout();assert.equal(Number(top.time),target.time);assert.equal(Number(bottom.time),target.time);const tolerance=Math.abs(Number(top.cursorPrice)-Number(bottom.cursorPrice))/(p.height-10)*6+0.001;assert.ok(Number(top.cursorPrice)+tolerance>=hi,'Visible high must fit automatic price scale');assert.ok(Number(bottom.cursorPrice)-tolerance<=lo,'Visible low must fit automatic price scale');}
  const beforeNavigation=await frame.locator('#local-chart').screenshot();
  await frame.locator('#local-date-oldest').click();
  assert.match(await nav.innerText(),/Selected candle: 2024-08-04T23:55:00/);
  assert.equal(await date.inputValue(),'2024-08-04T23:55');
  await viewer.waitForTimeout(150);
- await checkVisible(result.rows[0].time);await checkMouse(result.rows[0]);
+ await checkVisible(result.rows[0].time);await checkMouse(result.rows[0]);await checkScale(result.rows[0]);
  const oldScreenshot=await frame.locator('#local-chart').screenshot();
  assert.notDeepEqual(oldScreenshot,beforeNavigation,'Oldest navigation must change the rendered chart');
  await frame.locator('#local-date-latest').click();
  assert.match(await nav.innerText(),/Selected candle: 2025-12-31T21:55:00/);
- await checkVisible(result.rows.at(-1).time);await checkMouse(result.rows.at(-1));
+ await checkVisible(result.rows.at(-1).time);await checkMouse(result.rows.at(-1));await checkScale(result.rows.at(-1));
  await date.fill('2025-06-02T12:00');
  await frame.locator('#local-date-go').click();
  const expected=result.rows.reduce((a,b)=>Math.abs(b.time-Date.parse('2025-06-02T12:00:00Z')/1000)<Math.abs(a.time-Date.parse('2025-06-02T12:00:00Z')/1000)?b:a);
- assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());await checkVisible(expected.time);await checkMouse(expected);
+ assert.equal(await nav.innerText(),'Selected candle: '+new Date(expected.time*1000).toISOString());await checkVisible(expected.time);await checkMouse(expected);await checkScale(expected);
  await viewer.mouse.wheel(0,-200);await viewer.waitForTimeout(100);await checkMouse();
  const p=await chart.boundingBox();await viewer.mouse.down();await viewer.mouse.move(p.x+p.width*.6,p.y+p.height*.65,{steps:8});await viewer.mouse.up();await viewer.waitForTimeout(100);await checkMouse();
+ const desktopNavigated=await desktopHeap();
  assert.deepEqual(desktopErrors,[]);console.log('GENUINE_CROSSHAIR_OHLC_VISIBLE_RANGE_PRICE_DIRECTION_PASS');
  await date.fill('2000-01-01T00:00');
  await frame.locator('#local-date-go').click();
@@ -162,6 +166,37 @@ try{
  console.log('CANDIDATE_DATE_NAVIGATION_AND_DISPOSAL_PASS');
  assert.equal(await frame.locator('#local-history').isVisible(),false);
  assert.equal(await frame.locator('#local-files').evaluate(e=>e.files.length),0);
+ const desktopClosed=await desktopHeap();
+ // Reopen the actual chart, load the same genuine source files and dispose again.
+ await frame.locator('#local-import-toggle').click();
+ await frame.locator('#local-timeframe').selectOption('5');
+ await frame.locator('#local-files').setInputFiles(buffers);
+ await frame.locator('#local-confirm').check();
+ await frame.locator('#local-load').click();
+ await frame.locator('#local-status').filter({hasText:/100,000 displayed \/ 142,099 unique candles/}).waitFor({timeout:30000});
+ assert.ok(await chart.isVisible());const desktopReopened=await desktopHeap();
+ await frame.locator('#local-import-toggle').click();
+ assert.equal(await frame.locator('#local-chart canvas').count(),0);
+ assert.equal(await frame.locator('#local-files').evaluate(e=>e.files.length),0);
+ const desktopReclosed=await desktopHeap();
+ // Delay the real File stream in this test only so an in-flight cancellation is deterministic.
+ // No change to file contents or production code. The input is actual downloaded JSON.
+ await frame.locator('html').evaluate(()=>{const original=File.prototype.stream;globalThis.__historyOriginalStream=original;File.prototype.stream=function(){const inner=original.call(this).getReader();let stopped=false;return new ReadableStream({async pull(out){document.documentElement.dataset.historyReadStarted='1';await new Promise(r=>setTimeout(r,1000));if(stopped)return;const n=await inner.read();if(stopped)return;if(n.done)out.close();else out.enqueue(n.value);},cancel(){stopped=true;document.documentElement.dataset.historyReadCancelled='1';return inner.cancel();}});};});
+ await frame.locator('#local-import-toggle').click();
+ await frame.locator('#local-timeframe').selectOption('5');
+ await frame.locator('#local-files').setInputFiles({name:'XAUUSD-M5-2024.json',mimeType:'application/json',buffer:Buffer.from(files[0])});
+ await frame.locator('#local-confirm').check();
+ await frame.locator('#local-load').click();
+ await frame.locator('html[data-history-read-started="1"]').waitFor({state:'attached',timeout:5000});
+ await frame.locator('#local-import-toggle').click();
+ await frame.locator('html[data-history-read-cancelled="1"]').waitFor({state:'attached',timeout:5000});
+ await viewer.waitForTimeout(1100);
+ assert.equal(await frame.locator('#local-chart canvas').count(),0);
+ assert.equal(await frame.locator('#local-files').evaluate(e=>e.files.length),0);
+ assert.equal(await frame.locator('#local-status').innerText(),'No files imported.');
+ await frame.locator('html').evaluate(()=>{File.prototype.stream=globalThis.__historyOriginalStream;delete globalThis.__historyOriginalStream;});
+ assert.deepEqual(desktopErrors,[]);
+ console.log('DESKTOP_HEAP_AND_CANCELLATION_PASS',JSON.stringify({desktopBefore,desktopLoaded,desktopNavigated,desktopClosed,desktopReopened,desktopReclosed,scope:'page target JS heap after forced GC, not total browser memory',reopened:true,realFileStreamCancelled:true}));
  assert.deepEqual(unexpectedUploads,[]);
  console.log('EV_GOLD_BROWSER_RENDER_ACCEPTANCE',JSON.stringify({rows:100000,elapsedMs:Date.now()-started,sandbox:'allow-scripts',uploads:unexpectedUploads.length,clearedOnClose:true}));
  await viewer.close();
