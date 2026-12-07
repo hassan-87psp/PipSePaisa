@@ -1,4 +1,4 @@
-import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=1';
+import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=2-details';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const widths=Object.freeze({'1':60000,'5':300000,'15':900000,'30':1800000,'60':3600000,'240':14400000,D:86400000});
@@ -32,8 +32,8 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc}){
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
  let ready=false;frame.addEventListener('load',()=>{ready=true;});
- const authorize=async()=>{if(!current())return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current();};
+ const authorize=async()=>{if(!current()||win.navigator.onLine===false)return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current()&&win.navigator.onLine!==false;};
  const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
- win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
- return ()=>{closed=true;controller.abort();panel.dispose();win.removeEventListener('message',receive);frame.remove();};
+ const offline=()=>panel.lock();win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
+ return ()=>{closed=true;controller.abort();panel.dispose();win.removeEventListener('offline',offline);win.removeEventListener('message',receive);frame.remove();};
 }
