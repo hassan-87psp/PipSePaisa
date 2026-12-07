@@ -86,3 +86,17 @@ test('Gold historical viewer reaches exactly 100k via bounded pages and distingu
  const beforeOlder=requests.length;nodes.older.onclick();assert.equal(requests.length,beforeOlder+1);respond(1000);assert.equal(shown.length,2000);
 
 });
+
+test('private local EV Gold history validates 100k cap and rejects conflicting data',async()=>{
+ const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+ const context={document:{getElementById:()=>null}};
+ runInNewContext(readFileSync(new URL('../advancedcharts/local-gold-history.js',import.meta.url),'utf8'),context);
+ const {parseEVGoldFiles}=context.PSPLocalGoldHistory,base=Date.UTC(2023,0,1)/1000;
+ const rows=Array.from({length:100002},(_,i)=>({ts:base+i*300,o:2000,h:2002,l:1998,c:2001}));
+ const result=parseEVGoldFiles([JSON.stringify(rows.slice(0,50001)),JSON.stringify(rows.slice(50000))],'5');
+ assert.equal(result.unique,100002);assert.equal(result.duplicates,1);assert.equal(result.rows.length,100000);assert.equal(result.rows[0].time,base+600);assert.equal(result.rows.at(-1).time,base+100001*300);
+ assert.throws(()=>parseEVGoldFiles([JSON.stringify([rows[0],{...rows[0],c:2002}])],'5'),/Conflicting duplicate/);
+ assert.throws(()=>parseEVGoldFiles([JSON.stringify([{...rows[0],ts:base+1}])],'5'),/Invalid UTC/);
+ assert.throws(()=>parseEVGoldFiles([JSON.stringify([{...rows[0],h:1999}])],'5'),/Invalid UTC/);
+ assert.throws(()=>parseEVGoldFiles([JSON.stringify([{...rows[0],o:'2000'}])],'5'),/Invalid UTC/);
+});
