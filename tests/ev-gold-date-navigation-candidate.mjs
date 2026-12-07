@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {gunzipSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
@@ -7,10 +8,22 @@ const context={document:{getElementById:()=>null}};
 const importer=readFileSync('advancedcharts/local-gold-history.js','utf8');
 runInNewContext(importer,context);
 const {parseEVGoldFiles}=context.PSPLocalGoldHistory;
-const live=await fetch('https://www.pipsepaisa.com/advancedcharts/local-gold-history.js?v=1',{cache:'no-store',signal:AbortSignal.timeout(20000)});
- assert.ok(live.ok);const liveSource=await live.text();assert.ok(liveSource.includes('parseEVGoldFiles'));assert.notEqual(liveSource,importer,'Candidate must differ from currently deployed importer');
- console.log('CANDIDATE_IMPORTER_TEST: actual live HTML and provider files, candidate JS intercepted explicitly');
+// Candidate assets served byte-for-byte from this checkout, not production.
+const allowed=new Map([['gold-history.html','text/html'],['gold-history.css','text/css'],['gold-history-view.js','application/javascript'],['local-gold-history.js','application/javascript']]);
+const served=new Map();
+const server=createServer((req,res)=>{
+ const u=new URL(req.url,'http://127.0.0.1');
+ if(u.pathname==='/fixture'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html#fixture-history-nonce-123456" style="width:98vw;height:90vh;border:0"></iframe>');return;}
+ const name=u.pathname.split('/').at(-1);
+ if(u.pathname!=='/advancedcharts/'+name||!allowed.has(name)||req.method!=='GET'){res.writeHead(404);res.end();return;}
+ served.set(name,(served.get(name)||0)+1);
+ res.writeHead(200,{'content-type':allowed.get(name)+'; charset=utf-8','cache-control':'no-store'});
+ res.end(readFileSync('advancedcharts/'+name));
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const fixture='http://127.0.0.1:'+server.address().port+'/fixture';
 const browser=await chromium.launch({headless:true});
+console.log('CANDIDATE_LOCAL_EXACT_ASSETS_OPAQUE_SANDBOX');
 try{
  const files=[],buffers=[];
  for(const year of [2024,2025]){
@@ -60,18 +73,14 @@ try{
  // Exercise the actual deployed local importer in an opaque sandbox, as mounted by
  // the owner bridge. Only the parent fixture is intercepted; chart assets are live.
  const viewer=await browser.newPage({viewport:{width:1440,height:900}});
- let desktopCandidateServed=0;
  viewer.on('pageerror',e=>console.log('CANDIDATE_DESKTOP_PAGE_ERROR',e.message));
- viewer.on('requestfailed',r=>console.log('CANDIDATE_DESKTOP_REQUEST_FAILED',new URL(r.url()).pathname,r.failure()?.errorText));
- await viewer.route(/\/advancedcharts\/local-gold-history\.js(?:\?|$)/,async r=>{desktopCandidateServed++;console.log('CANDIDATE_DESKTOP_SCRIPT_SERVED');await r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',headers:{'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'},body:importer});});
  const unexpectedUploads=[];
  viewer.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))unexpectedUploads.push(r.method());});
- const fixture='https://www.pipsepaisa.com/__history_render_acceptance_fixture__';
- await viewer.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=4-local#fixture-history-nonce-123456" style="width:1380px;height:800px;border:0"></iframe>'}));
- await viewer.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
+ await viewer.goto(fixture,{waitUntil:'load',timeout:60000});
  const frame=viewer.frameLocator('iframe[title="Gold history fixture"]');
- assert.equal(desktopCandidateServed,1,'Candidate asset must be served');
- await frame.locator('#local-go-date').waitFor({state:'attached',timeout:10000});
+ await frame.locator('#local-go-date').waitFor({state:'attached',timeout:15000});
+ assert.equal(served.get('local-gold-history.js'),1);
+ assert.equal(await viewer.locator('iframe').getAttribute('sandbox'),'allow-scripts');
  await frame.locator('#local-import-toggle').click({timeout:30000});
  await frame.locator('#local-timeframe').selectOption('5');
  await frame.locator('#local-files').setInputFiles(buffers);
@@ -116,17 +125,13 @@ try{
 
  // Repeat with a mobile Chromium viewport and real touch input, not a mocked dataset.
  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
- let mobileCandidateServed=0;
  mobile.on('pageerror',e=>console.log('CANDIDATE_MOBILE_PAGE_ERROR',e.message));
- mobile.on('requestfailed',r=>console.log('CANDIDATE_MOBILE_REQUEST_FAILED',new URL(r.url()).pathname,r.failure()?.errorText));
- await mobile.route(/\/advancedcharts\/local-gold-history\.js(?:\?|$)/,async r=>{mobileCandidateServed++;await r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',headers:{'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'},body:importer});});
  const mobileUploads=[];
  mobile.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))mobileUploads.push(r.method());});
- await mobile.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><iframe title="Gold history fixture" sandbox="allow-scripts" src="/advancedcharts/gold-history.html?v=4-local#fixture-history-nonce-123456" style="width:100%;height:780px;border:0"></iframe>'}));
- await mobile.goto(fixture,{waitUntil:'domcontentloaded',timeout:60000});
+ await mobile.goto(fixture,{waitUntil:'load',timeout:60000});
  const mf=mobile.frameLocator('iframe[title="Gold history fixture"]');
- assert.equal(mobileCandidateServed,1,'Mobile candidate asset must be served');
- await mf.locator('#local-go-date').waitFor({state:'attached',timeout:10000});
+ await mf.locator('#local-go-date').waitFor({state:'attached',timeout:15000});
+ assert.equal(served.get('local-gold-history.js'),2);
  const cdp=await mobile.context().newCDPSession(mobile);
  await cdp.send('Performance.enable');
  const heap=async()=>{const result=await cdp.send('Runtime.getHeapUsage');return result.usedSize;};
@@ -159,4 +164,4 @@ try{
  assert.ok([heapBefore,heapLoaded,heapAfter].every(Number.isFinite));
  console.log('EV_GOLD_MOBILE_BROWSER_ACCEPTANCE',JSON.stringify({rows:100000,viewport:'390x844',loadedMs,heapBefore,heapLoaded,heapAfter,heapScope:'page CDP target; not total browser or iframe process memory',uploads:mobileUploads.length,touchDrag:true,clearedFile:true}));
  await mobile.close();
-}finally{await browser.close();}
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
