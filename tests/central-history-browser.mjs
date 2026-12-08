@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {chromium} from 'playwright';
+import {chromium,firefox} from 'playwright';
 import os from 'node:os';
 const origin='https://www.pipsepaisa.com',root=origin+'/advancedcharts/',nonce='fixture-owner-1234567890';
 const parentHtml=`<!doctype html><html><body><div id="host" style="height:95vh;display:flex;flex-direction:column"></div><style>iframe{width:100%;flex:1;min-height:0;border:0}</style><script type="module">
 import {mountGoldHistory} from './gold-history-bridge.mjs';
-window.calls=[];window.recovered=false;window.delayM1=false;window.current=true;const capacity=Number(new URLSearchParams(location.search).get('capacity')||200);const perf=capacity>200;
+window.calls=[];window.failNext=0;window.latency=0;window.recovered=false;window.delayM1=false;window.current=true;const capacity=Number(new URLSearchParams(location.search).get('capacity')||200);const perf=capacity>200;
 const client={auth:{getSession:async()=>({data:{session:{user:{id:'fixture-owner'},access_token:'fixture.token'}}})},rpc:async()=>({data:true})};
 const start=perf?Date.UTC(2000,0,1):Date.UTC(2024,0,1);
 const widths={M1:60000,M2:120000,M3:180000,M5:300000,M10:600000,M15:900000,M30:1800000,M45:2700000,H1:3600000,H2:7200000,H3:10800000,H4:14400000,H6:21600000,H8:28800000,H12:43200000,D1:86400000};
 const width=q=>widths[q.target]||86400000;
 const begin=q=>Math.ceil(start/width(q))*width(q);
-const make=(q,i)=>({instrument:q.symbol,resolution:q.target,provider:'fixture',upstreamSource:'fixture-upstream',sourceSymbol:q.symbol,priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',volumeType:'none',volume:null,closed:true,completion:'closed',revision:'fixture',openTime:begin(q)+i*width(q),endTime:begin(q)+(i+1)*width(q),open:100,high:103,low:99,close:102});
+const make=(q,i)=>({instrument:q.symbol,resolution:q.target,provider:'fixture',upstreamSource:'fixture-upstream',sourceSymbol:q.symbol,priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',volumeType:'none',volume:null,closed:true,completion:'closed',revision:'fixture',openTime:begin(q)+i*width(q),endTime:begin(q)+(i+1)*width(q),open:100+(i%41)/10,high:103+(i%41)/10,low:99+(i%41)/10,close:102+(i%41)/10});
 const request=async(url,init)=>{
  const {mode,query:q}=JSON.parse(init.body);window.calls.push({mode,q,authorized:init.headers.Authorization==='Bearer fixture.token',cache:init.cache});
  if(mode==='gold-history')return {ok:false,status:503};
+ if(window.latency)await new Promise(r=>setTimeout(r,window.latency));
+ if(window.failNext){const status=window.failNext;window.failNext=0;return {ok:false,status};}
  if(window.delayM1&&q.target==='M1')await new Promise(r=>setTimeout(r,600));
  const w=width(q),origin=begin(q),lo=Math.max(0,Math.ceil((q.start-origin)/w)),hi=Math.max(lo,Math.min(capacity,Math.floor((q.end-origin)/w)));
  const size=perf?q.limit:q.direction==='backward'?80:1000;
@@ -27,16 +29,20 @@ const request=async(url,init)=>{
 };
 window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:()=>window.current,host:document.querySelector('#host'),win:window,doc:document,centralEnabled:true});
 </script></body></html>`;
-const browser=await chromium.launch({headless:true});
+const activeMode=process.argv.includes('--active'),engine=process.env.PSP_BROWSER==='firefox'?'firefox':'chromium',mobile=process.env.PSP_VIEWPORT==='mobile',tablet=process.env.PSP_VIEWPORT==='tablet';
+const browser=await (engine==='firefox'?firefox:chromium).launch({headless:true});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(['error','warning'].includes(m.type()))console.error('CONSOLE_'+m.type().toUpperCase(),m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
+ const page=await browser.newPage({viewport:mobile?{width:390,height:844}:tablet?{width:820,height:1180}:{width:1440,height:900},...(mobile&&engine==='chromium'?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(['error','warning'].includes(m.type()))console.error('CONSOLE_'+m.type().toUpperCase(),m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
  await page.route('https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js',r=>r.fulfill({contentType:'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js',import.meta.url))}));
  await page.route(root+'**',route=>{
   const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);if(name.includes('central-history'))console.log('MODULE_REQUEST',name,route.request().headers().origin??'no-origin');
   if(name==='__central-fixture')return route.fulfill({contentType:'text/html',body:parentHtml});
+  if(name==='__chart-probe.js')return route.fulfill({contentType:'application/javascript',body:`(()=>{const original=window.LightweightCharts;window.LightweightCharts={...original,createChart(...args){const chart=original.createChart(...args);window.__fixtureChart=chart;window.__crosshairEvents=0;chart.subscribeCrosshairMove(p=>{if(p.point&&p.time!==undefined&&p.seriesData.size)window.__crosshairEvents++;});return chart;}};})();`});
+  if(activeMode&&name==='gold-history.html')return route.fulfill({contentType:'text/html',body:readFileSync(new URL('../advancedcharts/gold-history.html',import.meta.url),'utf8').replace('<script defer src="./central-history-bundle.js','<script defer src="./__chart-probe.js"></script><script defer src="./central-history-bundle.js')});
   if(!/^[a-zA-Z0-9._-]+$/.test(name))return route.abort();
   try{return route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../advancedcharts/'+name,import.meta.url))});}catch{return route.abort();}
  });
+ if(!activeMode){
  const started=Date.now();await page.goto(root+'__central-fixture');
  const frame=page.frameLocator('iframe'),status=frame.locator('#status');
  try{await frame.getByRole('textbox',{name:'Historical instrument'}).waitFor({timeout:15000});}catch(e){console.error('CENTRAL_BOOT_DIAGNOSTICS',JSON.stringify({frames:page.frames().map(f=>f.url()),calls:await page.evaluate(()=>window.calls??null),status:await frame.locator('#status').textContent({timeout:2000}).catch(()=>null),errors}));throw e;}
@@ -100,4 +106,68 @@ try{
   await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);
  }
  assert.equal(results.length,5);assert.deepEqual(errors,[]);
+ }else{
+  const t=Date.now();await page.goto(root+'__central-fixture?capacity=1000000');
+  const f=page.frameLocator('iframe'),s=f.locator('#status');
+  await f.locator('#status[data-central-rows]').waitFor({timeout:20000});
+  await f.locator('#resolution').selectOption('M1');
+  await f.locator('#status[data-central-rows]').waitFor({timeout:15000});
+  const frame=page.frames().find(x=>x.url().includes('gold-history.html'));assert.ok(frame);
+  await frame.waitForFunction(()=>!!window.__fixtureChart);
+  const scale=()=>window.__fixtureChart.timeScale();
+  const metric=async cdp=>{
+   if(!cdp)return null;
+   const [r,d]=await Promise.all([cdp.send('Performance.getMetrics'),cdp.send('Memory.getDOMCounters')]);
+   return {heapUsed:r.metrics.find(x=>x.name==='JSHeapUsedSize')?.value??null,heapTotal:r.metrics.find(x=>x.name==='JSHeapTotalSize')?.value??null,documents:d.documents,nodes:d.nodes,listeners:d.jsEventListeners};
+  };
+  const cdp=engine==='chromium'?await page.context().newCDPSession(page):null;if(cdp)await cdp.send('Performance.enable');
+  const beforeMemory=await metric(cdp),nav=[];
+  const counts=()=>page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);
+  await page.evaluate(()=>{window.latency=45;});
+  await frame.evaluate(()=>{window.__frames=[];window.__longTasks=[];window.__sample=true;let prior;function tick(now){if(!window.__sample)return;if(prior!==undefined)window.__frames.push(now-prior);prior=now;requestAnimationFrame(tick);}requestAnimationFrame(tick);if(PerformanceObserver.supportedEntryTypes.includes('longtask')){window.__observer=new PerformanceObserver(l=>window.__longTasks.push(...l.getEntries().map(x=>x.duration)));window.__observer.observe({type:'longtask',buffered:false});}});
+  const box=await f.locator('#chart').boundingBox();assert.ok(box&&box.width>180&&box.height>80);
+  // Real pointer movement, wheel and dragging, while edge requests are in flight.
+  const gesture=async(i)=>{
+   const x=box.x+box.width*(0.35+(i%4)*0.08),y=box.y+box.height*0.55;
+   await page.mouse.move(x,y);await page.mouse.wheel(0,i%2?100:-100);
+   await page.mouse.down();await page.mouse.move(x+(i%2?-45:45),y,{steps:6});await page.mouse.up();
+   await page.mouse.move(x+18,y-15,{steps:4});
+  };
+  async function navigate(direction,i){
+   const attr=direction==='backward'?'data-central-first':'data-central-last',old=Number(await s.getAttribute(attr)),n=await counts(),start=Date.now();
+   await frame.evaluate(dir=>{const ts=window.__fixtureChart.timeScale(),len=Number(document.querySelector('#status').dataset.centralRows);ts.setVisibleLogicalRange(dir==='backward'?{from:5,to:85}:{from:len-85,to:len-5});},direction);
+   await gesture(i);
+   await s.evaluate((e,a)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{const v=Number(e.getAttribute(a.attr));if(a.direction==='backward'?v<a.old:v>a.old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Automatic edge retrieval failed: '+a.direction));},10000);}),{attr,old,direction});
+   assert.ok(await counts()>n);nav.push(Date.now()-start);
+  }
+  for(let i=0;i<18;i++)await navigate('backward',i);
+  for(let i=0;i<6;i++)await navigate('forward',i);
+  const sampled=await frame.evaluate(()=>{window.__sample=false;window.__observer?.disconnect();return {frames:window.__frames,longTasks:window.__longTasks,crosshair:window.__crosshairEvents};});
+  assert.ok(sampled.frames.length>=20);assert.ok(sampled.crosshair>0);
+  const sorted=sampled.frames.slice().sort((a,b)=>a-b),q=p=>sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*p))],mean=sorted.reduce((a,b)=>a+b,0)/sorted.length;
+  const memoryAfter=await metric(cdp),cached=Number(await s.getAttribute('data-central-cached-rows')),bytes=Number(await s.getAttribute('data-central-cache-bytes')),rendered=Number(await s.getAttribute('data-central-rows'));
+  assert.ok(cached<=64000&&rendered<=12000&&bytes<=2560000&&bytes===cached*40);
+  // Fail a backward request under 429 and 503; keep existing candles and retry exactly the failed page.
+  await page.evaluate(()=>{window.latency=0;});
+  for(const code of [429,503]){
+   await page.evaluate(code=>{window.failNext=code;},code);
+   const old=await s.getAttribute('data-central-first'),n=await counts();
+   await f.locator('#older').click();await s.getByText('Historical connection unavailable · Retry',{exact:true}).waitFor({timeout:10000});
+   assert.equal(await s.getAttribute('data-central-first'),old);assert.ok(Number(await s.getAttribute('data-central-rows'))>0);
+   await f.locator('#retry').click();await s.evaluate((e,old)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{if(e.dataset.centralFirst!==old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Failed page did not retry'));},10000);}),old);
+   assert.ok(await counts()>=n+2);
+  }
+  // Test every selector against the real renderer, with a small 200-row fixture to avoid date overflow.
+  await page.goto(root+'__central-fixture');await f.locator('#status[data-central-rows]').waitFor({timeout:15000});
+  const timings={};for(const target of await f.locator('#resolution option').evaluateAll(o=>o.map(x=>x.value))){
+   const start=Date.now();await f.locator('#resolution').selectOption(target);await f.locator('#status[data-central-rows]').waitFor({timeout:15000});timings[target]=Date.now()-start;
+  }
+  await f.getByRole('textbox',{name:'Historical instrument'}).fill('EURUSD');await f.getByRole('textbox',{name:'Historical instrument'}).press('Tab');await f.locator('#status[data-central-rows]').waitFor({timeout:15000});await page.waitForFunction(()=>window.calls.some(x=>x.q?.symbol==='EURUSD'));
+  await f.locator('#history-theme').click();assert.equal(await f.locator('body').getAttribute('data-theme'),'dark');
+  if(mobile&&engine==='chromium'){const b=await f.locator('#chart').boundingBox();await page.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);}
+  await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);
+  if(cdp)await cdp.send('HeapProfiler.collectGarbage');const afterDispose=await metric(cdp);
+  assert.deepEqual(errors,[]);
+  console.log('CENTRAL_ACTIVE_INTERACTION_PASS',JSON.stringify({fixtureOnly:true,engine,browser:browser.version(),viewport:mobile?'mobile-emulation':tablet?'tablet-viewport':'desktop',cpu:os.cpus()[0]?.model,accessibleFixtureRows:1000000,backwardPages:18,forwardPages:6,initialMs:Date.now()-t,frames:sorted.length,medianMs:q(.5),p95Ms:q(.95),maxMs:sorted.at(-1),meanMs:mean,estimatedFPS:1000/mean,over25ms:sorted.filter(x=>x>25).length,over25msFraction:sorted.filter(x=>x>25).length/sorted.length,longTaskCount:sampled.longTasks.length,longTaskMaxMs:Math.max(0,...sampled.longTasks),crosshairEvents:sampled.crosshair,pageNavigationP95Ms:nav.slice().sort((a,b)=>a-b)[Math.floor((nav.length-1)*.95)],pageNavigationMaxMs:Math.max(...nav),cached,bytes,rendered,beforeMemory,memoryAfter,afterDispose,timeframeSwitchMs:timings,rateLimitRetry:true,unavailableRetry:true,disposal:true}));
+ }
 }finally{await browser.close();}

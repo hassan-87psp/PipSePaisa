@@ -34,7 +34,7 @@ export function createBackwardHistoryController({fetchPage,fetchForward,onWindow
     oldest=next;ended=page.exhausted;
     onState({state:ended?'end':'ready',before:oldest,prefetch});
     return {oldest,latest,loaded:page.bars.length,ended};
-   }catch(e){if(current(key,g)&&!controller.signal.aborted)onState({state:'retry',before});return null;}
+   }catch(e){if(current(key,g)&&!controller.signal.aborted)onState({state:'retry',before,direction:'backward'});return null;}
    finally{if(active===job)active=null;}
   });
   return job.promise;
@@ -56,7 +56,7 @@ export function createBackwardHistoryController({fetchPage,fetchForward,onWindow
     }
     latest=page.nextAfter;forwardEnded=page.exhausted||latest>=liveEdge;onState({state:'ready',before:oldest});
     return {oldest,latest,loaded:page.bars.length,ended,forwardEnded};
-   }catch{if(current(key,g)&&!controller.signal.aborted)onState({state:'retry',before:oldest});return null;}
+   }catch{if(current(key,g)&&!controller.signal.aborted)onState({state:'retry',before:oldest,direction:'forward'});return null;}
    finally{if(active===job)active=null;}
   });return job.promise;
  }
