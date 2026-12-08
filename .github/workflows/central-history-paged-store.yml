@@ -66,3 +66,4 @@ jobs:
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1 lightweight-charts@5.0.8
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: node tests/central-history-browser.mjs --active
+      - run: node tests/central-history-browser.mjs --switch
