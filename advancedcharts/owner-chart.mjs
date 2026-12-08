@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=2-cancel';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory} from './gold-history-bridge.mjs?v=9-archive-views';
+import {mountGoldHistory} from './gold-history-bridge.mjs?v=11-sandbox-bundle';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -11,9 +11,9 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  let extraFrames=[],gridEpoch=0,gridAbort=null,primaryResolution=null;const paneNonces=new Map(),syncTimeframe=doc.getElementById('sync-timeframe');
  function syncPane(pane){const nonce=paneNonces.get(pane);if(granted&&!historyDispose&&syncTimeframe?.checked&&nonce&&primaryResolution&&pane.isConnected)pane.contentWindow.postMessage({type:'psp-chart-sync-timeframe',nonce,resolution:primaryResolution},'*');}
  if(syncTimeframe)syncTimeframe.onchange=()=>{for(const pane of extraFrames)syncPane(pane);};
- const historyHost=doc.getElementById('gold-history-host'),historyToggle=doc.getElementById('gold-history-toggle');let historyDispose=null;
+ const historyHost=doc.getElementById('gold-history-host'),historyToggle=doc.getElementById('gold-history-toggle');let historyDispose=null,centralEnabled=false;
  function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle){historyToggle.setAttribute('aria-pressed','false');historyToggle.textContent='Gold History';historyToggle.title='Switch to separate private Gold historical sources';}toggle.disabled=!granted;if(layout)layout.disabled=!granted;}
- function openHistory(initialArchive=null){if(!granted||!historyHost||!historyToggle)return;if(historyDispose){if(!initialArchive){closeHistory();return;}closeHistory();}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc,initialArchive});}
+ function openHistory(initialArchive=null){if(!granted||!historyHost||!historyToggle)return;if(historyDispose){if(!initialArchive){closeHistory();return;}closeHistory();}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc,initialArchive,centralEnabled});}
  if(historyToggle&&historyHost)historyToggle.onclick=()=>openHistory();
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
@@ -42,7 +42,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames)pane.remove();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
   archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
-  ++epoch;granted=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
+  ++epoch;granted=false;centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function call(mode,nonce,signal){
   const {data,error}=await client.auth.getSession();const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
@@ -65,7 +65,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
    if(typeof payload.html!=='string'||payload.html.length>500000||!payload.html.includes('psp-drawing-nonce'))throw Error('Invalid protected workspace response.');
-   owner=id;granted=true;frameNonce=nonce;
+   owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
    bridge=prepare({frame,client,owner:id,isCurrent:()=>active(n,id),nonce,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win});

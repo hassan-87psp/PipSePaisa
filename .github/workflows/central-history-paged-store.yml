@@ -3,9 +3,12 @@ on:
   pull_request:
     paths:
       - 'advancedcharts/central-history-*.mjs'
+      - 'advancedcharts/central-history-bundle.js'
+      - 'scripts/build-central-history-bundle.mjs'
       - 'advancedcharts/gold-history-view.js'
       - 'tests/remote-history-window.test.mjs'
       - 'tests/central-history-*.test.mjs'
+      - 'tests/central-history-browser.mjs'
       - '.github/workflows/central-history-paged-store.yml'
 permissions:
   contents: read
@@ -20,4 +23,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/central-history-paged-store.test.mjs tests/central-history-backward-controller.test.mjs tests/remote-history-window.test.mjs
+      - run: node scripts/build-central-history-bundle.mjs --check
+      - run: node --test tests/central-history-paged-store.test.mjs tests/central-history-backward-controller.test.mjs tests/remote-history-window.test.mjs tests/central-history-transport.test.mjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1 lightweight-charts@5.0.8
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/central-history-browser.mjs

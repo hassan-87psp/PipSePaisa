@@ -9,18 +9,26 @@ export function createPagedHistoryStore({maxPages=64,pageSize=1000,windowSize=12
  const row=(a,i)=>({time:a[i*stride],open:a[i*stride+1],high:a[i*stride+2],low:a[i*stride+3],close:a[i*stride+4]});
  const reset=key=>{validateKey(key);identity=key;generation++;pages.clear();return generation;};
  const dispose=()=>{identity=null;generation++;pages.clear();};
- function put({key,epoch,before,bars}){
+ function put({key,epoch,before,bars,refresh=false,evict='lru'}){
   if(identity===null||key!==identity||epoch!==generation)return false;
-  if(!Number.isSafeInteger(before)||!Array.isArray(bars)||bars.length<1||bars.length>pageSize)throw Error('Invalid server page');
+  if(!['lru','oldest','newest'].includes(evict)||!Number.isSafeInteger(before)||!Array.isArray(bars)||bars.length<1||bars.length>pageSize)throw Error('Invalid server page');
   const data=new Float64Array(bars.length*stride);let last=-Infinity;
   for(let i=0;i<bars.length;i++){const b=bars[i];if(!Number.isSafeInteger(b?.time)||b.time<=0||b.time>=before||b.time<=last||![b.open,b.high,b.low,b.close].every(positive)||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close))throw Error('Invalid page candle');last=b.time;data.set([b.time,b.open,b.high,b.low,b.close],i*stride);}
   const first=data[0],end=data[data.length-stride];
+  if(refresh&&(!pages.has(before)||first>pages.get(before).first||end<pages.get(before).last))throw Error('Refresh removed verified candle');
   // Check exact overlapping observations, but reject differently shaped pages to preserve bounded windows.
   for(const [cursor,p] of pages){if(first>p.last||end<p.first)continue;
-   if(cursor!==before||p.data.length!==data.length||p.data.some((v,i)=>v!==data[i]))throw Error('Conflicting or overlapping history page');
+   if(cursor!==before)throw Error('Conflicting or overlapping history page');
+   if(refresh){
+    let j=0;
+    for(let i=0;i<p.data.length;i+=stride){
+     while(j<data.length&&data[j]<p.data[i])j+=stride;
+     if(j>=data.length||Array.from(p.data.subarray(i,i+stride)).some((v,k)=>v!==data[j+k]))throw Error('Refresh removed or changed verified candle');
+    }
+   }else if(p.data.length!==data.length||p.data.some((v,i)=>v!==data[i]))throw Error('Conflicting or overlapping history page');
   }
   pages.set(before,{data,first,last:end,touched:++sequence});
-  while(pages.size>maxPages){let oldest=null;for(const [cursor,p] of pages)if(oldest===null||p.touched<pages.get(oldest).touched)oldest=cursor;pages.delete(oldest);}
+  while(pages.size>maxPages){let drop=null;for(const [cursor,p] of pages)if(drop===null||(evict==='newest'?cursor>drop:evict==='oldest'?cursor<drop:p.touched<pages.get(drop).touched))drop=cursor;pages.delete(drop);}
   return true;
  }
  function window({key,epoch,start,end}){
@@ -32,5 +40,5 @@ export function createPagedHistoryStore({maxPages=64,pageSize=1000,windowSize=12
    for(let i=lo;i<p.data.length/stride&&p.data[i*stride]<=end;i++){if(rows.length===windowSize){clipped=true;break;}rows.push(row(p.data,i));}if(clipped)break;}
   return {rows,clipped,continuityGuaranteed:false};
  }
- return Object.freeze({reset,dispose,put,window,stats:()=>({identity,generation,pages:pages.size,rows:[...pages.values()].reduce((n,p)=>n+p.data.length/stride,0),bytes:[...pages.values()].reduce((n,p)=>n+p.data.byteLength,0)})});
+ return Object.freeze({reset,dispose,put,window,pageRanges:()=>[...pages.entries()].map(([before,p])=>({before,first:p.first,last:p.last,count:p.data.length/stride})),stats:()=>({identity,generation,pages:pages.size,rows:[...pages.values()].reduce((n,p)=>n+p.data.length/stride,0),bytes:[...pages.values()].reduce((n,p)=>n+p.data.byteLength,0)})});
 }
