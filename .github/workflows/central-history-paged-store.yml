@@ -68,3 +68,4 @@ jobs:
       - run: node tests/central-history-browser.mjs --active
       - run: node tests/central-history-browser.mjs --switch
       - run: node tests/central-history-browser.mjs --preload
+      - run: node tests/central-history-browser.mjs --date

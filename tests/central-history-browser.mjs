@@ -30,7 +30,7 @@ const request=async(url,init)=>{
 };
 window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:()=>window.current,host:document.querySelector('#host'),win:window,doc:document,centralEnabled:true});
 </script></body></html>`;
-const preloadMode=process.argv.includes('--preload'),switchMode=process.argv.includes('--switch'),activeMode=process.argv.includes('--active'),engine=process.env.PSP_BROWSER==='firefox'?'firefox':'chromium',mobile=process.env.PSP_VIEWPORT==='mobile',tablet=process.env.PSP_VIEWPORT==='tablet';
+const dateMode=process.argv.includes('--date'),preloadMode=process.argv.includes('--preload'),switchMode=process.argv.includes('--switch'),activeMode=process.argv.includes('--active'),engine=process.env.PSP_BROWSER==='firefox'?'firefox':'chromium',mobile=process.env.PSP_VIEWPORT==='mobile',tablet=process.env.PSP_VIEWPORT==='tablet';
 const browser=await (engine==='firefox'?firefox:chromium).launch({headless:true});
 try{
  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:tablet?{width:820,height:1180}:{width:1440,height:900},...(mobile&&engine==='chromium'?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(['error','warning'].includes(m.type()))console.error('CONSOLE_'+m.type().toUpperCase(),m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
@@ -39,11 +39,36 @@ try{
   const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);if(name.includes('central-history'))console.log('MODULE_REQUEST',name,route.request().headers().origin??'no-origin');
   if(name==='__central-fixture')return route.fulfill({contentType:'text/html',body:parentHtml});
   if(name==='__chart-probe.js')return route.fulfill({contentType:'application/javascript',body:`(()=>{const original=window.LightweightCharts;window.LightweightCharts={...original,createChart(...args){const chart=original.createChart(...args);window.__fixtureChart=chart;window.__chartCreates=(window.__chartCreates||0)+1;const add=chart.addSeries.bind(chart);chart.addSeries=(...a)=>{const s=add(...a);window.__fixtureSeries=s;return s;};window.__crosshairEvents=0;chart.subscribeCrosshairMove(p=>{if(p.point&&p.time!==undefined&&p.seriesData.size)window.__crosshairEvents++;});return chart;}};})();`});
-  if((activeMode||switchMode||preloadMode)&&name==='gold-history.html')return route.fulfill({contentType:'text/html',body:readFileSync(new URL('../advancedcharts/gold-history.html',import.meta.url),'utf8').replace('<script defer src="./central-history-bundle.js','<script defer src="./__chart-probe.js"></script><script defer src="./central-history-bundle.js')});
+  if((activeMode||switchMode||preloadMode||dateMode)&&name==='gold-history.html')return route.fulfill({contentType:'text/html',body:readFileSync(new URL('../advancedcharts/gold-history.html',import.meta.url),'utf8').replace('<script defer src="./central-history-bundle.js','<script defer src="./__chart-probe.js"></script><script defer src="./central-history-bundle.js')});
   if(!/^[a-zA-Z0-9._-]+$/.test(name))return route.abort();
   try{return route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../advancedcharts/'+name,import.meta.url))});}catch{return route.abort();}
  });
- if(preloadMode){
+ if(dateMode){
+  await page.goto(root+'__central-fixture?capacity=1000000');const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});const frame=page.frames().find(x=>x.url().includes('gold-history.html'));assert.ok(frame);
+  const samples=[];const count=()=>page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);
+  async function setDate(d,t,z){
+   await frame.evaluate(({d,t,z})=>{const date=document.querySelector('input[type=date]'),time=document.querySelector('input[type=time]'),zone=document.querySelector('[aria-label="Historical date timezone"]');date.value=d;time.value=t;zone.value=z;zone.dispatchEvent(new Event('change'));},{d,t,z});
+  }
+  async function seek(d,t,z,expected,{exact=true}={}){
+   await setDate(d,t,z);const n=await count(),start=performance.now();await f.getByRole('button',{name:'Go to date',exact:true}).click();
+   await f.locator('#status[data-central-selected-time]:not([data-central-pending])').waitFor({timeout:20000});
+   const result=await frame.evaluate(()=>{const s=document.querySelector('#status'),r=window.__fixtureChart.timeScale().getVisibleLogicalRange(),rows=window.__fixtureSeries.data(),time=Number(s.dataset.centralSelectedTime);return {requested:Number(s.dataset.centralRequestedTime),selected:time,match:s.dataset.centralDateMatch,latency:Number(s.dataset.centralDateLatency),rows:rows.length,center:(r.from+r.to)/2,index:rows.findIndex(x=>x.time===time),cache:Number(s.dataset.centralTotalCachedRows),bytes:Number(s.dataset.centralTotalCacheBytes)};});
+   assert.equal(result.requested,expected);if(exact){assert.equal(result.selected,expected);assert.match(result.match,/Exact candle/);}else assert.match(result.match,/Nearest returned candle/);assert.ok(result.rows<=12000&&result.cache<=64000&&result.bytes<=2560000&&result.index>=0);const work=await count()-n;assert.ok(work<=6);samples.push({...result,requests:work,wallMs:performance.now()-start});return result;
+  }
+  const all=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
+  for(const target of all){await f.locator('#resolution').selectOption(target);await f.locator('#status[data-central-identity="XAUUSD:'+target+'"]').waitFor({timeout:20000});await seek('2000-02-01','00:00','UTC',Date.UTC(2000,1,1)/1000);}
+  await f.locator('#resolution').selectOption('M1');await f.locator('#status[data-central-identity="XAUUSD:M1"]').waitFor({timeout:20000});
+  for(const [zone,clock] of [['UTC','12:00'],['Asia/Kuala_Lumpur','20:00'],['Asia/Karachi','17:00'],['America/New_York','07:00'],['Europe/London','12:00']])await seek('2000-02-01',clock,zone,Date.UTC(2000,1,1,12)/1000);
+  const first=await seek('2000-01-01','00:00','UTC',Date.UTC(2000,0,1)/1000);assert.equal(first.selected,Date.UTC(2000,0,1)/1000);
+  // Later dates are beyond this M1 fixture; never assert false coverage.
+  for(const year of [2005,2010,2015,2020,2025])await seek(year+'-01-01','12:00','UTC',Date.UTC(year,0,1,12)/1000,{exact:false});
+  await setDate('2025-03-09','02:30','America/New_York');const n=await count();await f.getByRole('button',{name:'Go to date',exact:true}).click();assert.match(await s.innerText(),/Nonexistent local time/);assert.equal(await count(),n);
+  await setDate('2025-11-02','01:30','America/New_York');await f.getByRole('button',{name:'Go to date',exact:true}).click();assert.match(await s.innerText(),/Ambiguous daylight-saving time/);assert.equal(await count(),n);
+  await page.evaluate(()=>{window.latency=350;});await setDate('2000-05-01','12:00','UTC');await f.getByRole('button',{name:'Go to date',exact:true}).click();await setDate('2000-03-01','12:00','UTC');await f.getByRole('button',{name:'Go to date',exact:true}).click();await f.locator('#status[data-central-selected-time]:not([data-central-pending])').waitFor({timeout:20000});assert.equal(Number(await s.getAttribute('data-central-selected-time')),Date.UTC(2000,2,1,12)/1000);
+  await page.evaluate(()=>{window.latency=0;});await f.getByRole('button',{name:'Latest history',exact:true}).click();await f.locator('#status[data-central-rows]:not([data-central-pending])').waitFor();assert.equal(Number(await s.getAttribute('data-central-last')),Date.UTC(2000,0,1)/1000+999999*60);
+  await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);assert.deepEqual(errors,[]);
+  const sorted=samples.map(x=>x.latency).sort((a,b)=>a-b);console.log('STEP16_DATE_BROWSER_PASS',JSON.stringify({fixtureOnly:true,engine,viewport:mobile?'mobile':tablet?'tablet':'desktop',all18:true,timezones:5,dstRejected:true,earliest:true,nearest:true,latest:true,rapidSelection:true,samples:samples.length,medianMs:sorted[Math.floor(sorted.length/2)],p95Ms:sorted[Math.ceil(sorted.length*.95)-1],maxMs:sorted.at(-1),maxRequests:Math.max(...samples.map(x=>x.requests)),maxRows:Math.max(...samples.map(x=>x.rows)),maxCache:Math.max(...samples.map(x=>x.cache)),maxBytes:Math.max(...samples.map(x=>x.bytes))}));
+ }else if(preloadMode){
  await page.goto(root+'__central-fixture?capacity=1000000');const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});const frame=page.frames().find(x=>x.url().includes('gold-history.html'));await frame.waitForFunction(()=>window.__fixtureChart);
  const original=Number(await s.getAttribute('data-central-first')),requests=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);
  await frame.evaluate(()=>window.__fixtureChart.timeScale().setVisibleLogicalRange({from:310,to:390}));
