@@ -62,5 +62,5 @@ export function createBackwardHistoryController({fetchPage,fetchForward,onWindow
  }
  function nearEdge({barsBefore,threshold=200}={}){if(!Number.isFinite(barsBefore)||!Number.isFinite(threshold)||threshold<0)throw Error('Invalid prefetch edge');return barsBefore<=threshold?older({prefetch:barsBefore>20}):Promise.resolve(null);}
  function dispose(){cancel();disposed=true;identity=null;store.dispose();}
- return Object.freeze({reset,older,newer,nearEdge,publish,dispose,pageRanges:store.pageRanges,refresh({before,bars}){if(disposed||!identity)return false;return store.put({key:identity,epoch,before,bars,refresh:true});},stats:()=>({...store.stats(),oldest,latest,ended,forwardEnded,pending:!!active})});
+ return Object.freeze({reset,older,newer,nearEdge,publish,dispose,pause:cancel,pageRanges:store.pageRanges,refresh({before,bars}){if(disposed||!identity)return false;return store.put({key:identity,epoch,before,bars,refresh:true});},stats:()=>({...store.stats(),oldest,latest,ended,forwardEnded,pending:!!active})});
 }
