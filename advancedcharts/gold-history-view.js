@@ -78,7 +78,7 @@
   try{
    const {mountCentralHistoryView}=await import('./central-history-view.mjs?v=2');
    central=mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win:window,doc:document});
-  }catch{status.textContent='Central history unavailable';}
+  }catch(e){console.warn('Central historical view initialization failed',e?.message);status.textContent='Central history unavailable';}
  });
  window.addEventListener('pagehide',()=>central?.dispose(),{once:true});
  older.onclick=()=>send();retry.onclick=()=>send(true);

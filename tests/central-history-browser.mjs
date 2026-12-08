@@ -23,7 +23,8 @@ window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:
 </script></body></html>`;
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(m.type()==='error')console.error('CONSOLE_ERROR',m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
+ await page.route('https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js',r=>r.fulfill({contentType:'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js',import.meta.url))}));
  await page.route(root+'**',route=>{
   const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);
   if(name==='__central-fixture')return route.fulfill({contentType:'text/html',body:parentHtml});
@@ -32,7 +33,7 @@ try{
  });
  const started=Date.now();await page.goto(root+'__central-fixture');
  const frame=page.frameLocator('iframe'),status=frame.locator('#status');
- await frame.getByRole('textbox',{name:'Historical instrument'}).waitFor({timeout:30000});
+ try{await frame.getByRole('textbox',{name:'Historical instrument'}).waitFor({timeout:15000});}catch(e){console.error('CENTRAL_BOOT_DIAGNOSTICS',JSON.stringify({frames:page.frames().map(f=>f.url()),calls:await page.evaluate(()=>window.calls??null),status:await frame.locator('#status').textContent({timeout:2000}).catch(()=>null),errors}));throw e;}
  await status.locator('xpath=self::*[@data-central-rows]').waitFor({timeout:30000});
  const initialMs=Date.now()-started,initial=Number(await status.getAttribute('data-central-rows'));
  assert.ok(initial>=80);assert.equal(await frame.locator('#resolution option').count(),18);
