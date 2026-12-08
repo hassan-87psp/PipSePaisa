@@ -62,6 +62,16 @@ try{
  const prior=Number(await s.getAttribute('data-central-last')),before=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);const baseline=performance.now();await f.getByRole('button',{name:'Newer',exact:true}).click();await frame.waitForFunction(old=>Number(document.querySelector('#status').dataset.centralLast)>old,prior);const missMs=performance.now()-baseline;assert.equal(await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length),before+1);
  console.log('STEP15_ADAPTIVE_PREFETCH_PASS',JSON.stringify({fixtureOnly:true,backward:true,forward:true,hitMs,missMs,hits:2,backgroundRequests:2,duplicateRequests:0,rendered:Number(await s.getAttribute('data-central-rows')),cached:Number(await s.getAttribute('data-central-total-cached-rows')),packed:Number(await s.getAttribute('data-central-total-cache-bytes')),delayMs:150}));
  await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);assert.deepEqual(errors,[]);console.log('STEP15_IDLE_PRELOAD_PASS',JSON.stringify({fixtureOnly:true,backgroundRequests:1,foregroundDuplicateRequests:0,noEarlyPaint:true,boundedMemory:true,disposal:true}));
+ // Independent warming scenarios exercise previously authorized identities only.
+ for(const other of [false,true]){
+  await page.goto(root+'__central-fixture?capacity=1000000&switch=1');const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});const frame=page.frames().find(x=>x.url().includes('gold-history.html'));
+  async function choose(symbol,target){await frame.evaluate(({symbol,target})=>{document.querySelector('[aria-label="Historical instrument"]').value=symbol;const r=document.querySelector('#resolution');r.value=target;r.dispatchEvent(new Event('change'));},{symbol,target});await f.locator('#status[data-central-identity="'+symbol+':'+target+'"]:not([data-central-pending])').waitFor({timeout:15000});}
+  const fav=other?['EURUSD','M5']:['XAUUSD','M1'];await choose(...fav);await choose('XAUUSD','M5');await choose(...fav);
+  for(const x of [['BTCUSD','M5'],['US30','M5'],['XAGUSD','M5'],['WTIUSD','M5'],['GBPUSD','M5']])await choose(...x);
+  await f.locator('#status[data-central-warm="ready"]').waitFor({timeout:15000});const key=await s.getAttribute('data-central-warm-identity');assert.equal(key,fav.join(':'));const q=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history'&&x.q.limit===200).at(-1).q);assert.equal(q.symbol,fav[0]);assert.equal(q.target,fav[1]);assert.equal(q.limit,200);
+  await choose(...fav);assert.equal(await s.getAttribute('data-central-cache-hit'),'true');assert.ok(Number(await s.getAttribute('data-central-total-cached-rows'))<=64000);assert.ok(Number(await s.getAttribute('data-central-total-cache-bytes'))<=2560000);
+  console.log('STEP15_AUTHORIZED_WARM_PASS',JSON.stringify({kind:other?'instrument':'timeframe',identity:key,limit:200,cacheHit:true,packed:Number(await s.getAttribute('data-central-total-cache-bytes'))}));await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);
+ }
  }else if(switchMode){
  await page.goto(root+'__central-fixture?capacity=1000000&switch=1');
  const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});
@@ -184,6 +194,7 @@ try{
    await f.locator('#status:not([data-central-pending])').waitFor();
    const attr=direction==='backward'?'data-central-first':'data-central-last',old=Number(await s.getAttribute(attr)),n=await counts(),start=Date.now();
    await frame.evaluate(dir=>{const ts=window.__fixtureChart.timeScale(),len=Number(document.querySelector('#status').dataset.centralRows);ts.setVisibleLogicalRange(dir==='backward'?{from:5,to:85}:{from:len-85,to:len-5});},direction);
+   await page.waitForFunction(({n,direction})=>window.calls.filter(x=>x.mode==='central-history').slice(n).some(x=>x.q.direction===direction),{n,direction},{timeout:10000});
    await gesture(i);
    await s.evaluate((e,a)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{const v=Number(e.getAttribute(a.attr));if(a.direction==='backward'?v<a.old:v>a.old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Automatic edge retrieval failed: '+a.direction));},10000);}),{attr,old,direction});
    assert.ok(await counts()>n);nav.push(Date.now()-start);

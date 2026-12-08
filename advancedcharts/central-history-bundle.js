@@ -213,7 +213,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   prune();const candidates=[...observed.entries()].filter(([key,x])=>key!==entry.key&&!retained.has(key)&&x.visits>=2&&Date.now()-x.last<120000&&['M1','M5','M15','H1','H4','D1'].includes(x.target)).sort((a,b)=>Number(b[1].instrument===entry.instrument)-Number(a[1].instrument===entry.instrument)||b[1].visits-a[1].visits||b[1].last-a[1].last);if(!candidates.length)return;
   const g=generation;warmTimer=win.setTimeout(async()=>{warmTimer=null;if(g!==generation||!allowed()||navigation||refreshing||pending||prefetchTimer!==null||prefetchJob||prefetched||failedDirection||Date.now()<prefetchBlockedUntil)return;
    prune();prefetchAttempts=prefetchAttempts.filter(t=>Date.now()-t<60000);if(prefetchAttempts.length>=2)return;
-   const [key,info]=candidates[0];if(retained.has(key)||observed.get(key)?.source!==info.source||retained.size>=maxInactive)return;
+   const [key,info]=candidates[0];if(retained.has(key)||observed.get(key)?.source!==info.source)return;if(retained.size>=maxInactive){const victim=[...retained.keys()].find(k=>(observed.get(k)?.visits??0)<info.visits);if(!victim)return;drop(victim);}
    const ctx=makeEntry(info.instrument,info.target,Math.floor(Date.now()/1000));warming=ctx;prefetchAttempts.push(Date.now());status.dataset.centralWarm='pending';
    try{const result=await ctx.controller.older({prefetch:true});if(warming!==ctx||g!==generation||disposed)return;if(result?.loaded&&ctx.source===info.source){retained.set(key,ctx);status.dataset.centralWarm='ready';status.dataset.centralWarmIdentity=key;warming=null;updateStats();}else{ctx.controller.dispose();prefetchBlockedUntil=Date.now()+60000;status.dataset.centralWarm='unavailable';}}finally{if(warming===ctx)warming=null;}
   },1800);
@@ -229,7 +229,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  }
  const load=()=>void navigate('backward');
  async function refreshVisible(){
-  if(disposed||refreshing||warming||prefetchJob||prefetched||failedDirection||navigation||!controller||controller.stats().pending||!currentRows.length||doc.hidden)return;
+  if(disposed||refreshing||warming||prefetchJob||failedDirection||navigation||!controller||controller.stats().pending||!currentRows.length||doc.hidden)return;
   const range=chart.timeScale().getVisibleLogicalRange(),anchor=currentRows[Math.max(0,Math.min(currentRows.length-1,Math.floor(range?.from??0)))]?.time;
   const r=controller.pageRanges().find(p=>p.first<=anchor&&anchor<=p.last);if(!r)return;
   const g=generation,active=new AbortController();refreshController=active;refreshing=true;
@@ -237,9 +237,9 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
    // Exact existing page boundaries. A full page that grew beyond the limit
    // is not silently replaced with a truncated page.
    const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward'},active.signal);
-   if(g!==generation||disposed||p.nextCursor!==null||identity(p)!==source||!p.bars.length)return;
+   if(g!==generation||disposed)return;if(p.state==='permission-blocked-or-unavailable'||p.bars.length&&identity(p)!==source){clearRetained();observed.clear();reset();return;}if(p.nextCursor!==null||!p.bars.length)return;
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
-   if(controller.refresh({before:r.before,bars})){publish();}
+   if(controller.refresh({before:r.before,bars})){if(prefetched)updateStats();else publish();}
   }catch{/* Preserve last verified view on unavailable or conflicting refresh. */}
   finally{if(refreshController===active){refreshController=null;refreshing=false;}}
  }
@@ -254,7 +254,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
    edgeChecks++;status.dataset.centralRangeEvents=String(rangeEvents);status.dataset.centralEdgeChecks=String(edgeChecks);
    if(restoredRange){const same=Math.abs(restoredRange.from-r.from)<0.01&&Math.abs(restoredRange.to-r.to)<0.01;restoredRange=null;if(same)return;}
    const now=performance.now(),center=(r.from+r.to)/2;if(lastRange){const delta=center-lastRange.center;if(Math.abs(delta)>2){const next=delta<0?'backward':'forward';velocity=Math.min(3000,Math.abs(delta)*1000/Math.max(16,now-lastRange.at));if(intent&&intent!==next)cancelPreload();intent=next;}}else{intent=r.from<currentRows.length-1-r.to?'backward':'forward';}lastRange={center,at:now};
-   const stats=controller.stats();if(r.from<200&&(!stats.ended||prefetched==='backward'))load();else if(r.to>currentRows.length-200&&(!stats.forwardEnded||prefetched==='forward'))forward();else schedulePreload(r,intent);
+   const stats=controller.stats();if(r.from<200&&(!stats.ended||prefetched==='backward'))load();else if(r.to>currentRows.length-200&&(!stats.forwardEnded||prefetched==='forward'))forward();else{schedulePreload(r,intent);queueWarm();}
   });
  };
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
