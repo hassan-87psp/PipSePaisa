@@ -31,3 +31,9 @@ test('directional cache eviction permits forward refetch and never means exhaust
  await c.newer();assert.equal(c.stats().latest,base);assert.equal(c.stats().forwardEnded,true);
  assert.deepEqual(c.publish(base-360,base).rows.map(r=>r.time),[base-240,base-180,base-120,base-60]);
 });
+
+test('direct date reset preserves bounded forward navigation toward latest history',async()=>{
+ const c=createBackwardHistoryController({pageSize:2,maxPages:2,windowSize:4,fetchPage:async({key,before,limit})=>page({key,before,limit}),fetchForward:async({key,after,end,limit})=>({key,after,bars:Array.from({length:limit},(_,i)=>({time:after+i*60,open:100,high:102,low:99,close:101})),nextAfter:after+limit*60,exhausted:after+limit*60>=end})});
+ c.reset('fixture',base-360,{latestBefore:base});assert.equal(c.stats().forwardEnded,false);await c.older();await c.newer();assert.equal(c.stats().latest,base-240);await c.newer();await c.newer();assert.equal(c.stats().latest,base);assert.equal(c.stats().forwardEnded,true);assert.equal(c.stats().rows,4);
+ assert.throws(()=>c.reset('fixture',base,{latestBefore:base-1}),/Invalid history reset/);
+});
