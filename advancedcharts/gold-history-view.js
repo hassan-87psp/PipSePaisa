@@ -76,8 +76,8 @@
   centralMode=true;
   if(pending){clearTimeout(pending.timeout);pending=null;}
   try{
-   const {mountCentralHistoryView}=await import('./central-history-view.mjs?v=2');
-   central=mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win:window,doc:document});
+   if(typeof globalThis.PSPCentralHistoryMount!=='function')throw Error('Central history bundle unavailable');
+   central=globalThis.PSPCentralHistoryMount({chart,series,nonce,status,resolution,older,retry,parent,win:window,doc:document});
   }catch(e){console.warn('Central historical view initialization failed',e?.stack||String(e));status.textContent='Central history unavailable';}
  });
  window.addEventListener('pagehide',()=>central?.dispose(),{once:true});

@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'advancedcharts/central-history-*.mjs'
+      - 'advancedcharts/central-history-bundle.js'
+      - 'scripts/build-central-history-bundle.mjs'
       - 'advancedcharts/gold-history-view.js'
       - 'tests/remote-history-window.test.mjs'
       - 'tests/central-history-*.test.mjs'
@@ -21,6 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node scripts/build-central-history-bundle.mjs --check
       - run: node --test tests/central-history-paged-store.test.mjs tests/central-history-backward-controller.test.mjs tests/remote-history-window.test.mjs tests/central-history-transport.test.mjs
   browser:
     runs-on: ubuntu-24.04
