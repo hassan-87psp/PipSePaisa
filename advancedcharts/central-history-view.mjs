@@ -4,7 +4,7 @@ import {createBackwardHistoryController} from './central-history-backward-contro
 const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 const floor=946684800000;
 export function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
- let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null;
+ let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null;
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
  const label=header.querySelector('strong');if(label)label.textContent='Central historical archive';
@@ -37,7 +37,7 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
   const s=controller.stats();if(s.rows)controller.publish(s.oldest,s.latest);
  }
  function reset(){
-  if(disposed)return;generation++;cancel();controller?.dispose();source=null;currentRows=[];series.setData([]);
+  if(disposed)return;generation++;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];series.setData([]);
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){status.textContent='Invalid instrument or timeframe';return;}
   symbol.value=instrument;const key=instrument+':'+target,g=generation;
@@ -46,14 +46,30 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
    if(g!==generation||p.symbol!==instrument||p.target!==target)throw Error('Stale page');
    if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
-   return {key,before,bars,nextBefore:bars[0]?.time??null,exhausted:p.previousCursor===null};
+   return {key,before,bars,nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:bars[0]?.time??null,exhausted:p.previousCursor===null};
   },onWindow:render,onState:s=>{if(g!==generation)return;status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
   controller.reset(key,Math.floor(Date.now()/1000));void controller.older().then(()=>{if(g===generation)publish();});
  }
- const load=()=>{if(!controller||disposed)return;const g=generation;void controller.older().then(()=>{if(g===generation)publish();});};
- older.onclick=load;retry.onclick=reset;resolution.onchange=reset;symbol.onchange=reset;
+ const load=()=>{if(!controller||disposed||refreshing)return;const g=generation;void controller.older().then(()=>{if(g===generation)publish();});};
+ async function refreshVisible(){
+  if(disposed||refreshing||!controller||controller.stats().pending||!currentRows.length||doc.hidden)return;
+  const range=chart.timeScale().getVisibleLogicalRange(),anchor=currentRows[Math.max(0,Math.min(currentRows.length-1,Math.floor(range?.from??0)))]?.time;
+  const r=controller.pageRanges().find(p=>p.first<=anchor&&anchor<=p.last);if(!r)return;
+  const g=generation,active=new AbortController();refreshController=active;refreshing=true;
+  try{
+   // Exact existing page boundaries. A full page that grew beyond the limit
+   // is not silently replaced with a truncated page.
+   const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward'},active.signal);
+   if(g!==generation||disposed||p.nextCursor!==null||identity(p)!==source||!p.bars.length)return;
+   const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
+   if(controller.refresh({before:r.before,bars}))publish();
+  }catch{/* Preserve last verified view on unavailable or conflicting refresh. */}
+  finally{if(refreshController===active){refreshController=null;refreshing=false;}}
+ }
+ const timer=win.setInterval(()=>void refreshVisible(),30000);
+ older.onclick=load;retry.onclick=()=>currentRows.length?void refreshVisible():reset();resolution.onchange=reset;symbol.onchange=reset;
  const scroll=range=>{if(!applying&&range&&range.from<200&&currentRows.length&&!controller?.stats().pending)load();};
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();
- return {dispose(){disposed=true;generation++;cancel();controller?.dispose();win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
+ return {dispose(){disposed=true;generation++;win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
 }

@@ -20,4 +20,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/central-history-paged-store.test.mjs tests/central-history-backward-controller.test.mjs tests/remote-history-window.test.mjs
+      - run: node --test tests/central-history-paged-store.test.mjs tests/central-history-backward-controller.test.mjs tests/remote-history-window.test.mjs tests/central-history-transport.test.mjs
