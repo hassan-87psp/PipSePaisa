@@ -36,10 +36,10 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
   applying=true;try{const started=performance.now();series.setData(rows);if(anchor&&range){const i=rows.findIndex(r=>r.time===anchor);if(i>=0)chart.timeScale().setVisibleLogicalRange({from:i+(range.from-Math.floor(range.from)),to:i+(range.from-Math.floor(range.from))+range.to-range.from});}else chart.timeScale().fitContent();currentRows=rows;status.dataset.centralRows=String(rows.length);status.dataset.centralFirst=String(rows[0].time);status.dataset.centralLast=String(rows.at(-1).time);status.dataset.centralRenderMs=String(performance.now()-started);}finally{applying=false;}
  };
  function publish(){
-  const s=controller.stats();newer.disabled=s.forwardEnded;if(s.rows)controller.publish(s.oldest,s.latest);
+  const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);if(s.rows)controller.publish(s.oldest,s.latest);
  }
  function reset(){
-  if(disposed)return;generation++;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];delete status.dataset.centralRows;delete status.dataset.centralFirst;delete status.dataset.centralLast;series.setData([]);
+  if(disposed)return;generation++;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];delete status.dataset.centralRows;delete status.dataset.centralFirst;delete status.dataset.centralLast;delete status.dataset.centralCachedRows;delete status.dataset.centralCacheBytes;delete status.dataset.centralCachedPages;series.setData([]);
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){status.textContent='Invalid instrument or timeframe';return;}
   symbol.value=instrument;const key=instrument+':'+target,g=generation;
