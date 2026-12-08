@@ -23,10 +23,10 @@ window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:
 </script></body></html>`;
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(m.type()==='error')console.error('CONSOLE_ERROR',m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
+ const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(['error','warning'].includes(m.type()))console.error('CONSOLE_'+m.type().toUpperCase(),m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
  await page.route('https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js',r=>r.fulfill({contentType:'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js',import.meta.url))}));
  await page.route(root+'**',route=>{
-  const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);
+  const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);if(name.includes('central-history'))console.log('MODULE_REQUEST',name,route.request().headers().origin??'no-origin');
   if(name==='__central-fixture')return route.fulfill({contentType:'text/html',body:parentHtml});
   if(!/^[a-zA-Z0-9._-]+$/.test(name))return route.abort();
   try{return route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../advancedcharts/'+name,import.meta.url))});}catch{return route.abort();}
