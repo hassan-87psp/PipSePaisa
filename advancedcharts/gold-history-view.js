@@ -8,7 +8,8 @@
  if(themeButton)themeButton.onclick=()=>applyTheme(document.body.dataset.theme!=='dark');
  applyTheme(new URLSearchParams(location.search).get('theme')==='dark');
  const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
- const MAX_CANDLES=100000,PAGE_SIZE=1000;
+ const MAX_CANDLES=100000,PAGE_SIZE=1000,RENDER_CAP=12000,SHIFT_EDGE=300;
+ let windowStart=0,windowCount=0;
  let rows=[],cursor=null,sequence=0,pending=null,done=false,applying=false,cached=null;
  const PREFETCH_EDGE=200,LOAD_EDGE=20;
  function send(reset=false,prefetch=false){
@@ -35,23 +36,49 @@
    applyPage(incoming,page.nextBefore,request.reset);
   }catch{if(!request.prefetch)status.textContent='Invalid historical response';older.disabled=done||!cursor;}
  }
+ // Keep the same global candle indexes under the crosshair when shifting a bounded render window.
+ function renderAt(start,globalRange=null){
+  const maxStart=Math.max(0,rows.length-RENDER_CAP);
+  let next=Math.max(0,Math.min(maxStart,Math.floor(start)));
+  if(globalRange){
+   // A prepend or pan must never leave the old visible candles outside the new render window.
+   const low=Math.max(0,Math.min(maxStart,Math.ceil(globalRange.to-RENDER_CAP+1)));
+   const high=Math.max(0,Math.min(maxStart,Math.floor(globalRange.from)));
+   next=low<=high?Math.max(low,Math.min(high,next)):high;
+   if(globalRange.to-globalRange.from>RENDER_CAP-1)globalRange={from:globalRange.from,to:globalRange.from+RENDER_CAP-1};
+  }
+  const visible=rows.slice(next,next+RENDER_CAP);
+  series.setData(visible);windowStart=next;windowCount=visible.length;
+  status.dataset.renderWindow=String(windowCount);status.dataset.windowStart=String(windowStart);
+  if(globalRange&&windowCount)chart.timeScale().setVisibleLogicalRange({from:globalRange.from-windowStart,to:globalRange.to-windowStart});
+ }
  function applyPage(incoming,nextCursor,reset){
   applying=true;
   try{
    const range=chart.timeScale().getVisibleLogicalRange();
    const nextRows=reset?incoming:[...incoming,...rows];
    if(nextRows.length>MAX_CANDLES)throw Error();
-   series.setData(nextRows);
+   const globalRange=!reset&&range?{from:range.from+windowStart+incoming.length,to:range.to+windowStart+incoming.length}:null;
+   const previousStart=windowStart;
    rows=nextRows;cursor=nextCursor;done=!incoming.length||rows.length>=MAX_CANDLES;
+   // Preserve the existing viewport while making newly retrieved older bars reachable.
+   renderAt(reset?Math.max(0,rows.length-RENDER_CAP):Math.max(0,previousStart+incoming.length-Math.min(incoming.length,SHIFT_EDGE*2)),globalRange);
    if(reset&&rows.length)chart.timeScale().fitContent();
-   else if(range&&incoming.length)chart.timeScale().setVisibleLogicalRange({from:range.from+incoming.length,to:range.to+incoming.length});
    status.textContent=rows.length?rows.length.toLocaleString()+' candles · '+new Date(rows[0].time*1000).toISOString().slice(0,10)+' to '+new Date(rows.at(-1).time*1000).toISOString().slice(0,10)+(rows.length>=MAX_CANDLES?' · 100,000 candle session limit reached':done?' · no older candles returned':''):'No approved candles available';
    older.disabled=done||!cursor;
   }catch{status.textContent='Invalid historical response';older.disabled=true;}finally{applying=false;}
  }
  window.addEventListener('message',result);
  older.onclick=()=>send();retry.onclick=()=>send(true);
- resolution.onchange=()=>{if(pending||applying)return;cached=null;rows=[];cursor=null;done=false;series.setData([]);send(true);};
- chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{if(!range||!rows.length||applying||done||!cursor)return;if(range.from<LOAD_EDGE)send();else if(range.from<PREFETCH_EDGE)send(false,true);});
+ resolution.onchange=()=>{if(pending||applying)return;cached=null;rows=[];cursor=null;done=false;windowStart=windowCount=0;series.setData([]);send(true);};
+ chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
+  if(!range||!rows.length||applying)return;
+  const globalRange={from:range.from+windowStart,to:range.to+windowStart};
+  // Shift already-loaded windows without another request in either direction.
+  const shift=range.from<SHIFT_EDGE&&windowStart>0?-Math.floor(RENDER_CAP/3):range.to>windowCount-SHIFT_EDGE&&windowStart+windowCount<rows.length?Math.floor(RENDER_CAP/3):0;
+  if(shift){applying=true;try{renderAt(windowStart+shift,globalRange);}finally{applying=false;}return;}
+  if(done||!cursor||windowStart!==0)return;
+  if(range.from<LOAD_EDGE)send();else if(range.from<PREFETCH_EDGE)send(false,true);
+ });
  send(true);
 })();
