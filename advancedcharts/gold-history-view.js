@@ -76,7 +76,7 @@
   centralMode=true;
   if(pending){clearTimeout(pending.timeout);pending=null;}
   try{
-   const {mountCentralHistoryView}=await import('./central-history-view.mjs?v=1');
+   const {mountCentralHistoryView}=await import('./central-history-view.mjs?v=2');
    central=mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win:window,doc:document});
   }catch{status.textContent='Central history unavailable';}
  });
