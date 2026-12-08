@@ -30,7 +30,7 @@ const request=async(url,init)=>{
 };
 window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:()=>window.current,host:document.querySelector('#host'),win:window,doc:document,centralEnabled:true});
 </script></body></html>`;
-const switchMode=process.argv.includes('--switch'),activeMode=process.argv.includes('--active'),engine=process.env.PSP_BROWSER==='firefox'?'firefox':'chromium',mobile=process.env.PSP_VIEWPORT==='mobile',tablet=process.env.PSP_VIEWPORT==='tablet';
+const preloadMode=process.argv.includes('--preload'),switchMode=process.argv.includes('--switch'),activeMode=process.argv.includes('--active'),engine=process.env.PSP_BROWSER==='firefox'?'firefox':'chromium',mobile=process.env.PSP_VIEWPORT==='mobile',tablet=process.env.PSP_VIEWPORT==='tablet';
 const browser=await (engine==='firefox'?firefox:chromium).launch({headless:true});
 try{
  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:tablet?{width:820,height:1180}:{width:1440,height:900},...(mobile&&engine==='chromium'?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE_ERROR',e.stack);});page.on('console',m=>{if(['error','warning'].includes(m.type()))console.error('CONSOLE_'+m.type().toUpperCase(),m.text());});page.on('requestfailed',r=>console.error('REQUEST_FAILED',r.url(),r.failure()));
@@ -39,11 +39,19 @@ try{
   const u=new URL(route.request().url()),name=u.pathname.split('/').at(-1);if(name.includes('central-history'))console.log('MODULE_REQUEST',name,route.request().headers().origin??'no-origin');
   if(name==='__central-fixture')return route.fulfill({contentType:'text/html',body:parentHtml});
   if(name==='__chart-probe.js')return route.fulfill({contentType:'application/javascript',body:`(()=>{const original=window.LightweightCharts;window.LightweightCharts={...original,createChart(...args){const chart=original.createChart(...args);window.__fixtureChart=chart;window.__chartCreates=(window.__chartCreates||0)+1;const add=chart.addSeries.bind(chart);chart.addSeries=(...a)=>{const s=add(...a);window.__fixtureSeries=s;return s;};window.__crosshairEvents=0;chart.subscribeCrosshairMove(p=>{if(p.point&&p.time!==undefined&&p.seriesData.size)window.__crosshairEvents++;});return chart;}};})();`});
-  if((activeMode||switchMode)&&name==='gold-history.html')return route.fulfill({contentType:'text/html',body:readFileSync(new URL('../advancedcharts/gold-history.html',import.meta.url),'utf8').replace('<script defer src="./central-history-bundle.js','<script defer src="./__chart-probe.js"></script><script defer src="./central-history-bundle.js')});
+  if((activeMode||switchMode||preloadMode)&&name==='gold-history.html')return route.fulfill({contentType:'text/html',body:readFileSync(new URL('../advancedcharts/gold-history.html',import.meta.url),'utf8').replace('<script defer src="./central-history-bundle.js','<script defer src="./__chart-probe.js"></script><script defer src="./central-history-bundle.js')});
   if(!/^[a-zA-Z0-9._-]+$/.test(name))return route.abort();
   try{return route.fulfill({contentType:name.endsWith('.html')?'text/html':name.endsWith('.css')?'text/css':'application/javascript',headers:{'access-control-allow-origin':'*'},body:readFileSync(new URL('../advancedcharts/'+name,import.meta.url))});}catch{return route.abort();}
  });
- if(switchMode){
+ if(preloadMode){
+ await page.goto(root+'__central-fixture?capacity=1000000');const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});const frame=page.frames().find(x=>x.url().includes('gold-history.html'));await frame.waitForFunction(()=>window.__fixtureChart);
+ const original=Number(await s.getAttribute('data-central-first')),requests=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);
+ await frame.evaluate(()=>window.__fixtureChart.timeScale().setVisibleLogicalRange({from:310,to:390}));
+ await f.locator('#status[data-central-prefetch="ready"]').waitFor({timeout:15000});assert.equal(Number(await s.getAttribute('data-central-first')),original);assert.equal(await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length),requests+1);
+ await frame.evaluate(()=>window.__fixtureChart.timeScale().setVisibleLogicalRange({from:20,to:100}));
+ await frame.waitForFunction(old=>Number(document.querySelector('#status').dataset.centralFirst)<old,original);assert.equal(await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length),requests+1,'prefetched page must be reused without a duplicate network request');
+ assert.ok(Number(await s.getAttribute('data-central-total-cached-rows'))<=64000);await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);assert.deepEqual(errors,[]);console.log('STEP15_IDLE_PRELOAD_PASS',JSON.stringify({fixtureOnly:true,backgroundRequests:1,foregroundDuplicateRequests:0,noEarlyPaint:true,boundedMemory:true,disposal:true}));
+ }else if(switchMode){
  await page.goto(root+'__central-fixture?capacity=1000000&switch=1');
  const f=page.frameLocator('iframe'),s=f.locator('#status');await f.locator('#status[data-central-identity="XAUUSD:M5"]').waitFor({timeout:20000});
  const frame=page.frames().find(x=>x.url().includes('gold-history.html'));assert.ok(frame);await frame.waitForFunction(()=>window.__fixtureSeries?.data().length>0);const cdp=engine==='chromium'?await page.context().newCDPSession(page):null;if(cdp)await cdp.send('Performance.enable');
