@@ -111,7 +111,7 @@ function createBackwardHistoryController({fetchPage,fetchForward,onWindow=()=>{}
  }
  function nearEdge({barsBefore,threshold=200}={}){if(!Number.isFinite(barsBefore)||!Number.isFinite(threshold)||threshold<0)throw Error('Invalid prefetch edge');return barsBefore<=threshold?older({prefetch:barsBefore>20}):Promise.resolve(null);}
  function dispose(){cancel();disposed=true;identity=null;store.dispose();}
- return Object.freeze({reset,older,newer,nearEdge,publish,dispose,pageRanges:store.pageRanges,refresh({before,bars}){if(disposed||!identity)return false;return store.put({key:identity,epoch,before,bars,refresh:true});},stats:()=>({...store.stats(),oldest,latest,ended,forwardEnded,pending:!!active})});
+ return Object.freeze({reset,older,newer,nearEdge,publish,dispose,pause:cancel,pageRanges:store.pageRanges,refresh({before,bars}){if(disposed||!identity)return false;return store.put({key:identity,epoch,before,bars,refresh:true});},stats:()=>({...store.stats(),oldest,latest,ended,forwardEnded,pending:!!active})});
 }
 return createBackwardHistoryController;
 })();
@@ -121,7 +121,7 @@ const mountCentralHistoryView=(()=>{
 const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 const floor=946684800000;
 function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
- let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null;
+ let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
  const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
@@ -133,8 +133,9 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  const options=targets.map(t=>{const o=doc.createElement('option');o.value=t;o.textContent=t;return o;});resolution.replaceChildren(...options);resolution.value='M5';resolution.disabled=false;retry.disabled=false;
  function cancel(){if(!pending)return;const p=pending;pending=null;clearTimeout(p.timer);p.reject(Error('Cancelled'));parent.postMessage({type:'psp-central-history-cancel',nonce,id:p.id},'*');}
  function message(event){
+  if(event.source===parent&&['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-offline'){offline();return;}
   if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-central-history-result'||event.data.id!==pending?.id)return;
-  const p=pending;pending=null;clearTimeout(p.timer);if(event.data.ok)p.resolve(event.data.page);else p.reject(Error(event.data.error||'Unavailable'));
+  const p=pending;pending=null;clearTimeout(p.timer);if(event.data.ok)p.resolve(event.data.page);else{if(event.data.error==='Access denied'){clearRetained();entry?.controller.dispose();entry=null;controller=null;source=null;currentRows=[];series.setData([]);delete status.dataset.centralRows;delete status.dataset.centralIdentity;status.textContent='Access denied';}p.reject(Error(event.data.error||'Unavailable'));}
  }
  win.addEventListener('message',message);
  function request(query,signal){
@@ -148,39 +149,51 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   });
  }
  const identity=p=>JSON.stringify([p.seriesId,p.provider,p.upstreamSource,p.sourceResolution,p.priceBasis,p.calendarId,p.origin,p.bars[0]?.sourceSymbol,p.bars[0]?.volumeType,p.bars[0]?.sourceTimezone]);
+ const position=()=>{const r=chart.timeScale().getVisibleLogicalRange();if(!r||!currentRows.length)return null;const lo=Math.max(0,Math.min(currentRows.length-1,Math.floor(r.from))),hi=Math.max(lo,Math.min(currentRows.length-1,Math.ceil(r.to)));return {first:currentRows[lo].time,last:currentRows[hi].time,span:r.to-r.from,following:!!controller?.stats().forwardEnded&&r.to>=currentRows.length-1};};
+ function drop(key){retained.get(key)?.controller.dispose();retained.delete(key);}
+ function prune(){for(const [k,v] of retained)if(Date.now()-v.verifiedAt>cacheTTL)drop(k);while(retained.size>maxInactive)drop(retained.keys().next().value);}
+ function clearRetained(){for(const k of retained.keys())drop(k);}
  const render=w=>{
   if(!w?.rows.length)return;
   const range=chart.timeScale().getVisibleLogicalRange(),anchor=range&&currentRows[Math.max(0,Math.min(currentRows.length-1,Math.floor(range.from)))]?.time;
   const rows=w.rows;if(currentRows.length===rows.length&&currentRows.every((r,i)=>r.time===rows[i].time&&r.open===rows[i].open&&r.high===rows[i].high&&r.low===rows[i].low&&r.close===rows[i].close))return;
-  applying=true;try{const started=performance.now();series.setData(rows);if(anchor&&range){let i=rows.findIndex(r=>r.time>=anchor);if(i<0)i=rows.length-1;const span=Math.min(rows.length-1,Math.max(1,range.to-range.from)),from=Math.max(0,Math.min(rows.length-1-span,i+(range.from-Math.floor(range.from))));restoredRange={from,to:from+span};chart.timeScale().setVisibleLogicalRange(restoredRange);}else{chart.timeScale().fitContent();restoredRange=chart.timeScale().getVisibleLogicalRange();}currentRows=rows;status.dataset.centralRows=String(rows.length);status.dataset.centralFirst=String(rows[0].time);status.dataset.centralLast=String(rows.at(-1).time);status.dataset.centralRenderMs=String(performance.now()-started);}finally{applying=false;}
+  applying=true;try{const started=performance.now();series.setData(rows);if(desiredViewport){const v=desiredViewport;desiredViewport=null;let lo=rows.findIndex(r=>r.time>=v.first),hi=rows.findIndex(r=>r.time>=v.last);if(lo>=0&&!v.following){if(hi<0)hi=rows.length-1;const span=Math.min(rows.length-1,Math.max(1,hi-lo||v.span)),from=Math.max(0,Math.min(rows.length-1-span,lo));restoredRange={from,to:from+span};chart.timeScale().setVisibleLogicalRange(restoredRange);}else{chart.timeScale().fitContent();restoredRange=chart.timeScale().getVisibleLogicalRange();}}else if(anchor&&range){let i=rows.findIndex(r=>r.time>=anchor);if(i<0)i=rows.length-1;const span=Math.min(rows.length-1,Math.max(1,range.to-range.from)),from=Math.max(0,Math.min(rows.length-1-span,i+(range.from-Math.floor(range.from))));restoredRange={from,to:from+span};chart.timeScale().setVisibleLogicalRange(restoredRange);}else{chart.timeScale().fitContent();restoredRange=chart.timeScale().getVisibleLogicalRange();}currentRows=rows;status.dataset.centralIdentity=entry.key;status.dataset.centralFirstRenderMs=String(performance.now()-selectionStarted);status.dataset.centralRows=String(rows.length);status.dataset.centralFirst=String(rows[0].time);status.dataset.centralLast=String(rows.at(-1).time);status.dataset.centralRenderMs=String(performance.now()-started);}finally{applying=false;}
  };
  function publish(){
-  const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);if(s.rows)controller.publish(s.oldest,s.latest);
+  const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);prune();const all=[s,...[...retained.values()].map(v=>v.controller.stats())];status.dataset.centralTotalCachedRows=String(all.reduce((n,v)=>n+v.rows,0));status.dataset.centralTotalCacheBytes=String(all.reduce((n,v)=>n+v.bytes,0));if(s.rows)controller.publish(s.oldest,s.latest);
  }
- function reset(before=Math.floor(Date.now()/1000)){
-  if(disposed)return;generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];delete status.dataset.centralRows;delete status.dataset.centralFirst;delete status.dataset.centralLast;delete status.dataset.centralCachedRows;delete status.dataset.centralCacheBytes;delete status.dataset.centralCachedPages;series.setData([]);
+ function reset(before=Math.floor(Date.now()/1000),{switching=false}={}){
+  if(disposed)return;
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){status.textContent='Invalid instrument or timeframe';return;}
-  symbol.value=instrument;const key=instrument+':'+target,g=generation;
-  controller=createBackwardHistoryController({pageSize:1000,maxPages:12,windowSize:12000,fetchPage:async({before,limit,signal})=>{
-   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit,direction:'backward'},signal);
-   if(g!==generation||p.symbol!==instrument||p.target!==target)throw Error('Stale page');
-   if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
-   const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
-   return {key,before,bars,nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:bars[0]?.time??null,exhausted:p.previousCursor===null};
+  symbol.value=instrument;const key=instrument+':'+target,previous=entry,viewport=position();
+  if(switching&&previous?.key===key)return;
+  selectionStarted=performance.now();generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
+  if(previous){previous.controller.pause();previous.viewport=viewport;if(switching&&previous.source&&previous.controller.stats().rows&&Date.now()-previous.verifiedAt<=cacheTTL){drop(previous.key);retained.set(previous.key,previous);}else previous.controller.dispose();}
+  entry=null;controller=null;source=null;currentRows=[];desiredViewport=null;
+  for(const name of ['centralRows','centralFirst','centralLast','centralCachedRows','centralCacheBytes','centralCachedPages','centralIdentity','centralFirstRenderMs','centralTotalCachedRows','centralTotalCacheBytes'])delete status.dataset[name];
+  prune();let saved=switching?retained.get(key):null;
+  const anchor=switching&&previous?.instrument===instrument&&viewport&&!viewport.following?viewport:null;
+  if(saved&&anchor){const ranges=saved.controller.pageRanges();if(!ranges.some(r=>r.first<=anchor.first&&r.last>=anchor.first)){drop(key);saved=null;}}
+  if(saved){retained.delete(key);entry=saved;controller=saved.controller;source=saved.source;desiredViewport=anchor??saved.viewport;status.dataset.centralCacheHit='true';status.textContent='Historical archive · recent verified cache';publish();older.disabled=controller.stats().ended;newer.disabled=controller.stats().forwardEnded;return;}
+  status.dataset.centralCacheHit='false';series.setData([]);status.textContent='Retrieving history…';desiredViewport=anchor;
+  if(anchor)before=Math.min(before,Math.max(anchor.last+1,anchor.first+1));
+  const ctx={key,instrument,target,source:null,verifiedAt:0,viewport:null,controller:null,revisionPages:new Map()};entry=ctx;
+  function accept(p,range){if(entry!==ctx||p.symbol!==instrument||p.target!==target)throw Error('Stale page');if(p.bars.length){const k=identity(p);if(ctx.source!==null&&ctx.source!==k)throw Error('Source changed');ctx.source=source=k;ctx.verifiedAt=Date.now();const revisions=[...new Set(p.bars.map(b=>String(b.revision??'unreported')))].sort();ctx.revisionPages.set(range,{identity:k,revisions});while(ctx.revisionPages.size>12)ctx.revisionPages.delete(ctx.revisionPages.keys().next().value);}}
+  controller=ctx.controller=createBackwardHistoryController({pageSize:1000,maxPages:12,windowSize:12000,fetchPage:async({before,limit,signal})=>{
+   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit,direction:'backward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,before);
+   return {key,before,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:p.bars[0]?.openTime/1000||null,exhausted:p.previousCursor===null};
   },fetchForward:async({after,end,limit,signal})=>{
-   const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward'},signal);
-   if(g!==generation||p.symbol!==instrument||p.target!==target)throw Error('Stale page');
-   if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
+   const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,after);
    return {key,after,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextAfter:p.nextCursor?.time!=null?p.nextCursor.time/1000:end,exhausted:p.nextCursor===null};
-  },onWindow:render,onState:s=>{if(g!==generation)return;if(s.state==='retry'){failedDirection=s.direction;status.dataset.centralFailedDirection=s.direction;}else if(s.state==='ready'||s.state==='end'){failedDirection=null;delete status.dataset.centralFailedDirection;}status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
+  },onWindow:w=>{if(entry===ctx)render(w);},onState:s=>{if(entry!==ctx)return;if(s.state==='retry'){failedDirection=s.direction;status.dataset.centralFailedDirection=s.direction;}else if(s.state==='ready'||s.state==='end'){failedDirection=null;delete status.dataset.centralFailedDirection;}status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
   controller.reset(key,before,{latestBefore:Math.floor(Date.now()/1000)});void navigate('backward');
  }
  async function navigate(direction){
   if(!controller||disposed||refreshing||navigation)return;
   const g=generation,job={direction};navigation=job;status.dataset.centralPending=direction;older.disabled=newer.disabled=true;
-  try{for(let scans=0;scans<3&&g===generation&&!disposed;scans++){const r=await (direction==='backward'?controller.older():controller.newer());if(!r||r.loaded||r.ended&&direction==='backward'||r.forwardEnded&&direction==='forward')break;}if(g===generation&&!disposed){publish();if(!currentRows.length&&!failedDirection&&!controller.stats().ended)status.textContent='No closed candles in scanned windows · continue loading';}}
-  finally{if(navigation===job){navigation=null;delete status.dataset.centralPending;const s=controller.stats();older.disabled=s.ended;newer.disabled=s.forwardEnded;}}
+  try{for(let scans=0;scans<3&&g===generation&&!disposed;scans++){const r=await (direction==='backward'?controller.older():controller.newer());if(!r||r.loaded||r.ended&&direction==='backward'||r.forwardEnded&&direction==='forward')break;}if(g===generation&&!disposed&&controller){publish();if(!currentRows.length&&!failedDirection&&!controller.stats().ended)status.textContent='No closed candles in scanned windows · continue loading';}}
+  finally{if(navigation===job){navigation=null;delete status.dataset.centralPending;if(!controller)return;const s=controller.stats();older.disabled=s.ended;newer.disabled=s.forwardEnded;}}
  }
  const load=()=>void navigate('backward');
  async function refreshVisible(){
@@ -194,17 +207,17 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
    const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward'},active.signal);
    if(g!==generation||disposed||p.nextCursor!==null||identity(p)!==source||!p.bars.length)return;
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
-   if(controller.refresh({before:r.before,bars}))publish();
+   if(controller.refresh({before:r.before,bars})){entry.verifiedAt=Date.now();publish();}
   }catch{/* Preserve last verified view on unavailable or conflicting refresh. */}
   finally{if(refreshController===active){refreshController=null;refreshing=false;}}
  }
- const timer=win.setInterval(()=>void refreshVisible(),30000);
+ const timer=win.setInterval(()=>{prune();void refreshVisible();},30000);const offline=()=>{clearRetained();if(entry)entry.verifiedAt=0;};win.addEventListener('offline',offline);
  const forward=()=>void navigate('forward');
- older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset();symbol.onchange=()=>reset();
+ older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset(undefined,{switching:true});symbol.onchange=()=>reset(undefined,{switching:true});
  const scroll=range=>{if(applying||!range||!currentRows.length||navigation||controller?.stats().pending||refreshing||failedDirection)return;if(restoredRange){const same=Math.abs(restoredRange.from-range.from)<0.01&&Math.abs(restoredRange.to-range.to)<0.01;restoredRange=null;if(same)return;}if(range.from<200&&!controller.stats().ended)load();else if(range.to>currentRows.length-200&&!controller.stats().forwardEnded)forward();};
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();
- return {dispose(){disposed=true;generation++;navigation=null;win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
+ return {dispose(){disposed=true;generation++;navigation=null;win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();clearRetained();win.removeEventListener('offline',offline);win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
 }
 return mountCentralHistoryView;
 })();
