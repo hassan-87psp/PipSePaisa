@@ -114,7 +114,7 @@ try{
   await f.locator('#status[data-central-rows]').waitFor({timeout:15000});
   const frame=page.frames().find(x=>x.url().includes('gold-history.html'));assert.ok(frame);
   await frame.waitForFunction(()=>!!window.__fixtureChart);
-  const scale=()=>window.__fixtureChart.timeScale();
+  const initialMs=Date.now()-t;
   const metric=async cdp=>{
    if(!cdp)return null;
    const [r,d]=await Promise.all([cdp.send('Performance.getMetrics'),cdp.send('Memory.getDOMCounters')]);
@@ -134,6 +134,7 @@ try{
    await page.mouse.move(x+18,y-15,{steps:4});
   };
   async function navigate(direction,i){
+   await f.locator('#status:not([data-central-pending])').waitFor();
    const attr=direction==='backward'?'data-central-first':'data-central-last',old=Number(await s.getAttribute(attr)),n=await counts(),start=Date.now();
    await frame.evaluate(dir=>{const ts=window.__fixtureChart.timeScale(),len=Number(document.querySelector('#status').dataset.centralRows);ts.setVisibleLogicalRange(dir==='backward'?{from:5,to:85}:{from:len-85,to:len-5});},direction);
    await gesture(i);
@@ -148,13 +149,19 @@ try{
   const memoryAfter=await metric(cdp),cached=Number(await s.getAttribute('data-central-cached-rows')),bytes=Number(await s.getAttribute('data-central-cache-bytes')),rendered=Number(await s.getAttribute('data-central-rows'));
   assert.ok(cached<=64000&&rendered<=12000&&bytes<=2560000&&bytes===cached*40);
   // Fail a backward request under 429 and 503; keep existing candles and retry exactly the failed page.
+  console.log('CENTRAL_ACTIVE_SAMPLE',JSON.stringify({engine,viewport:mobile?'mobile-emulation':tablet?'tablet-viewport':'desktop',frames:sorted.length,medianMs:q(.5),p95Ms:q(.95),maxMs:sorted.at(-1),estimatedFPS:1000/mean,over25ms:sorted.filter(x=>x>25).length,crosshair:sampled.crosshair,longTasks:sampled.longTasks,cached,bytes,rendered,beforeMemory,memoryAfter,pageNavigationMaxMs:Math.max(...nav)}));
   await page.evaluate(()=>{window.latency=0;});
+  await f.locator('#status:not([data-central-pending])').waitFor();
+  await frame.evaluate(()=>{const len=Number(document.querySelector('#status').dataset.centralRows),mid=Math.floor(len/2);window.__fixtureChart.timeScale().setVisibleLogicalRange({from:mid-40,to:mid+40});});
   for(const code of [429,503]){
+   await f.locator('#status:not([data-central-pending])').waitFor();
    await page.evaluate(code=>{window.failNext=code;},code);
    const old=await s.getAttribute('data-central-first'),n=await counts();
-   await f.locator('#older').click();await s.getByText('Historical connection unavailable · Retry',{exact:true}).waitFor({timeout:10000});
+   await f.locator('#older').click();await f.locator('#status[data-central-failed-direction="backward"]:not([data-central-pending])').waitFor({timeout:10000});
+   const failed=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').at(-1).q);assert.equal(failed.direction,'backward');
    assert.equal(await s.getAttribute('data-central-first'),old);assert.ok(Number(await s.getAttribute('data-central-rows'))>0);
-   await f.locator('#retry').click();await s.evaluate((e,old)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{if(e.dataset.centralFirst!==old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Failed page did not retry'));},10000);}),old);
+   await f.locator('#retry').click();await page.waitForFunction(n=>window.calls.filter(x=>x.mode==='central-history').length>=n+2,n);const retried=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').at(-1).q);assert.deepEqual(retried,failed);console.log('RETRY_DIRECTION_VERIFIED',code,failed.direction,failed.end);
+   await s.evaluate((e,old)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{if(e.dataset.centralFirst!==old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Failed page did not retry'));},10000);}),old);
    assert.ok(await counts()>=n+2);
   }
   // Test every selector against the real renderer, with a small 200-row fixture to avoid date overflow.
@@ -168,6 +175,6 @@ try{
   await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);
   if(cdp)await cdp.send('HeapProfiler.collectGarbage');const afterDispose=await metric(cdp);
   assert.deepEqual(errors,[]);
-  console.log('CENTRAL_ACTIVE_INTERACTION_PASS',JSON.stringify({fixtureOnly:true,engine,browser:browser.version(),viewport:mobile?'mobile-emulation':tablet?'tablet-viewport':'desktop',cpu:os.cpus()[0]?.model,accessibleFixtureRows:1000000,backwardPages:18,forwardPages:6,initialMs:Date.now()-t,frames:sorted.length,medianMs:q(.5),p95Ms:q(.95),maxMs:sorted.at(-1),meanMs:mean,estimatedFPS:1000/mean,over25ms:sorted.filter(x=>x>25).length,over25msFraction:sorted.filter(x=>x>25).length/sorted.length,longTaskCount:sampled.longTasks.length,longTaskMaxMs:Math.max(0,...sampled.longTasks),crosshairEvents:sampled.crosshair,pageNavigationP95Ms:nav.slice().sort((a,b)=>a-b)[Math.floor((nav.length-1)*.95)],pageNavigationMaxMs:Math.max(...nav),cached,bytes,rendered,beforeMemory,memoryAfter,afterDispose,timeframeSwitchMs:timings,rateLimitRetry:true,unavailableRetry:true,disposal:true}));
+  console.log('CENTRAL_ACTIVE_INTERACTION_PASS',JSON.stringify({fixtureOnly:true,engine,browser:browser.version(),viewport:mobile?'mobile-emulation':tablet?'tablet-viewport':'desktop',cpu:os.cpus()[0]?.model,accessibleFixtureRows:1000000,backwardPages:18,forwardPages:6,initialMs,frames:sorted.length,medianMs:q(.5),p95Ms:q(.95),maxMs:sorted.at(-1),meanMs:mean,estimatedFPS:1000/mean,over25ms:sorted.filter(x=>x>25).length,over25msFraction:sorted.filter(x=>x>25).length/sorted.length,longTaskCount:sampled.longTasks.length,longTaskMaxMs:Math.max(0,...sampled.longTasks),crosshairEvents:sampled.crosshair,pageNavigationP95Ms:nav.slice().sort((a,b)=>a-b)[Math.floor((nav.length-1)*.95)],pageNavigationMaxMs:Math.max(...nav),cached,bytes,rendered,beforeMemory,memoryAfter,afterDispose,timeframeSwitchMs:timings,rateLimitRetry:true,unavailableRetry:true,disposal:true}));
  }
 }finally{await browser.close();}
