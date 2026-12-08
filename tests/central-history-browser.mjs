@@ -171,6 +171,10 @@ try{
   }
   for(let i=0;i<18;i++)await navigate('backward',i);
   for(let i=0;i<6;i++)await navigate('forward',i);
+  await f.locator('#status:not([data-central-pending])').waitFor();
+  const burst=await frame.evaluate(async()=>{const s=document.querySelector('#status'),scale=window.__fixtureChart.timeScale(),len=Number(s.dataset.centralRows),mid=Math.floor(len/2),beforeEvents=Number(s.dataset.centralRangeEvents||0),beforeChecks=Number(s.dataset.centralEdgeChecks||0);for(let i=0;i<80;i++)scale.setVisibleLogicalRange({from:mid-100+i,to:mid+100+i});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {events:Number(s.dataset.centralRangeEvents||0)-beforeEvents,checks:Number(s.dataset.centralEdgeChecks||0)-beforeChecks};});
+  assert.ok(burst.events>0&&burst.checks<=2&&burst.checks<=burst.events,JSON.stringify(burst));console.log('STEP14_EDGE_FRAME_COALESCING_PASS',JSON.stringify(burst));
+
   const sampled=await frame.evaluate(()=>{window.__sample=false;window.__observer?.disconnect();return {frames:window.__frames,longTasks:window.__longTasks,crosshair:window.__crosshairEvents};});
   assert.ok(sampled.frames.length>=20);assert.ok(sampled.crosshair>0);
   const sorted=sampled.frames.slice().sort((a,b)=>a-b),q=p=>sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*p))],mean=sorted.reduce((a,b)=>a+b,0)/sorted.length;

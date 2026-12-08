@@ -4,7 +4,7 @@ import {createBackwardHistoryController} from './central-history-backward-contro
 const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 const floor=946684800000;
 export function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
- let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;
+ let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;let edgeFrame=null,edgeRange=null,rangeEvents=0,edgeChecks=0;
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
  const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
@@ -45,13 +45,14 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  function publish(){
   const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);prune();const all=[s,...[...retained.values()].map(v=>v.controller.stats())];status.dataset.centralTotalCachedRows=String(all.reduce((n,v)=>n+v.rows,0));status.dataset.centralTotalCacheBytes=String(all.reduce((n,v)=>n+v.bytes,0));if(s.rows)controller.publish(s.oldest,s.latest);
  }
+ function cancelEdge(){if(edgeFrame!==null)win.cancelAnimationFrame(edgeFrame);edgeFrame=null;edgeRange=null;}
  function reset(before=Math.floor(Date.now()/1000),{switching=false}={}){
   if(disposed)return;
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){if(entry){symbol.value=entry.instrument;resolution.value=entry.target;}status.textContent='Invalid instrument or timeframe';return;}
   symbol.value=instrument;const key=instrument+':'+target,previous=entry,viewport=position();
   if(switching&&previous?.key===key)return;
-  selectionStarted=performance.now();generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
+  selectionStarted=performance.now();cancelEdge();generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
   if(previous){previous.controller.pause();previous.viewport=viewport;if(switching&&previous.source&&previous.controller.stats().rows&&Date.now()-previous.verifiedAt<=cacheTTL){drop(previous.key);retained.set(previous.key,previous);}else previous.controller.dispose();}
   entry=null;controller=null;source=null;currentRows=[];desiredViewport=null;
   for(const name of ['centralRows','centralFirst','centralLast','centralCachedRows','centralCacheBytes','centralCachedPages','centralIdentity','centralFirstRenderMs','centralTotalCachedRows','centralTotalCacheBytes'])delete status.dataset[name];
@@ -97,8 +98,17 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  const timer=win.setInterval(()=>{prune();void refreshVisible();},30000);const offline=()=>{clearRetained();if(entry)entry.verifiedAt=0;cancel();entry?.controller.pause();status.textContent='Offline · historical snapshot';};win.addEventListener('offline',offline);
  const forward=()=>void navigate('forward');
  older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset(undefined,{switching:true});symbol.onchange=()=>reset(undefined,{switching:true});
- const scroll=range=>{if(applying||!range||!currentRows.length||navigation||controller?.stats().pending||refreshing||failedDirection)return;if(restoredRange){const same=Math.abs(restoredRange.from-range.from)<0.01&&Math.abs(restoredRange.to-range.to)<0.01;restoredRange=null;if(same)return;}if(range.from<200&&!controller.stats().ended)load();else if(range.to>currentRows.length-200&&!controller.stats().forwardEnded)forward();};
+ const scroll=range=>{
+  if(disposed||applying||!range||!currentRows.length||!controller)return;
+  rangeEvents++;edgeRange={from:range.from,to:range.to};if(edgeFrame!==null)return;
+  const g=generation;edgeFrame=win.requestAnimationFrame(()=>{
+   edgeFrame=null;const r=edgeRange;edgeRange=null;if(disposed||g!==generation||!r||!controller||navigation||controller.stats().pending||refreshing||failedDirection)return;
+   edgeChecks++;status.dataset.centralRangeEvents=String(rangeEvents);status.dataset.centralEdgeChecks=String(edgeChecks);
+   if(restoredRange){const same=Math.abs(restoredRange.from-r.from)<0.01&&Math.abs(restoredRange.to-r.to)<0.01;restoredRange=null;if(same)return;}
+   const stats=controller.stats();if(r.from<200&&!stats.ended)load();else if(r.to>currentRows.length-200&&!stats.forwardEnded)forward();
+  });
+ };
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();
- return {dispose(){disposed=true;generation++;navigation=null;win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();clearRetained();win.removeEventListener('offline',offline);win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
+ return {dispose(){disposed=true;generation++;navigation=null;cancelEdge();win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();clearRetained();win.removeEventListener('offline',offline);win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
 }
