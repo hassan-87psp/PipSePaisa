@@ -16,6 +16,7 @@ test('bounded refresh inserts newly recovered observations without dropping or m
  assert.throws(()=>c.refresh({before:base,bars:original}),/removed/);
  assert.throws(()=>c.refresh({before:base,bars:[{...original[0],close:100},recovered,original[1]]}),/changed/);
  assert.equal(c.publish(base-180,base).rows.length,3);
+ assert.throws(()=>c.refresh({before:base,bars:[{...original[0],time:base-600}]}),/removed/);
 });
 test('empty bounded derived scan advances without marking the archive exhausted',async()=>{
  let calls=0;const c=createBackwardHistoryController({fetchPage:async a=>++calls===1?{key:a.key,before:a.before,bars:[],nextBefore:a.before-3600,exhausted:false}:page(a)});

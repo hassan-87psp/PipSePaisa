@@ -26,7 +26,7 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
    signal.addEventListener('abort',abort,{once:true});parent.postMessage({type:'psp-central-history-request',nonce,id,query},'*');
   });
  }
- const identity=p=>JSON.stringify([p.seriesId,p.provider,p.upstreamSource,p.sourceResolution,p.priceBasis,p.calendarId,p.origin]);
+ const identity=p=>JSON.stringify([p.seriesId,p.provider,p.upstreamSource,p.sourceResolution,p.priceBasis,p.calendarId,p.origin,p.bars[0]?.sourceSymbol,p.bars[0]?.volumeType,p.bars[0]?.sourceTimezone]);
  const render=w=>{
   if(!w?.rows.length)return;
   const range=chart.timeScale().getVisibleLogicalRange(),anchor=range&&currentRows[Math.max(0,Math.min(currentRows.length-1,Math.floor(range.from)))]?.time;

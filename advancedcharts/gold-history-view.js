@@ -69,10 +69,10 @@
    older.disabled=done||!cursor;
   }catch{status.textContent='Invalid historical response';older.disabled=true;}finally{applying=false;}
  }
- window.addEventListener('message',result);
  // The existing historical renderer is reused for the gated central route.
  window.addEventListener('message',async event=>{
-  if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-central-history-enable'||centralMode)return;
+  if(event.data?.type!=='psp-central-history-enable'){result(event);return;}
+  if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||centralMode)return;
   centralMode=true;
   if(pending){clearTimeout(pending.timeout);pending=null;}
   try{

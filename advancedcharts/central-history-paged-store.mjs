@@ -15,6 +15,7 @@ export function createPagedHistoryStore({maxPages=64,pageSize=1000,windowSize=12
   const data=new Float64Array(bars.length*stride);let last=-Infinity;
   for(let i=0;i<bars.length;i++){const b=bars[i];if(!Number.isSafeInteger(b?.time)||b.time<=0||b.time>=before||b.time<=last||![b.open,b.high,b.low,b.close].every(positive)||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close))throw Error('Invalid page candle');last=b.time;data.set([b.time,b.open,b.high,b.low,b.close],i*stride);}
   const first=data[0],end=data[data.length-stride];
+  if(refresh&&(!pages.has(before)||first>pages.get(before).first||end<pages.get(before).last))throw Error('Refresh removed verified candle');
   // Check exact overlapping observations, but reject differently shaped pages to preserve bounded windows.
   for(const [cursor,p] of pages){if(first>p.last||end<p.first)continue;
    if(cursor!==before)throw Error('Conflicting or overlapping history page');
