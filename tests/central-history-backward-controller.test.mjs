@@ -22,3 +22,12 @@ test('empty bounded derived scan advances without marking the archive exhausted'
  let calls=0;const c=createBackwardHistoryController({fetchPage:async a=>++calls===1?{key:a.key,before:a.before,bars:[],nextBefore:a.before-3600,exhausted:false}:page(a)});
  c.reset('fixture',base);await c.older();assert.equal(c.stats().oldest,base-3600);assert.equal(c.stats().ended,false);await c.older();assert.equal(c.stats().rows,1000);
 });
+
+test('directional cache eviction permits forward refetch and never means exhausted history',async()=>{
+ const c=createBackwardHistoryController({pageSize:2,maxPages:2,windowSize:4,fetchPage:async({key,before,limit})=>page({key,before,limit}),fetchForward:async({key,after,end,limit})=>({key,after,bars:Array.from({length:limit},(_,i)=>({time:after+i*60,open:100,high:102,low:99,close:101})),nextAfter:after+limit*60,exhausted:after+limit*60>=end})});
+ c.reset('fixture',base);await c.older();await c.older();await c.older();
+ assert.equal(c.stats().rows,4);assert.equal(c.stats().latest,base-120);assert.equal(c.stats().forwardEnded,false);
+ assert.deepEqual(c.publish(base-360,base).rows.map(r=>r.time),[base-360,base-300,base-240,base-180]);
+ await c.newer();assert.equal(c.stats().latest,base);assert.equal(c.stats().forwardEnded,true);
+ assert.deepEqual(c.publish(base-360,base).rows.map(r=>r.time),[base-240,base-180,base-120,base-60]);
+});

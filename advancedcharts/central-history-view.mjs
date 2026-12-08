@@ -7,6 +7,8 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null;
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
+ const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
+ const latest=doc.createElement('button');latest.textContent='Latest history';latest.type='button';header.append(latest);
  const label=header.querySelector('strong');if(label)label.textContent='Central historical archive';
  const footer=doc.querySelector('footer');if(footer)footer.textContent='Historical only · approved source · continuity unverified';
  const options=targets.map(t=>{const o=doc.createElement('option');o.value=t;o.textContent=t;return o;});resolution.replaceChildren(...options);resolution.value='M5';resolution.disabled=false;retry.disabled=false;
@@ -34,7 +36,7 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
   applying=true;try{series.setData(rows);if(anchor&&range){const i=rows.findIndex(r=>r.time===anchor);if(i>=0)chart.timeScale().setVisibleLogicalRange({from:i+(range.from-Math.floor(range.from)),to:i+(range.from-Math.floor(range.from))+range.to-range.from});}else chart.timeScale().fitContent();currentRows=rows;}finally{applying=false;}
  };
  function publish(){
-  const s=controller.stats();if(s.rows)controller.publish(s.oldest,s.latest);
+  const s=controller.stats();newer.disabled=s.forwardEnded;if(s.rows)controller.publish(s.oldest,s.latest);
  }
  function reset(){
   if(disposed)return;generation++;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];series.setData([]);
@@ -47,6 +49,11 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
    if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
    return {key,before,bars,nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:bars[0]?.time??null,exhausted:p.previousCursor===null};
+  },fetchForward:async({after,end,limit,signal})=>{
+   const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward'},signal);
+   if(g!==generation||p.symbol!==instrument||p.target!==target)throw Error('Stale page');
+   if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
+   return {key,after,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextAfter:p.nextCursor?.time!=null?p.nextCursor.time/1000:end,exhausted:p.nextCursor===null};
   },onWindow:render,onState:s=>{if(g!==generation)return;status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
   controller.reset(key,Math.floor(Date.now()/1000));void controller.older().then(()=>{if(g===generation)publish();});
  }
@@ -67,8 +74,9 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
   finally{if(refreshController===active){refreshController=null;refreshing=false;}}
  }
  const timer=win.setInterval(()=>void refreshVisible(),30000);
- older.onclick=load;retry.onclick=()=>currentRows.length?void refreshVisible():reset();resolution.onchange=reset;symbol.onchange=reset;
- const scroll=range=>{if(!applying&&range&&range.from<200&&currentRows.length&&!controller?.stats().pending)load();};
+ const forward=()=>{if(!controller||disposed||refreshing)return;const g=generation;void controller.newer().then(()=>{if(g===generation)publish();});};
+ older.onclick=load;newer.onclick=forward;latest.onclick=reset;retry.onclick=()=>currentRows.length?void refreshVisible():reset();resolution.onchange=reset;symbol.onchange=reset;
+ const scroll=range=>{if(applying||!range||!currentRows.length||controller?.stats().pending||refreshing)return;if(range.from<200&&!controller.stats().ended)load();else if(range.to>currentRows.length-200&&!controller.stats().forwardEnded)forward();};
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();
  return {dispose(){disposed=true;generation++;win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
