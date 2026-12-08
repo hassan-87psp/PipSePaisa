@@ -5,7 +5,7 @@ export function createBackwardHistoryController({fetchPage,fetchForward,onWindow
  const store=createPagedHistoryStore({pageSize,maxPages,windowSize});
  let identity=null,epoch=0,oldest=null,latest=null,liveEdge=null,ended=false,forwardEnded=false,active=null,disposed=false;
  function cancel(){active?.controller.abort();active=null;}
- function reset(key,before){if(disposed||!Number.isSafeInteger(before)||before<=0)throw Error('Invalid history reset');cancel();epoch=store.reset(key);identity=key;oldest=before;latest=before;liveEdge=before;ended=false;forwardEnded=true;return epoch;}
+ function reset(key,before,{latestBefore=before}={}){if(disposed||!Number.isSafeInteger(before)||before<=0||!Number.isSafeInteger(latestBefore)||latestBefore<before)throw Error('Invalid history reset');cancel();epoch=store.reset(key);identity=key;oldest=before;latest=before;liveEdge=latestBefore;ended=false;forwardEnded=before===latestBefore;return epoch;}
  function current(key,g){return !disposed&&identity===key&&epoch===g;}
  function publish(start,end){if(!identity||disposed)return null;const window=store.window({key:identity,epoch,start,end});if(window)onWindow(window);return window;}
  async function older({prefetch=false}={}){

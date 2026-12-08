@@ -9,6 +9,8 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
  const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
  const latest=doc.createElement('button');latest.textContent='Latest history';latest.type='button';header.append(latest);
+ const date=doc.createElement('input');date.type='date';date.min='2000-01-01';date.max=new Date().toISOString().slice(0,10);date.setAttribute('aria-label','Historical UTC date');header.append(date);
+ const seek=doc.createElement('button');seek.type='button';seek.textContent='Go to date';header.append(seek);
  const label=header.querySelector('strong');if(label)label.textContent='Central historical archive';
  const footer=doc.querySelector('footer');if(footer)footer.textContent='Historical only · approved source · continuity unverified';
  const options=targets.map(t=>{const o=doc.createElement('option');o.value=t;o.textContent=t;return o;});resolution.replaceChildren(...options);resolution.value='M5';resolution.disabled=false;retry.disabled=false;
@@ -38,7 +40,7 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  function publish(){
   const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);if(s.rows)controller.publish(s.oldest,s.latest);
  }
- function reset(){
+ function reset(before=Math.floor(Date.now()/1000)){
   if(disposed)return;generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();controller?.dispose();source=null;currentRows=[];delete status.dataset.centralRows;delete status.dataset.centralFirst;delete status.dataset.centralLast;delete status.dataset.centralCachedRows;delete status.dataset.centralCacheBytes;delete status.dataset.centralCachedPages;series.setData([]);
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){status.textContent='Invalid instrument or timeframe';return;}
@@ -55,12 +57,12 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
    if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
    return {key,after,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextAfter:p.nextCursor?.time!=null?p.nextCursor.time/1000:end,exhausted:p.nextCursor===null};
   },onWindow:render,onState:s=>{if(g!==generation)return;if(s.state==='retry'){failedDirection=s.direction;status.dataset.centralFailedDirection=s.direction;}else if(s.state==='ready'||s.state==='end'){failedDirection=null;delete status.dataset.centralFailedDirection;}status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
-  controller.reset(key,Math.floor(Date.now()/1000));void navigate('backward');
+  controller.reset(key,before,{latestBefore:Math.floor(Date.now()/1000)});void navigate('backward');
  }
  async function navigate(direction){
   if(!controller||disposed||refreshing||navigation)return;
   const g=generation,job={direction};navigation=job;status.dataset.centralPending=direction;older.disabled=newer.disabled=true;
-  try{await (direction==='backward'?controller.older():controller.newer());if(g===generation&&!disposed)publish();}
+  try{for(let scans=0;scans<3&&g===generation&&!disposed;scans++){const r=await (direction==='backward'?controller.older():controller.newer());if(!r||r.loaded||r.ended&&direction==='backward'||r.forwardEnded&&direction==='forward')break;}if(g===generation&&!disposed){publish();if(!currentRows.length&&!failedDirection&&!controller.stats().ended)status.textContent='No closed candles in scanned windows · continue loading';}}
   finally{if(navigation===job){navigation=null;delete status.dataset.centralPending;const s=controller.stats();older.disabled=s.ended;newer.disabled=s.forwardEnded;}}
  }
  const load=()=>void navigate('backward');
@@ -81,7 +83,7 @@ export function mountCentralHistoryView({chart,series,nonce,status,resolution,ol
  }
  const timer=win.setInterval(()=>void refreshVisible(),30000);
  const forward=()=>void navigate('forward');
- older.onclick=load;newer.onclick=forward;latest.onclick=reset;retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=reset;symbol.onchange=reset;
+ older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset();symbol.onchange=()=>reset();
  const scroll=range=>{if(applying||!range||!currentRows.length||navigation||controller?.stats().pending||refreshing||failedDirection)return;if(restoredRange){const same=Math.abs(restoredRange.from-range.from)<0.01&&Math.abs(restoredRange.to-range.to)<0.01;restoredRange=null;if(same)return;}if(range.from<200&&!controller.stats().ended)load();else if(range.to>currentRows.length-200&&!controller.stats().forwardEnded)forward();};
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();

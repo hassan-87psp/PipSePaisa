@@ -103,6 +103,15 @@ try{
   const requests=await page.evaluate(()=>window.calls.filter(x=>x.mode==='central-history').length);
   const record={accessibleFixtureRows:count,initialMs,pageNavigationMsMax:Math.max(0,...durations),cached,bytes,rendered,frameIntervalMeanMs:frameIntervals.reduce((a,b)=>a+b,0)/frameIntervals.length,frameIntervalMaxMs:Math.max(...frameIntervals),requests,forwardRefetch:count>12000,latestPosition:true};
   results.push(record);console.log('CENTRAL_INTEGRATED_CAPACITY',JSON.stringify(record));
+  if(count===1000000){
+   await f.getByLabel('Historical UTC date').fill('2000-01-02');await f.getByRole('button',{name:'Go to date',exact:true}).click();
+   await f.locator('#status[data-central-rows]:not([data-central-pending])').waitFor({timeout:15000});
+   const sought=Date.UTC(2000,0,3)/1000-60;assert.equal(Number(await s.getAttribute('data-central-last')),sought);
+   assert.equal(await f.getByRole('button',{name:'Newer',exact:true}).isDisabled(),false);
+   await f.getByRole('button',{name:'Newer',exact:true}).click();await s.evaluate((e,old)=>new Promise((resolve,reject)=>{const k=setInterval(()=>{if(Number(e.dataset.centralLast)>old){clearInterval(k);clearTimeout(timer);resolve();}},20);const timer=setTimeout(()=>{clearInterval(k);reject(Error('Date seek forward page missing'));},10000);}),sought);
+   await f.getByRole('button',{name:'Latest history',exact:true}).click();await f.locator('#status[data-central-rows]:not([data-central-pending])').waitFor({timeout:15000});assert.equal(Number(await s.getAttribute('data-central-last')),expected);
+   console.log('STEP12_DIRECT_UTC_DATE_BROWSER_PASS',JSON.stringify({fixtureOnly:true,earliestSeek:'2000-01-02',forwardRefetch:true,latestRestored:true}));
+  }
   await page.evaluate(()=>window.dispose());assert.equal(await page.locator('iframe').count(),0);
  }
  assert.equal(results.length,5);assert.deepEqual(errors,[]);
