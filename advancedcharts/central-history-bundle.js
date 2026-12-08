@@ -121,7 +121,7 @@ const mountCentralHistoryView=(()=>{
 const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 const floor=946684800000;
 function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
- let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;let edgeFrame=null,edgeRange=null,rangeEvents=0,edgeChecks=0,prefetchJob=null,prefetched=false,prefetchTimer=null,prefetchAttempts=[],prefetchBlockedUntil=0;
+ let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;let edgeFrame=null,edgeRange=null,rangeEvents=0,edgeChecks=0,prefetchJob=null,prefetched=false,prefetchTimer=null,prefetchAttempts=[],prefetchBlockedUntil=0,lastRange=null,velocity=0,latency=250,intent=null,hits=0,cancelled=0;
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
  const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
@@ -135,7 +135,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  function message(event){
   if(event.source===parent&&['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-offline'){offline();return;}
   if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-central-history-result'||event.data.id!==pending?.id)return;
-  const p=pending;pending=null;clearTimeout(p.timer);if(event.data.ok)p.resolve(event.data.page);else{if(event.data.error==='Access denied'){clearRetained();entry?.controller.dispose();entry=null;controller=null;source=null;currentRows=[];series.setData([]);delete status.dataset.centralRows;delete status.dataset.centralIdentity;status.textContent='Access denied';}p.reject(Error(event.data.error||'Unavailable'));}
+  const p=pending;pending=null;clearTimeout(p.timer);if(event.data.ok){latency=Math.max(20,Math.min(2000,latency*.7+(performance.now()-p.started)*.3));p.resolve(event.data.page);}else{if(event.data.error==='Access denied'){clearRetained();entry?.controller.dispose();entry=null;controller=null;source=null;currentRows=[];series.setData([]);delete status.dataset.centralRows;delete status.dataset.centralIdentity;status.textContent='Access denied';}p.reject(Error(event.data.error||'Unavailable'));}
  }
  win.addEventListener('message',message);
  function request(query,signal){
@@ -144,7 +144,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   return new Promise((resolve,reject)=>{
    const abort=()=>{if(pending?.id===id)cancel();};
    const cleanup=fn=>value=>{signal.removeEventListener('abort',abort);fn(value);};
-   pending={id,resolve:cleanup(resolve),reject:cleanup(reject),timer:setTimeout(()=>{if(pending?.id===id)cancel();},31000)};
+   pending={id,started:performance.now(),resolve:cleanup(resolve),reject:cleanup(reject),timer:setTimeout(()=>{if(pending?.id===id)cancel();},31000)};
    signal.addEventListener('abort',abort,{once:true});parent.postMessage({type:'psp-central-history-request',nonce,id,query},'*');
   });
  }
@@ -163,14 +163,16 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   const s=controller.stats();newer.disabled=s.forwardEnded;status.dataset.centralCachedRows=String(s.rows);status.dataset.centralCacheBytes=String(s.bytes);status.dataset.centralCachedPages=String(s.pages);prune();const all=[s,...[...retained.values()].map(v=>v.controller.stats())];status.dataset.centralTotalCachedRows=String(all.reduce((n,v)=>n+v.rows,0));status.dataset.centralTotalCacheBytes=String(all.reduce((n,v)=>n+v.bytes,0));return s;
  }
  function publish(){const s=updateStats();if(s.rows)controller.publish(s.oldest,s.latest);}
- function cancelPreload(){if(prefetchTimer!==null)win.clearTimeout(prefetchTimer);prefetchTimer=null;if(prefetchJob){prefetchJob=null;controller?.pause();cancel();}}
- function schedulePreload(range){
-  if(prefetchTimer!==null||prefetchJob||prefetched||disposed||!controller||!entry||navigation||refreshing||failedDirection||doc.hidden||win.navigator.onLine===false||Date.now()<prefetchBlockedUntil||range.from<200||range.from>450)return;
-  const net=win.navigator.connection;if(net?.saveData||['slow-2g','2g','3g'].includes(net?.effectiveType))return;
-  const stats=controller.stats();if(stats.ended||stats.pending||stats.pages>=12||stats.rows<1000)return;
+ function allowed(){const net=win.navigator.connection;return !disposed&&!doc.hidden&&win.navigator.onLine!==false&&!net?.saveData&&!['slow-2g','2g','3g'].includes(net?.effectiveType)&&!(win.navigator.deviceMemory&&win.navigator.deviceMemory<=2);}
+ function threshold(r){const span=Math.max(1,r.to-r.from),net=win.navigator.connection;return Math.round(Math.max(350,Math.min(800,250+span*.6+Math.min(350,velocity*(Math.max(latency,net?.rtt||0)+300)/1000))));}
+ function distance(r,d){return d==='backward'?r.from:currentRows.length-1-r.to;}
+ function eligible(r,d){if(!r||!d||!controller||!allowed()||navigation||refreshing||failedDirection||Date.now()<prefetchBlockedUntil)return false;const s=controller.stats(),gap=distance(r,d);return s.pages<12&&s.rows>=1000&&!(d==='backward'?s.ended:s.forwardEnded)&&gap>=200&&gap<=threshold(r);}
+ function cancelPreload(){if(prefetchTimer!==null)win.clearTimeout(prefetchTimer);prefetchTimer=null;if(prefetchJob){prefetchJob=null;controller?.pause();cancel();status.dataset.centralPrefetchCancelled=String(++cancelled);delete status.dataset.centralPrefetch;}}
+ function schedulePreload(range,direction){
+  if(prefetchTimer!==null||prefetchJob||prefetched||!eligible(range,direction)||controller.stats().pending)return;
   prefetchAttempts=prefetchAttempts.filter(t=>Date.now()-t<60000);if(prefetchAttempts.length>=2)return;
-  const g=generation;prefetchTimer=win.setTimeout(()=>{prefetchTimer=null;const r=chart.timeScale().getVisibleLogicalRange();if(disposed||g!==generation||!r||r.from<200||r.from>450||navigation||refreshing||pending||doc.hidden||win.navigator.onLine===false||controller.stats().pages>=12)return;
-   const job={generation:g,promise:null};prefetchJob=job;prefetchAttempts.push(Date.now());status.dataset.centralPrefetch='pending';job.promise=(async()=>{try{const result=await controller.older({prefetch:true});if(prefetchJob!==job||disposed||g!==generation)return;if(result?.loaded){prefetched=true;updateStats();status.dataset.centralPrefetch='ready';}else{prefetchBlockedUntil=Date.now()+60000;status.dataset.centralPrefetch='unavailable';}}finally{if(prefetchJob===job)prefetchJob=null;}})();
+  const g=generation;status.dataset.centralPrefetchThreshold=String(threshold(range));prefetchTimer=win.setTimeout(()=>{prefetchTimer=null;const r=chart.timeScale().getVisibleLogicalRange();if(g!==generation||intent!==direction||!eligible(r,direction)||pending||controller.stats().pending)return;
+   const job={generation:g,direction,promise:null};prefetchJob=job;prefetchAttempts.push(Date.now());status.dataset.centralPrefetch='pending';status.dataset.centralPrefetchDirection=direction;job.promise=(async()=>{try{const result=await(direction==='backward'?controller.older({prefetch:true}):controller.newer());if(prefetchJob!==job||disposed||g!==generation)return;if(result?.loaded){prefetched=direction;updateStats();status.dataset.centralPrefetch='ready';}else{prefetchBlockedUntil=Date.now()+60000;status.dataset.centralPrefetch='unavailable';}}finally{if(prefetchJob===job)prefetchJob=null;}})();
   },300);
  }
  function cancelEdge(){if(edgeFrame!==null)win.cancelAnimationFrame(edgeFrame);edgeFrame=null;edgeRange=null;}
@@ -180,7 +182,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){if(entry){symbol.value=entry.instrument;resolution.value=entry.target;}status.textContent='Invalid instrument or timeframe';return;}
   symbol.value=instrument;const key=instrument+':'+target,previous=entry,viewport=position();
   if(switching&&previous?.key===key)return;
-  selectionStarted=performance.now();cancelEdge();cancelPreload();prefetched=false;delete status.dataset.centralPrefetch;generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
+  selectionStarted=performance.now();cancelEdge();cancelPreload();prefetched=false;lastRange=null;intent=null;velocity=0;delete status.dataset.centralPrefetch;generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
   if(previous){previous.controller.pause();previous.viewport=viewport;if(switching&&previous.source&&previous.controller.stats().rows&&Date.now()-previous.verifiedAt<=cacheTTL){drop(previous.key);retained.set(previous.key,previous);}else previous.controller.dispose();}
   entry=null;controller=null;source=null;currentRows=[];desiredViewport=null;
   for(const name of ['centralRows','centralFirst','centralLast','centralCachedRows','centralCacheBytes','centralCachedPages','centralIdentity','centralFirstRenderMs','centralTotalCachedRows','centralTotalCacheBytes'])delete status.dataset[name];
@@ -204,8 +206,8 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  async function navigate(direction){
   if(!controller||disposed||refreshing||navigation)return;
   const g=generation;if(prefetchTimer!==null){win.clearTimeout(prefetchTimer);prefetchTimer=null;}
-  if(prefetchJob){if(direction==='backward')await prefetchJob.promise;else cancelPreload();if(disposed||g!==generation||navigation||!controller)return;}
-  if(prefetched){prefetched=false;delete status.dataset.centralPrefetch;publish();if(direction==='backward')return;}
+  if(prefetchJob){if(direction===prefetchJob.direction)await prefetchJob.promise;else cancelPreload();if(disposed||g!==generation||navigation||!controller)return;}
+  if(prefetched){const ready=prefetched;prefetched=false;delete status.dataset.centralPrefetch;publish();if(direction===ready){status.dataset.centralPrefetchHits=String(++hits);return;}}
   const job={direction};navigation=job;status.dataset.centralPending=direction;older.disabled=newer.disabled=true;
   try{for(let scans=0;scans<3&&g===generation&&!disposed;scans++){const r=await (direction==='backward'?controller.older():controller.newer());if(!r||r.loaded||r.ended&&direction==='backward'||r.forwardEnded&&direction==='forward')break;}if(g===generation&&!disposed&&controller){publish();if(!currentRows.length&&!failedDirection&&!controller.stats().ended)status.textContent='No closed candles in scanned windows · continue loading';}}
   finally{if(navigation===job){navigation=null;delete status.dataset.centralPending;if(!controller)return;const s=controller.stats();older.disabled=s.ended;newer.disabled=s.forwardEnded;}}
@@ -226,7 +228,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   }catch{/* Preserve last verified view on unavailable or conflicting refresh. */}
   finally{if(refreshController===active){refreshController=null;refreshing=false;}}
  }
- const timer=win.setInterval(()=>{prune();void refreshVisible();},30000);const offline=()=>{cancelPreload();prefetched=false;clearRetained();if(entry)entry.verifiedAt=0;cancel();entry?.controller.pause();status.textContent='Offline · historical snapshot';};win.addEventListener('offline',offline);
+ const timer=win.setInterval(()=>{prune();void refreshVisible();},30000);const visibility=()=>{if(!allowed())cancelPreload();};doc.addEventListener('visibilitychange',visibility);win.navigator.connection?.addEventListener?.('change',visibility);const offline=()=>{cancelPreload();prefetched=false;clearRetained();if(entry)entry.verifiedAt=0;cancel();entry?.controller.pause();status.textContent='Offline · historical snapshot';};win.addEventListener('offline',offline);
  const forward=()=>void navigate('forward');
  older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset(undefined,{switching:true});symbol.onchange=()=>reset(undefined,{switching:true});
  const scroll=range=>{
@@ -236,12 +238,13 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
    edgeFrame=null;const r=edgeRange;edgeRange=null;if(disposed||g!==generation||!r||!controller||navigation||controller.stats().pending&&!prefetchJob||refreshing||failedDirection)return;
    edgeChecks++;status.dataset.centralRangeEvents=String(rangeEvents);status.dataset.centralEdgeChecks=String(edgeChecks);
    if(restoredRange){const same=Math.abs(restoredRange.from-r.from)<0.01&&Math.abs(restoredRange.to-r.to)<0.01;restoredRange=null;if(same)return;}
-   const stats=controller.stats();if(r.from<200&&(!stats.ended||prefetched))load();else if(r.to>currentRows.length-200&&!stats.forwardEnded)forward();else schedulePreload(r);
+   const now=performance.now(),center=(r.from+r.to)/2;if(lastRange){const delta=center-lastRange.center;if(Math.abs(delta)>2){const next=delta<0?'backward':'forward';velocity=Math.min(3000,Math.abs(delta)*1000/Math.max(16,now-lastRange.at));if(intent&&intent!==next)cancelPreload();intent=next;}}else{intent=r.from<currentRows.length-1-r.to?'backward':'forward';}lastRange={center,at:now};
+   const stats=controller.stats();if(r.from<200&&(!stats.ended||prefetched==='backward'))load();else if(r.to>currentRows.length-200&&(!stats.forwardEnded||prefetched==='forward'))forward();else schedulePreload(r,intent);
   });
  };
  chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
  reset();
- return {dispose(){disposed=true;generation++;navigation=null;cancelEdge();cancelPreload();win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();clearRetained();win.removeEventListener('offline',offline);win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
+ return {dispose(){disposed=true;generation++;navigation=null;cancelEdge();cancelPreload();win.clearInterval(timer);refreshController?.abort();cancel();controller?.dispose();clearRetained();doc.removeEventListener('visibilitychange',visibility);win.navigator.connection?.removeEventListener?.('change',visibility);win.removeEventListener('offline',offline);win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
 }
 return mountCentralHistoryView;
 })();
