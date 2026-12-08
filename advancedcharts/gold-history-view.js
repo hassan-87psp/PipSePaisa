@@ -9,10 +9,11 @@
  applyTheme(new URLSearchParams(location.search).get('theme')==='dark');
  const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645'});
  const MAX_CANDLES=100000,PAGE_SIZE=1000,RENDER_CAP=12000,SHIFT_EDGE=300;
- let windowStart=0,windowCount=0;
+ let windowStart=0,windowCount=0,centralMode=false,central=null;
  let rows=[],cursor=null,sequence=0,pending=null,done=false,applying=false,cached=null;
  const PREFETCH_EDGE=200,LOAD_EDGE=20;
  function send(reset=false,prefetch=false){
+  if(centralMode)return;
   if(applying||(!reset&&(done||rows.length>=MAX_CANDLES)))return;
   if(pending){if(!reset&&!prefetch&&pending.prefetch){pending.prefetch=false;older.disabled=true;status.textContent='Loading historical candles…';}return;}
   if(reset)cached=null;
@@ -23,7 +24,7 @@
   parent.postMessage({type:'psp-gold-history-request',nonce,id,query},'*');
  }
  function result(event){
-  if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-gold-history-result'||event.data.id!==pending?.id)return;
+  if(centralMode||event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-gold-history-result'||event.data.id!==pending?.id)return;
   const request=pending;clearTimeout(request.timeout);pending=null;retry.disabled=resolution.disabled=false;
   if(!event.data.ok){if(!request.prefetch)status.textContent=String(event.data.error||'Historical archive unavailable').slice(0,140);older.disabled=done||!cursor;return;}
   try{
@@ -69,10 +70,21 @@
   }catch{status.textContent='Invalid historical response';older.disabled=true;}finally{applying=false;}
  }
  window.addEventListener('message',result);
+ // The existing historical renderer is reused for the gated central route.
+ window.addEventListener('message',async event=>{
+  if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-central-history-enable'||centralMode)return;
+  centralMode=true;
+  if(pending){clearTimeout(pending.timeout);pending=null;}
+  try{
+   const {mountCentralHistoryView}=await import('./central-history-view.mjs?v=1');
+   central=mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win:window,doc:document});
+  }catch{status.textContent='Central history unavailable';}
+ });
+ window.addEventListener('pagehide',()=>central?.dispose(),{once:true});
  older.onclick=()=>send();retry.onclick=()=>send(true);
  resolution.onchange=()=>{if(pending||applying)return;cached=null;rows=[];cursor=null;done=false;windowStart=windowCount=0;series.setData([]);send(true);};
  chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
-  if(!range||!rows.length||applying)return;
+  if(centralMode||!range||!rows.length||applying)return;
   const globalRange={from:range.from+windowStart,to:range.to+windowStart};
   // Shift already-loaded windows without another request in either direction.
   const shift=range.from<SHIFT_EDGE&&windowStart>0?-Math.floor(RENDER_CAP/3):range.to>windowCount-SHIFT_EDGE&&windowStart+windowCount<rows.length?Math.floor(RENDER_CAP/3):0;

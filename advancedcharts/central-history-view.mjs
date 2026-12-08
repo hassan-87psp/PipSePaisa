@@ -1,0 +1,59 @@
+// Gated central mode on the existing Gold history chart instance.
+// No live joining without exact source identity and a server-verified overlap.
+import {createBackwardHistoryController} from './central-history-backward-controller.mjs';
+const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
+const floor=946684800000;
+export function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
+ let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null;
+ const header=resolution.parentElement.parentElement;
+ const symbol=doc.createElement('input');symbol.value='XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
+ const label=header.querySelector('strong');if(label)label.textContent='Central historical archive';
+ const footer=doc.querySelector('footer');if(footer)footer.textContent='Historical only · approved source · continuity unverified';
+ const options=targets.map(t=>{const o=doc.createElement('option');o.value=t;o.textContent=t;return o;});resolution.replaceChildren(...options);resolution.value='M5';resolution.disabled=false;retry.disabled=false;
+ function cancel(){if(!pending)return;const p=pending;pending=null;clearTimeout(p.timer);p.reject(Error('Cancelled'));parent.postMessage({type:'psp-central-history-cancel',nonce,id:p.id},'*');}
+ function message(event){
+  if(event.source!==parent||!['https://www.pipsepaisa.com','https://pipsepaisa.com'].includes(event.origin)||event.data?.nonce!==nonce||event.data.type!=='psp-central-history-result'||event.data.id!==pending?.id)return;
+  const p=pending;pending=null;clearTimeout(p.timer);if(event.data.ok)p.resolve(event.data.page);else p.reject(Error(event.data.error||'Unavailable'));
+ }
+ win.addEventListener('message',message);
+ function request(query,signal){
+  cancel();if(signal.aborted||disposed)return Promise.reject(Error('Cancelled'));
+  const id=++seq;
+  return new Promise((resolve,reject)=>{
+   const abort=()=>{if(pending?.id===id)cancel();};
+   const cleanup=fn=>value=>{signal.removeEventListener('abort',abort);fn(value);};
+   pending={id,resolve:cleanup(resolve),reject:cleanup(reject),timer:setTimeout(()=>{if(pending?.id===id)cancel();},31000)};
+   signal.addEventListener('abort',abort,{once:true});parent.postMessage({type:'psp-central-history-request',nonce,id,query},'*');
+  });
+ }
+ const identity=p=>JSON.stringify([p.seriesId,p.provider,p.upstreamSource,p.sourceResolution,p.priceBasis,p.calendarId,p.origin]);
+ const render=w=>{
+  if(!w?.rows.length)return;
+  const range=chart.timeScale().getVisibleLogicalRange(),anchor=range&&currentRows[Math.max(0,Math.min(currentRows.length-1,Math.floor(range.from)))]?.time;
+  const rows=w.rows;if(currentRows.length===rows.length&&currentRows.every((r,i)=>r.time===rows[i].time&&r.open===rows[i].open&&r.high===rows[i].high&&r.low===rows[i].low&&r.close===rows[i].close))return;
+  applying=true;try{series.setData(rows);if(anchor&&range){const i=rows.findIndex(r=>r.time===anchor);if(i>=0)chart.timeScale().setVisibleLogicalRange({from:i+(range.from-Math.floor(range.from)),to:i+(range.from-Math.floor(range.from))+range.to-range.from});}else chart.timeScale().fitContent();currentRows=rows;}finally{applying=false;}
+ };
+ function publish(){
+  const s=controller.stats();if(s.rows)controller.publish(s.oldest,s.latest);
+ }
+ function reset(){
+  if(disposed)return;generation++;cancel();controller?.dispose();source=null;currentRows=[];series.setData([]);
+  const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
+  if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){status.textContent='Invalid instrument or timeframe';return;}
+  symbol.value=instrument;const key=instrument+':'+target,g=generation;
+  controller=createBackwardHistoryController({pageSize:1000,maxPages:12,windowSize:12000,fetchPage:async({before,limit,signal})=>{
+   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit,direction:'backward'},signal);
+   if(g!==generation||p.symbol!==instrument||p.target!==target)throw Error('Stale page');
+   if(p.bars.length){const k=identity(p);if(source!==null&&source!==k)throw Error('Source changed');source=k;}
+   const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
+   return {key,before,bars,nextBefore:bars[0]?.time??null,exhausted:p.previousCursor===null};
+  },onWindow:render,onState:s=>{if(g!==generation)return;status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
+  controller.reset(key,Math.floor(Date.now()/1000));void controller.older().then(()=>{if(g===generation)publish();});
+ }
+ const load=()=>{if(!controller||disposed)return;const g=generation;void controller.older().then(()=>{if(g===generation)publish();});};
+ older.onclick=load;retry.onclick=reset;resolution.onchange=reset;symbol.onchange=reset;
+ const scroll=range=>{if(!applying&&range&&range.from<200&&currentRows.length&&!controller?.stats().pending)load();};
+ chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
+ reset();
+ return {dispose(){disposed=true;generation++;cancel();controller?.dispose();win.removeEventListener('message',message);chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(scroll);}};
+}

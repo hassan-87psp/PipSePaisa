@@ -61,11 +61,23 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
   return {metadata:{...q,provider:'biquote',upstream:anchor.source,priceBasis:'provider-ohlc',timezone:'UTC',count:rows.length,pageLimitReached:pages>=maxPages&&page.bars.length===1000},data};
  }finally{signal.removeEventListener('abort',abort);archive.reset();}
 }
-export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null}){
- const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=8-archive-views&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
+ const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=9-central-gated&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
+  if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
+   if(centralEnabled!==true)return;
+   const {id,query}=event.data;if(!Number.isSafeInteger(id)||id<=lastCentralId)return;
+   lastCentralId=id;centralRequest?.abort();const active=new AbortController();centralRequest=active;
+   const alive=()=>current()&&centralRequest===active&&!active.signal.aborted&&win.navigator.onLine!==false;
+   try{const page=await requestCentralHistory({client,request,owner,isCurrent:alive,query,signal:AbortSignal.any([controller.signal,active.signal])});if(alive())frame.contentWindow.postMessage({type:'psp-central-history-result',nonce,id,ok:true,page},'*');}
+   catch(e){if(alive())frame.contentWindow.postMessage({type:'psp-central-history-result',nonce,id,ok:false,error:String(e.message).slice(0,120)},'*');}
+   finally{if(centralRequest===active)centralRequest=null;}return;
+  }
+  if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-cancel'){
+   if(event.data.id===lastCentralId)centralRequest?.abort();return;
+  }
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-archive-view-request'){
    const {id,query}=event.data;if(!Number.isSafeInteger(id)||id<=lastArchiveId)return;lastArchiveId=id;archiveRequest?.abort();const active=new AbortController();archiveRequest=active;const alive=()=>current()&&archiveRequest===active&&win.navigator.onLine!==false&&!active.signal.aborted;
    try{const {metadata,data}=await requestArchiveView({client,request,owner,authorize,isCurrent:alive,query,signal:AbortSignal.any([controller.signal,active.signal])});if(alive())frame.contentWindow.postMessage({type:'psp-archive-view-result',nonce,id,ok:true,metadata,data},'*',[data.buffer]);}catch(e){if(alive())frame.contentWindow.postMessage({type:'psp-archive-view-result',nonce,id,ok:false,error:String(e.message).slice(0,140)},'*');}finally{if(archiveRequest===active)archiveRequest=null;}return;
@@ -77,9 +89,29 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
   finally{busy=false;}
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
- let ready=false;frame.addEventListener('load',()=>{ready=true;if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
+ let ready=false;frame.addEventListener('load',()=>{ready=true;if(centralEnabled===true&&current()&&!initialArchive)frame.contentWindow.postMessage({type:'psp-central-history-enable',nonce},'*');if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
  const authorize=async()=>{if(!current()||win.navigator.onLine===false)return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current()&&win.navigator.onLine!==false;};
  const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
- const offline=()=>{archiveRequest?.abort();panel.lock();if(current())frame.contentWindow.postMessage({type:'psp-archive-view-clear',nonce},'*');};win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
- return ()=>{closed=true;archiveRequest?.abort();controller.abort();panel.dispose();win.removeEventListener('offline',offline);win.removeEventListener('message',receive);frame.remove();};
+ const offline=()=>{archiveRequest?.abort();centralRequest?.abort();panel.lock();if(current())frame.contentWindow.postMessage({type:'psp-archive-view-clear',nonce},'*');};win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
+ return ()=>{closed=true;archiveRequest?.abort();centralRequest?.abort();controller.abort();panel.dispose();win.removeEventListener('offline',offline);win.removeEventListener('message',receive);frame.remove();};
+}
+
+// The parent alone holds the authenticated session. No token enters the sandbox.
+export const centralTargets=Object.freeze(['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1']);
+export async function requestCentralHistory({client,request=fetch,owner,isCurrent,query:q,signal,clock=Date.now}={}){
+ if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).some(k=>!['symbol','target','start','end','limit','direction','cursor'].includes(k))||typeof q.symbol!=='string'||!/^[A-Z0-9._-]{1,32}$/.test(q.symbol)||!centralTargets.includes(q.target)||!Number.isSafeInteger(q.start)||!Number.isSafeInteger(q.end)||q.start<946684800000||q.end<=q.start||q.end>clock()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||!['backward','forward'].includes(q.direction)||!isCurrent()||signal?.aborted)throw Error('Invalid central historical request');
+ const {data,error}=await client.auth.getSession(),session=data?.session;
+ if(error||session?.user?.id!==owner||session.user.is_anonymous||!session.access_token||!isCurrent()||signal?.aborted)throw Error('Access denied');
+ const response=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode:'central-history',query:q}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
+ if(!isCurrent()||signal.aborted)throw Error('Request cancelled');
+ if(!response.ok)throw Error(response.status===401||response.status===403?'Access denied':response.status===503?'Central history unavailable':'Historical request failed');
+ const p=await response.json();
+ if(!isCurrent()||signal.aborted||p?.symbol!==q.symbol||p.target!==q.target||p.continuityGuaranteed!==false||!Array.isArray(p.bars)||p.bars.length>q.limit)throw Error('Invalid central history response');
+ let last=0;
+ for(const b of p.bars){
+  if(b.instrument!==q.symbol||b.resolution!==q.target||b.provider!==p.provider||b.upstreamSource!==p.upstreamSource||b.priceBasis!==p.priceBasis||b.calendarId!==p.calendarId||b.sourceTimezone!=='UTC'||b.closed!==true||b.completion!=='closed'||!Number.isSafeInteger(b.openTime)||!Number.isSafeInteger(b.endTime)||b.openTime<=last||b.openTime<q.start||b.endTime>q.end||b.endTime<=b.openTime||![b.open,b.high,b.low,b.close].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close))throw Error('Invalid central candle');
+  last=b.openTime;
+ }
+ if(p.bars.length&&(!Number.isSafeInteger(p.seriesId)||p.seriesId<1||!['native','aggregated'].includes(p.origin)||!centralTargets.includes(p.sourceResolution)))throw Error('Invalid source identity');
+ return p;
 }
