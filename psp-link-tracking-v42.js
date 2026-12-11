@@ -269,6 +269,7 @@
       if(current?.slug&&cleanSlug(value?.slug)!==cleanSlug(current.slug))return current;
       return saveAttribution(value||{});
     },
+    clearAttribution:function(){try{sessionStorage.removeItem(ATTR_KEY);localStorage.removeItem(ATTR_KEY);}catch(_){}},
     authMetadata,
     record,
     signup:function(userId){return record('signup',{userId:userId||null});},
