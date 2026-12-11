@@ -25,13 +25,23 @@
     if(!id){id=makeId('s_');storageSet(sessionStorage,SESSION_KEY,id);}
     return id;
   }
+  // Referral intent is tab-scoped. Never inherit another tab's historic referral.
   function getAttribution(){
-    try{return JSON.parse(storageGet(localStorage,ATTR_KEY)||'null');}catch(_){return null;}
+    let current=null;
+    try{current=JSON.parse(storageGet(sessionStorage,ATTR_KEY)||'null');}catch(_){}
+    try{
+      const q=new URLSearchParams(location.search);
+      const slug=cleanSlug(q.get('ref')||q.get('psp_ref'));
+      if(slug&&slug!==cleanSlug(current?.slug))return {slug,source:q.get('utm_source'),campaign:q.get('utm_campaign'),medium:q.get('utm_medium')};
+    }catch(_){}
+    return current;
   }
   function saveAttribution(value){
     const current=getAttribution()||{};
-    const next={...current,...value,first_seen_at:current.first_seen_at||new Date().toISOString(),last_seen_at:new Date().toISOString()};
-    storageSet(localStorage,ATTR_KEY,JSON.stringify(next));
+    const slug=cleanSlug(value?.slug);
+    const base=slug&&slug!==cleanSlug(current.slug)?{}:current;
+    const next={...base,...value,first_seen_at:base.first_seen_at||new Date().toISOString(),last_seen_at:new Date().toISOString()};
+    storageSet(sessionStorage,ATTR_KEY,JSON.stringify(next));
     return next;
   }
   function loadScript(src){
@@ -122,10 +132,16 @@
   }
   async function record(eventType, options={}){
     const attr=getAttribution();
-    const slug=cleanSlug(options.slug||attr?.slug);
-    if(!slug)return {ok:false,skipped:true,reason:'no-attribution'};
+    let slug=cleanSlug(options.slug||attr?.slug);
     try{
       const client=await getClient();
+      if(eventType==='signup'&&options.userId){
+        // The server owns signup attribution, not mutable browser storage.
+        const {data,error}=await client.rpc('psp_my_referral_redirect_target_v76');
+        if(error)return {ok:false,error};
+        slug=cleanSlug((Array.isArray(data)?data[0]:data)?.link_slug);
+      }
+      if(!slug)return {ok:false,skipped:true,reason:'no-attribution'};
       const payload={
         p_slug:slug,
         p_event_type:eventType,
@@ -146,7 +162,7 @@
       const {data,error}=await client.rpc('psp_record_tracked_link_event',payload);
       if(error)throw error;
       const row=Array.isArray(data)?data[0]:data;
-      if(row){
+      if(row&&cleanSlug(getAttribution()?.slug)===slug){
         saveAttribution({
           slug,
           link_id:row.link_id||attr?.link_id||null,
@@ -193,7 +209,7 @@
         const {data,error}=await client.rpc('psp_resolve_tracked_link',{p_slug:slug});
         if(error)throw error;
         const row=Array.isArray(data)?data[0]:data;
-        if(row){
+        if(row&&cleanSlug(getAttribution()?.slug)===slug){
           saveAttribution({
             slug,
             link_id:row.link_id||null,
@@ -209,10 +225,11 @@
       }catch(error){
         console.warn('PipSePaisa attribution restore skipped:',error?.message||error);
       }
-      cleanTrackingParams();
+      if(cleanSlug(getAttribution()?.slug)===slug)cleanTrackingParams();
       return;
     }
     const result=await record('click',{slug,source,campaign,metadata:{medium,entry_path:location.pathname}});
+    if(cleanSlug(getAttribution()?.slug)!==slug)return;
     if(result.ok&&result.row){
       saveAttribution({
         slug,
@@ -247,7 +264,12 @@
       if(value?.auth&&typeof value.rpc==='function'){authenticatedClient=value;return true;}
       return false;
     },
-    restoreAttribution:function(value){return saveAttribution(value||{});},
+    restoreAttribution:function(value){
+      const current=getAttribution();
+      if(current?.slug&&cleanSlug(value?.slug)!==cleanSlug(current.slug))return current;
+      return saveAttribution(value||{});
+    },
+    clearAttribution:function(){try{sessionStorage.removeItem(ATTR_KEY);localStorage.removeItem(ATTR_KEY);}catch(_){}},
     authMetadata,
     record,
     signup:function(userId){return record('signup',{userId:userId||null});},

@@ -107,13 +107,10 @@
       }catch(_){ }
     }
 
+    // An authenticated signup must never use a stale browser referral as fallback.
+    // Only the server's persisted team ownership may select its WhatsApp destination.
+    if(userId)return null;
     let slug=String(window.PSPTrack?.getAttribution?.()?.slug||'').trim();
-    if(!slug&&userId){
-      try{
-        const {data}=await client.auth.getUser();
-        slug=String(data?.user?.user_metadata?.referral_slug||'').trim();
-      }catch(_){ }
-    }
     if(!slug)return null;
     try{
       const {data,error}=await client.rpc('psp_referral_redirect_target',{p_slug:slug});
@@ -149,7 +146,7 @@
   window.PSPPostSignup={
     async resolve(client,userId,context={}){
       const roundRobin=await resolveRoundRobinLead(client,userId,context);
-      if(roundRobin)return roundRobin;
+      if(roundRobin){window.PSPTrack?.clearAttribution?.();window.PSPCourseAuthFlow?.clear?.();return roundRobin;}
       const clientId=await resolveClientId(client,userId);
       // Current free-course enrollments must use the single owner returned by V281/V245
       // (Admin transfer > assigned tracked link > existing owner > round robin).
@@ -162,6 +159,7 @@
         const courseName=referralCourseName(referral,context);
         const message=`Hello, I have enrolled in ${courseName} (Client ID ${clientId||'Pending'}). Kindly verify and share next steps.`;
         const url=`https://wa.me/${referral.whatsapp_digits}?text=${encodeURIComponent(message)}`;
+        window.PSPTrack?.clearAttribution?.();window.PSPCourseAuthFlow?.clear?.();
         return {mode:'referral',url,clientId,linkName:String(referral.link_name||''),whatsapp:String(referral.whatsapp_number||''),courseName,message};
       }
       return {mode:'no_team',url:'',clientId,linkName:''};
