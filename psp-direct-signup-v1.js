@@ -107,13 +107,10 @@
       }catch(_){ }
     }
 
+    // An authenticated signup must never use a stale browser referral as fallback.
+    // Only the server's persisted team ownership may select its WhatsApp destination.
+    if(userId)return null;
     let slug=String(window.PSPTrack?.getAttribution?.()?.slug||'').trim();
-    if(!slug&&userId){
-      try{
-        const {data}=await client.auth.getUser();
-        slug=String(data?.user?.user_metadata?.referral_slug||'').trim();
-      }catch(_){ }
-    }
     if(!slug)return null;
     try{
       const {data,error}=await client.rpc('psp_referral_redirect_target',{p_slug:slug});
