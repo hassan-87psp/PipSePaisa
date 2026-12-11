@@ -34,7 +34,7 @@ function isReferralIntent(intent){
 function read(){const key=currentFromUrl();if(key)return remember(key);const saved=readStored();return saved&&cleanKey(saved.key)?saved:null;}
 function clear(){try{sessionStorage.removeItem(STORE);localStorage.removeItem(STORE);}catch(_){}}
 function restoreAttribution(intent){try{const live=window.PSPTrack?.getAttribution?.();if(intent?.attribution&&(!live?.slug||live.slug===intent.attribution.slug)&&window.PSPTrack?.restoreAttribution)window.PSPTrack.restoreAttribution(intent.attribution);}catch(_){} }
-function authUrl(key,mode){key=cleanKey(key);const q=new URLSearchParams();q.set('psp_course',key);q.set('psp_auth',mode==='signup'?'signup':'login');const saved=readStored();const tracking={...(saved?.tracking||{}),...rawTracking()};if(tracking.psp_ref&&!tracking.ref)tracking.ref=tracking.psp_ref;delete tracking.psp_ref;Object.entries(tracking).forEach(([k,v])=>{if(v)q.set(k,String(v))});return '/sign-in?'+q.toString();}
+function authUrl(key,mode){key=cleanKey(key);const q=new URLSearchParams();q.set('psp_course',key);q.set('psp_auth',mode==='signup'?'signup':'login');const saved=readStored();const raw=rawTracking();const tracking={...(saved?.tracking||{}),...raw};if(raw.ref||raw.psp_ref)tracking.ref=raw.ref||raw.psp_ref;else if(tracking.psp_ref&&!tracking.ref)tracking.ref=tracking.psp_ref;delete tracking.psp_ref;Object.entries(tracking).forEach(([k,v])=>{if(v)q.set(k,String(v))});return '/sign-in?'+q.toString();}
 function appUrl(key){key=cleanKey(key);const q=new URLSearchParams();q.set('open','mycourses');q.set('psp_enroll',key);q.set('psp_course_from_auth','1');return '/my-courses/?'+q.toString();}
 function getClient(){
   if(window.sb?.auth)return window.sb;
