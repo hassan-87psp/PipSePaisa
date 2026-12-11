@@ -92,4 +92,60 @@ assert.match(freePage, /course-auth-path-v207\.js/,
 const tracker = fs.readFileSync('psp-link-tracking-v42.js', 'utf8');
 assert.match(tracker, /useAuthenticatedClient/,
   'Tracker must accept the signed-in Supabase client');
+
+const referralNumbers = {
+  memoona: '923278401953',
+  samiyafx: '923291220423',
+  sofia: '601157898728'
+};
+context.location.search='?psp_course=basic-b4&psp_ref=memoona';
+flow.remember('basic-b4');
+assert.equal(new URL(flow.authUrl('basic-b4','signup'),'https://pipsepaisa.com').searchParams.get('ref'),'memoona','Explicit new URL must beat saved Samiya referral');
+
+const trackContext={
+  window:{},location:{pathname:'/sign-up/',search:''},localStorage:storage(),sessionStorage:storage(),
+  URLSearchParams,URL,document:{title:'Test',referrer:''},navigator:{userAgent:'Test'},console
+};
+trackContext.localStorage.setItem('psp_link_attribution_v42',JSON.stringify({slug:'samiyafx',link_id:'old'}));
+vm.runInNewContext(tracker,trackContext,{timeout:1000});
+const track=trackContext.window.PSPTrack;
+assert.equal(track.getAttribution(),null,'Previous browser-wide referral must not leak into a new tab');
+track.restoreAttribution({slug:'samiyafx',link_id:'old'});
+trackContext.location.search='?ref=memoona';
+assert.equal(track.authMetadata().referral_slug,'memoona');
+assert.equal(track.authMetadata().referral_link_id,null,'Old link ID must not follow a new slug');
+track.restoreAttribution({slug:'samiyafx',link_id:'old'});
+assert.equal(track.authMetadata().referral_slug,'memoona','A stale restore cannot overwrite the current URL');
+const recorded=[];
+track.useAuthenticatedClient({auth:{},async rpc(name,payload){
+  if(name==='psp_my_referral_redirect_target_v76')return {data:[{link_slug:'sofia'}]};
+  recorded.push(payload);return {data:[{event_recorded:true}]};
+}});
+await track.signup('test-user');
+assert.equal(recorded[0].p_slug,'sofia','Signup tracking must use canonical server attribution');
+
+const directSource=fs.readFileSync('psp-direct-signup-v1.js','utf8');
+for(const [slug,number] of Object.entries(referralNumbers)){
+  let staleLookup=0,cleared=0;
+  const directContext={window:{PSPTrack:{getAttribution:()=>({slug:'samiyafx'}),clearAttribution(){cleared++;}}},URL,console,setTimeout};
+  vm.runInNewContext(directSource,directContext,{timeout:1000});
+  const client={async rpc(name){
+    if(name==='psp_my_client_identity')return {data:[{client_id:'TEST'}]};
+    if(name==='psp_my_referral_redirect_target_v76')return {data:[{link_slug:slug,whatsapp_number:number}]};
+    if(name==='psp_referral_redirect_target'){staleLookup++;return {data:[{whatsapp_number:referralNumbers.samiyafx}]};}
+    throw Error('Unexpected RPC '+name);
+  }};
+  const target=await directContext.window.PSPPostSignup.resolve(client,'test-user');
+  assert.ok(target.url.startsWith('https://wa.me/'+number+'?'),slug+' must redirect only to its own number');
+  assert.equal(staleLookup,0);
+  assert.equal(cleared,1);
+  const failure=await directContext.window.PSPPostSignup.resolve({async rpc(name){
+    if(name==='psp_my_client_identity')return {data:[{client_id:'TEST'}]};
+    if(name==='psp_my_referral_redirect_target_v76')return {error:{message:'temporary failure'}};
+    staleLookup++;return {data:[{whatsapp_number:referralNumbers.samiyafx}]};
+  }},'test-user');
+  assert.equal(failure.mode,'no_team','Authenticated redirect failure must not fall back to another team member');
+  assert.equal(staleLookup,0);
+}
+
 console.log('Team referral enrollment regression checks passed');
