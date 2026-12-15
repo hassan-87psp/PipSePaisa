@@ -118,7 +118,7 @@ return createBackwardHistoryController;
 const mountCentralHistoryView=(()=>{
 // Gated central mode on the existing Gold history chart instance.
 // No live joining without exact source identity and a server-verified overlap.
-const targets=['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
+const targets=['M1','M2','M3','M5','M10','M15','M20','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'];
 const floor=946684800000;
 function mountCentralHistoryView({chart,series,nonce,status,resolution,older,retry,parent,win,doc}){
  let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;let edgeFrame=null,edgeRange=null,rangeEvents=0,edgeChecks=0,prefetchJob=null,prefetched=false,prefetchTimer=null,prefetchAttempts=[],prefetchBlockedUntil=0,lastRange=null,velocity=0,latency=250,intent=null,hits=0,cancelled=0,warming=null,warmTimer=null;const observed=new Map();
@@ -129,7 +129,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  const date=doc.createElement('input');date.type='date';date.min='2000-01-01';date.max=new Date().toISOString().slice(0,10);date.setAttribute('aria-label','Historical UTC date');header.append(date);
  const seek=doc.createElement('button');seek.type='button';seek.textContent='Go to date';header.append(seek);
  const label=header.querySelector('strong');if(label)label.textContent='Central historical archive';
- const footer=doc.querySelector('footer');if(footer)footer.textContent='Historical only · approved source · continuity unverified';
+ const footer=doc.querySelector('footer');if(footer)footer.textContent='Historical only · source identity preserved · UTC aggregates may be incomplete';
  const options=targets.map(t=>{const o=doc.createElement('option');o.value=t;o.textContent=t;return o;});resolution.replaceChildren(...options);resolution.value='M5';resolution.disabled=false;retry.disabled=false;
  function cancel(){if(!pending)return;const p=pending;pending=null;clearTimeout(p.timer);p.reject(Error('Cancelled'));parent.postMessage({type:'psp-central-history-cancel',nonce,id:p.id},'*');}
  function message(event){
