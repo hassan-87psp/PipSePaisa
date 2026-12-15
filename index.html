@@ -2377,6 +2377,37 @@ async function loadLandingAdminContent(){
   else setTimeout(run,220);
 })();
 
+function pspFriendlyAuthError(error,action='login'){
+  const code=String(error?.code||'').toLowerCase();
+  const status=Number(error?.status||0);
+  const message=String(error?.message||'').toLowerCase();
+  console.warn('[PSP auth]',action,{code:code||undefined,status:status||undefined,name:error?.name||'Error'});
+  if(status===429||/rate_limit|too_many/.test(code)||/rate limit|too many|try again later/.test(message))return 'Too many attempts. Try again later.';
+  if(code==='email_not_confirmed'||/email not confirmed|verify your email/.test(message))return 'Please verify your email.';
+  if(action==='login'&&(code==='invalid_credentials'||/invalid login credentials|incorrect email or password|email or password is incorrect|wrong email or password/.test(message)))return 'Incorrect email or password.';
+  if(action==='signup'&&(/^(user_already_exists|email_exists)$/.test(code)||/already registered|already exists|already been registered/.test(message)))return 'Email already registered. Please log in.';
+  if(action==='signup'&&(code==='weak_password'||/weak password|password must be at least/.test(message)))return 'Please choose a stronger password.';
+  if(/^(email_address_invalid|validation_failed)$/.test(code)&&/email/.test(message)||/invalid email|email address is invalid/.test(message))return 'Please enter a valid email.';
+  if(/failed to fetch|network|connection problem|connection lost|took too long|timeout|timed out/.test(message))return 'Connection lost. Please try again.';
+  return 'Something went wrong. Please try again.';
+}
+function landingAuthContext(){
+  try{
+    if(!/^https?:$/.test(location.protocol)||window.origin==='null')return 'blocked';
+    if(window.parent===window)return 'standalone';
+    return window.parent.location.origin===location.origin?'embedded':'blocked';
+  }catch(_){return 'blocked';}
+}
+function landingAuthBlocked(id,mode='login'){
+  showLandingAuthMessage('error','Please continue on the official website. ',id);
+  const box=document.getElementById(id);
+  if(!box)return;
+  const link=document.createElement('a');
+  link.href='https://www.pipsepaisa.com/'+(mode==='signup'?'sign-up/':'sign-in/');
+  link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open PipSePaisa';
+  link.style.color='inherit';link.style.fontWeight='700';
+  box.appendChild(link);
+}
 function showLandingAuthMessage(type,message,id){
   const box=document.getElementById(id);
   if(!box)return;
@@ -2427,15 +2458,19 @@ function switchLandingAuth(tab){
   clearLandingAuthMessages();
 }
 function openAuth(mode='login'){
-  if(window.parent && window.parent!==window){
+  const context=landingAuthContext();
+  if(context==='embedded'){
     try{
-      window.parent.postMessage({type:'PIPSEPAISA_OPEN_AUTH',mode:mode==='signup'?'signup':'login'},'*');
+      window.parent.postMessage({type:'PIPSEPAISA_OPEN_AUTH',mode:mode==='signup'?'signup':'login'},location.origin);
       return;
-    }catch(e){console.warn('Parent login popup message failed',e)}
+    }catch(_){}
   }
   openLandingAuth(mode);
+  if(context==='blocked')landingAuthBlocked(mode==='signup'?'landingSignupMessage':'landingLoginMessage',mode);
 }
 async function landingLoginUser(){
+  const authContext=landingAuthContext();
+  if(authContext==='blocked'){landingAuthBlocked('landingLoginMessage');return;}
   const email=document.getElementById('landingLoginEmail')?.value.trim();
   const password=document.getElementById('landingLoginPassword')?.value||'';
 
@@ -2452,7 +2487,7 @@ async function landingLoginUser(){
     let loginResult=null;
 
     // Preferred path: call the same-origin parent function directly.
-    if(window.parent && window.parent!==window){
+    if(authContext==='embedded'){
       let attempts=0;
       while(
         typeof window.parent.pspLoginFromLanding!=='function' &&
@@ -2465,12 +2500,12 @@ async function landingLoginUser(){
       if(typeof window.parent.pspLoginFromLanding==='function'){
         loginResult=await window.parent.pspLoginFromLanding(email,password);
       }else{
-        throw new Error('Login system did not load correctly. Please clear the website cache, refresh, and try again.');
+        throw new Error('Something went wrong. Please try again.');
       }
     }else{
       // Standalone / fallback.
       if(!landingSb){
-        throw new Error('Connection problem. Please reload and try again.');
+        throw new Error('Connection lost. Please try again.');
       }
 
       const result=await landingSb.auth.signInWithPassword({email,password});
@@ -2495,11 +2530,8 @@ async function landingLoginUser(){
       'landingLoginMessage'
     );
   }catch(error){
-    const raw=error?.message||'Login failed. Please try again.';
-    const msg=/invalid login credentials|invalid/i.test(raw)
-      ?'Email or password is incorrect.'
-      :raw;
-    showLandingAuthMessage('error',msg,'landingLoginMessage');
+    if(landingAuthContext()==='blocked')landingAuthBlocked('landingLoginMessage');
+    else showLandingAuthMessage('error',pspFriendlyAuthError(error,'login'),'landingLoginMessage');
   }finally{
     btn.disabled=false;
     btn.textContent='🔐 Login to Account';
@@ -2522,9 +2554,10 @@ function createPasswordResetClientV268(){
   }catch(_){return null;}
 }
 async function landingForgotPassword(){
+  if(landingAuthContext()==='blocked'){landingAuthBlocked('landingForgotMessage');return;}
   const email=document.getElementById('landingForgotEmail')?.value.trim();
   if(!email){showLandingAuthMessage('error','Please enter your email address.','landingForgotMessage');return;}
-  if(!landingSb){showLandingAuthMessage('error','Connection problem. Please reload and try again.','landingForgotMessage');return;}
+  if(!landingSb){showLandingAuthMessage('error','Connection lost. Please try again.','landingForgotMessage');return;}
   const btn=document.getElementById('landingForgotBtn');
   btn.disabled=true;btn.textContent='⏳ Sending...';
   try{
@@ -2533,13 +2566,14 @@ async function landingForgotPassword(){
     if(!resetSb)throw new Error('Password reset service is not available. Please reload and try again.');
     const {error}=await resetSb.auth.resetPasswordForEmail(email,{redirectTo});
     if(error)throw error;
-    showLandingAuthMessage('success','Reset link sent. Check your inbox and spam folder.','landingForgotMessage');
+    showLandingAuthMessage('success','Password reset link sent.','landingForgotMessage');
   }catch(error){
-    showLandingAuthMessage('error',error?.message||'Could not send reset link.','landingForgotMessage');
+    showLandingAuthMessage('error',pspFriendlyAuthError(error,'reset'),'landingForgotMessage');
   }finally{btn.disabled=false;btn.textContent='📧 Send Reset Link';}
 }
 
 async function landingSignupUser(){
+  if(landingAuthContext()==='blocked'){landingAuthBlocked('landingSignupMessage','signup');return;}
   const fullName=document.getElementById('landingSignupName')?.value.trim();
   const email=document.getElementById('landingSignupEmail')?.value.trim().toLowerCase();
   const phone=document.getElementById('landingSignupPhone')?.value.trim();
@@ -2551,8 +2585,8 @@ async function landingSignupUser(){
   if(phone.length<7){showLandingAuthMessage('error','Please enter a valid WhatsApp number.','landingSignupMessage');return;}
   if(password.length<8){showLandingAuthMessage('error','Password must be at least 8 characters.','landingSignupMessage');return;}
   if(password!==password2){showLandingAuthMessage('error','Passwords do not match.','landingSignupMessage');return;}
-  if(!landingSb){showLandingAuthMessage('error','Connection problem. Please reload and try again.','landingSignupMessage');return;}
-  if(typeof window.PSPDirectSignup!=='function'){showLandingAuthMessage('error','Signup system did not load correctly. Please refresh and try again.','landingSignupMessage');return;}
+  if(!landingSb){showLandingAuthMessage('error','Connection lost. Please try again.','landingSignupMessage');return;}
+  if(typeof window.PSPDirectSignup!=='function'){showLandingAuthMessage('error','Something went wrong. Please try again.','landingSignupMessage');return;}
 
   const btn=document.getElementById('landingSignupBtn');
   if(btn){btn.disabled=true;btn.textContent='⏳ Creating account...';}
@@ -2561,7 +2595,7 @@ async function landingSignupUser(){
     const metadata={full_name:fullName,username,phone,whatsapp:phone,role:'user',...(window.PSPTrack?.authMetadata?.()||{})};
     let data=null,postSignup=null,copy=null;
 
-    if(LANDING_IS_EMBEDDED){
+    if(landingAuthContext()==='embedded'){
       // Complete signup through the parent persistent auth client so the iframe
       // never consumes/refreshes the same mobile refresh token.
       let attempts=0;
@@ -2569,7 +2603,7 @@ async function landingSignupUser(){
         await new Promise(resolve=>setTimeout(resolve,100));
         attempts++;
       }
-      if(typeof window.parent.pspSignupFromLanding!=='function')throw new Error('Signup system did not load correctly. Please refresh and try again.');
+      if(typeof window.parent.pspSignupFromLanding!=='function')throw new Error('Something went wrong. Please try again.');
       const result=await window.parent.pspSignupFromLanding({fullName,email,phone,password,metadata});
       if(!result?.ok)throw new Error('Account could not be created.');
       data={user:{id:result.userId},session:true};
@@ -2590,9 +2624,7 @@ async function landingSignupUser(){
     if(sub)sub.textContent=postSignup.mode==='referral'?'Client ID created — opening WhatsApp verification':'You are logged in to PipSePaisa';
     setTimeout(()=>{window.location.href=postSignup.url;},1000);
   }catch(error){
-    let msg=error?.message||'Signup failed. Please try again.';
-    if(/already|registered|exists/i.test(msg))msg='This email is already registered. Please log in.';
-    showLandingAuthMessage('error',msg,'landingSignupMessage');
+    showLandingAuthMessage('error',pspFriendlyAuthError(error,'signup'),'landingSignupMessage');
   }finally{
     if(btn){btn.disabled=false;btn.textContent='✨ Create Free Account';}
   }
