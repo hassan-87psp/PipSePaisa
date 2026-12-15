@@ -1,4 +1,4 @@
-import {createOwnerArchiveBridge,validateArchiveQuery} from './owner-archive-bridge.mjs?v=3-central-native';
+import {createOwnerArchiveBridge,validateArchiveQuery} from './owner-archive-bridge.mjs?v=4-catalogue';
 import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=2-details';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
@@ -24,9 +24,9 @@ export async function requestGoldHistory({client,request=fetch,owner,isCurrent,q
 // production schema changes. Underlying price basis and upstream remain unknown.
 const archiveBases=Object.freeze({'1':'1','2':'1','3':'1','5':'5','10':'5','15':'15','20':'5','30':'30','45':'15','60':'60','120':'60','180':'60','240':'240','360':'60','480':'240','720':'240','D':'D','W':'D','M':'D'});
 const archiveIntervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'});
-const archiveSymbols=new Set(['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD']);
+const validArchiveSymbol=symbol=>typeof symbol==='string'&&/^[A-Z0-9._-]{1,32}$/.test(symbol);
 export function routeArchiveView(q){
- if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).length!==2||!archiveSymbols.has(q.symbol)||!Object.hasOwn(archiveBases,q.resolution))throw Error('Invalid historical archive view');
+ if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).length!==2||!validArchiveSymbol(q.symbol)||!Object.hasOwn(archiveBases,q.resolution))throw Error('Invalid historical archive view');
  const base=archiveBases[q.resolution];return {symbol:q.symbol,resolution:q.resolution,base,interval:archiveIntervals[base]};
 }
 export async function requestArchiveView({client,request=fetch,owner,authorize,isCurrent,query,signal,clock=Date.now,maxPages=12}){
@@ -139,7 +139,7 @@ export async function requestCentralNativeOlder({client,request,owner,isCurrent,
 
 /** A small, historical-only first paint for the native chart. Never invent a live bar. */
 export async function requestCentralNativeSeed({client,request,owner,isCurrent,query,signal,clock=Date.now}){
- if(!query||typeof query!=='object'||Object.keys(query).length!==2||!archiveSymbols.has(query.symbol)||!['1','5','15','30','60','240','D'].includes(query.resolution))return null;
+ if(!query||typeof query!=='object'||Object.keys(query).length!==2||!validArchiveSymbol(query.symbol)||!['1','5','15','30','60','240','D'].includes(query.resolution))return null;
  const target=centralTargetForResolution[query.resolution],end=Math.floor(clock()/1000)*1000;
  const p=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:query.symbol,target,start:946684800000,end,limit:200,direction:'backward'}});
  if(p.provider!=='biquote'||p.rightsState!=='direct-product'||p.priceBasis!=='provider-ohlc'||p.origin!=='native'||p.sourceResolution!==target||!p.bars.length)return null;

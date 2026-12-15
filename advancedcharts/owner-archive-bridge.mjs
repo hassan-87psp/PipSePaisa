@@ -1,10 +1,10 @@
 // Owner-session scoped, in-memory historical page cache. No credentials or persistence.
 const widths=Object.freeze({'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000});
-const symbols=new Set(['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD']);
+const validArchiveSymbol=symbol=>typeof symbol==='string'&&/^[A-Z0-9._-]{1,32}$/.test(symbol);
 const keys=['symbol','interval','before','limit','open','high','low','close','source'];
 const price=x=>typeof x==='number'&&Number.isFinite(x)&&x>0;
 export function validateArchiveQuery(q,now=Date.now()){
- if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).length!==keys.length||keys.some(k=>!Object.hasOwn(q,k))||!symbols.has(q.symbol)||!Object.hasOwn(widths,q.interval)||!Number.isSafeInteger(q.before)||q.before<946684800000||q.before>now||q.before%widths[q.interval]!==0||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||![q.open,q.high,q.low,q.close].every(price)||q.high<Math.max(q.open,q.low,q.close)||q.low>Math.min(q.open,q.high,q.close)||typeof q.source!=='string'||q.source.length<1||q.source.length>120)throw Error('Invalid archive query');
+ if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).length!==keys.length||keys.some(k=>!Object.hasOwn(q,k))||!validArchiveSymbol(q.symbol)||!Object.hasOwn(widths,q.interval)||!Number.isSafeInteger(q.before)||q.before<946684800000||q.before>now||q.before%widths[q.interval]!==0||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||![q.open,q.high,q.low,q.close].every(price)||q.high<Math.max(q.open,q.low,q.close)||q.low>Math.min(q.open,q.high,q.close)||typeof q.source!=='string'||q.source.length<1||q.source.length>120)throw Error('Invalid archive query');
  return Object.freeze(Object.fromEntries(keys.map(k=>[k,q[k]])));
 }
 function normalizePage(page,q){
