@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 const origin='https://www.pipsepaisa.com',root=process.cwd(),api='https://pipsepaisa-api.vercel.app/api/private-chart';
 const browser=await chromium.launch({headless:true});
@@ -49,6 +49,28 @@ try{
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
+   // Check actual shell rendering in both themes via the existing nonce-checked bridge.
+   await mkdir('owner-shell-visual-evidence',{recursive:true});
+   const shellVisual=[];
+   for(const [width,height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844],[844,390]]){
+    await page.setViewportSize({width,height});
+    for(const theme of ['light','dark']){
+     await archiveFrame.locator('body').evaluate(theme=>parent.postMessage({type:'psp-chart-theme',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,theme},'https://www.pipsepaisa.com'),theme);
+     await page.locator('body[data-theme="'+theme+'"]').waitFor();
+     const d=await page.locator('#editor-bar').evaluate(e=>({bar:e.clientWidth,scroll:e.scrollWidth,height:e.getBoundingClientRect().height,body:document.body.clientWidth,bodyScroll:document.body.scrollWidth,chart:document.getElementById('private-chart-host').clientHeight,icons:[...e.querySelectorAll('svg')].every(x=>x.getAttribute('viewBox')==='0 0 24 24')}));
+     assert.ok(d.height===32&&d.bodyScroll<=d.body+1&&d.chart>0&&d.icons,JSON.stringify({width,height,theme,...d}));
+     for(const id of ['pine-toggle','workspace-grid','sync-timeframe','workspace-fullscreen','back']){
+      const control=page.locator('#'+id);await control.scrollIntoViewIfNeeded();const box=await control.boundingBox();
+      assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,id+' unreachable');
+     }
+     await page.locator('#editor-bar').evaluate(e=>e.scrollLeft=0);
+     await page.screenshot({path:'owner-shell-visual-evidence/'+width+'x'+height+'-'+theme+'.png'});shellVisual.push({width,height,theme,...d});
+    }
+   }
+   await page.setViewportSize({width:1440,height:900});
+   await archiveFrame.locator('body').evaluate(()=>parent.postMessage({type:'psp-chart-theme',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,theme:'light'},'https://www.pipsepaisa.com'));
+   await page.locator('body[data-theme="light"]').waitFor();
+   console.log('OWNER_SHELL_VISUAL_ACCEPTANCE',JSON.stringify(shellVisual));
    const native=await iframe.elementHandle();
    assert.equal(await page.locator('#gold-history-toggle').isVisible(),false);
    assert.equal(await page.locator('#private-chart-host').isVisible(),true);
