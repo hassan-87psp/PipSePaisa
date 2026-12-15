@@ -17,7 +17,7 @@ function normalizePage(page,q){
  });
  return {compatible:true,bars,provider:'biquote',symbol:q.symbol,interval:q.interval,continuityGuaranteed:false};
 }
-export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=30000}){
+export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=30000,readCentral=null}){
  if(!client?.rpc||!Number.isInteger(maxPages)||maxPages<1||maxPages>20||!Number.isFinite(ttl)||ttl<0||ttl>60000)throw Error('Invalid cache configuration');
  let active=null,generation=0,scope=null,lastRequestId=0;const cache=new Map();
  function reset(){generation++;active?.controller.abort();active=null;cache.clear();scope=null;lastRequestId=0;}
@@ -40,9 +40,13 @@ export function createOwnerArchiveBridge({client,clock=Date.now,maxPages=12,ttl=
    else{
     cache.delete(key);
     const args={p_symbol:q.symbol,p_interval:q.interval,p_before:q.before,p_limit:q.limit,p_open:q.open,p_high:q.high,p_low:q.low,p_close:q.close,p_source:q.source};
-    let call=client.rpc('psp_market_archive_older_v1',args);if(typeof call?.abortSignal==='function')call=call.abortSignal(controller.signal);
+    let central=null;
+    if(readCentral){try{central=await readCentral({owner,query:q,isCurrent:current,signal:controller.signal});}catch{if(!current())return;}}
+    if(!current())return;
+    if(central){result=normalizePage(central,q);}
+    else{let call=client.rpc('psp_market_archive_older_v1',args);if(typeof call?.abortSignal==='function')call=call.abortSignal(controller.signal);
     const {data,error}=await call;if(error)throw Error('Archive unavailable');if(!current())return;
-    result=normalizePage(data,q);
+    result=normalizePage(data,q);}
     if(result.compatible&&result.bars.length){cache.set(key,{time:clock(),page:result});while(cache.size>maxPages)cache.delete(cache.keys().next().value);}
    }
    if(current())reply({ok:true,value:structuredClone(result)});

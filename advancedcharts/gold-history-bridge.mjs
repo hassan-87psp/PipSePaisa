@@ -1,4 +1,4 @@
-import {createOwnerArchiveBridge,validateArchiveQuery} from './owner-archive-bridge.mjs?v=2-cancel';
+import {createOwnerArchiveBridge,validateArchiveQuery} from './owner-archive-bridge.mjs?v=3-central-native';
 import {mountSavedHistoryPanel} from './owner-saved-history-panel.mjs?v=2-details';
 // Owner-side bridge: the historical chart iframe never receives credentials.
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=17-m20&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=18-central-routing&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
@@ -89,7 +89,7 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
   finally{busy=false;}
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
- let ready=false;frame.addEventListener('load',()=>{ready=true;if(centralEnabled===true&&current()&&!initialArchive)frame.contentWindow.postMessage({type:'psp-central-history-enable',nonce},'*');if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
+ let ready=false;frame.addEventListener('load',()=>{ready=true;if(centralEnabled===true&&current()){const initial=initialArchive?{symbol:initialArchive.symbol,target:centralTargetForResolution[initialArchive.resolution]}:null;frame.contentWindow.postMessage({type:'psp-central-history-enable',nonce,initial},'*');}else if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
  const authorize=async()=>{if(!current()||win.navigator.onLine===false)return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current()&&win.navigator.onLine!==false;};
  const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
  const offline=()=>{archiveRequest?.abort();centralRequest?.abort();panel.lock();if(current()){frame.contentWindow.postMessage({type:'psp-archive-view-clear',nonce},'*');frame.contentWindow.postMessage({type:'psp-central-history-offline',nonce},'*');}};win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
@@ -115,4 +115,24 @@ export async function requestCentralHistory({client,request=fetch,owner,isCurren
  }
  if(p.bars.length&&(!Number.isSafeInteger(p.seriesId)||p.seriesId<1||!['native','aggregated'].includes(p.origin)||!centralTargets.includes(p.sourceResolution)))throw Error('Invalid source identity');
  return p;
+}
+
+// The main live chart may consume central native history only when the exact
+// closed provider anchor agrees. An approved but different source stays in the
+// separate historical view; no cross-provider or derived-to-native splice.
+export const centralTargetForResolution=Object.freeze({'1':'M1','2':'M2','3':'M3','5':'M5','10':'M10','15':'M15','20':'M20','30':'M30','45':'M45','60':'H1','120':'H2','180':'H3','240':'H4','360':'H6','480':'H8','720':'H12','D':'D1','W':'W1','M':'MN1'});
+const nativeCentralIntervals=Object.freeze({'1m':['M1',60000],'5m':['M5',300000],'15m':['M15',900000],'30m':['M30',1800000],'1h':['H1',3600000],'4h':['H4',14400000],'1d':['D1',86400000]});
+export async function requestCentralNativeOlder({client,request,owner,isCurrent,query,signal,clock=Date.now}){
+ const q=validateArchiveQuery(query,clock()),[target,width]=nativeCentralIntervals[q.interval];
+ const end=q.before+width;
+ if(end>clock())return null;
+ const page=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:q.symbol,target,start:946684800000,end,limit:Math.min(1000,q.limit+1),direction:'backward'}});
+ if(page.provider!=='biquote'||page.upstreamSource!==q.source||page.priceBasis!=='provider-ohlc'||page.origin!=='native'||page.sourceResolution!==target)return null;
+ const anchor=page.bars.at(-1);
+ if(!anchor||anchor.openTime!==q.before||anchor.endTime!==end||!['open','high','low','close'].every(k=>anchor[k]===q[k]))return null;
+ const bars=page.bars.slice(0,-1).map(b=>({openTime:new Date(b.openTime).toISOString(),open:b.open,high:b.high,low:b.low,close:b.close,tickVolume:b.volume,source:b.upstreamSource,isOpen:false}));
+ // If the selected central source has no older rows, allow the existing
+ // exact-anchor legacy reader to check its independently protected archive.
+ if(!bars.length)return null;
+ return {compatible:true,bars,provider:'biquote',symbol:q.symbol,interval:q.interval,continuityGuaranteed:false};
 }
