@@ -50,7 +50,7 @@ try{
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
    // Check actual shell rendering in both themes via the existing nonce-checked bridge.
-   await mkdir('owner-shell-visual-evidence',{recursive:true});
+   await mkdir('premium-editor-evidence/workspace-shell',{recursive:true});
    const shellVisual=[];
    for(const [width,height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844],[844,390]]){
     await page.setViewportSize({width,height});
@@ -64,7 +64,7 @@ try{
       assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,id+' unreachable');
      }
      await page.locator('#editor-bar').evaluate(e=>e.scrollLeft=0);
-     await page.screenshot({path:'owner-shell-visual-evidence/'+width+'x'+height+'-'+theme+'.png'});shellVisual.push({width,height,theme,...d});
+     await page.screenshot({path:'premium-editor-evidence/workspace-shell/'+width+'x'+height+'-'+theme+'.png'});shellVisual.push({width,height,theme,...d});
     }
    }
    await page.setViewportSize({width:1440,height:900});
