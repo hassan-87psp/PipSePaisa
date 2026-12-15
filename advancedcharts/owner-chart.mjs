@@ -1,5 +1,5 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=16-derived-visibility';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=17-drawing-groups';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=41-workspace-autosave';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
