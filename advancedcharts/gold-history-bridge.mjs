@@ -22,7 +22,7 @@ export async function requestGoldHistory({client,request=fetch,owner,isCurrent,q
 }
 // Historical-only read view of one exact archive source. No live merging or
 // production schema changes. Underlying price basis and upstream remain unknown.
-const archiveBases=Object.freeze({'1':'1','2':'1','3':'1','5':'5','10':'5','15':'15','30':'30','45':'15','60':'60','120':'60','180':'60','240':'240','360':'60','480':'240','720':'240','D':'D','W':'D','M':'D'});
+const archiveBases=Object.freeze({'1':'1','2':'1','3':'1','5':'5','10':'5','15':'15','20':'5','30':'30','45':'15','60':'60','120':'60','180':'60','240':'240','360':'60','480':'240','720':'240','D':'D','W':'D','M':'D'});
 const archiveIntervals=Object.freeze({'1':'1m','5':'5m','15':'15m','30':'30m','60':'1h','240':'4h','D':'1d'});
 const archiveSymbols=new Set(['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD']);
 export function routeArchiveView(q){
@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=16-adaptive-prefetch&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=17-m20&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
