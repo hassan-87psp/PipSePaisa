@@ -60,3 +60,14 @@ test('automatic Gold page compares both sources, prefers whole Biquote bar and r
  const p=await requestAutomaticGoldHistory({...options,query,request});
  assert.deepEqual(calls.sort(),['biquote','owner-upload']);assert.equal(p.provider,'gold-composite');assert.equal(p.seriesId,null);assert.deepEqual(p.bars.map(x=>[x.provider,x.close]),[['owner-upload',101],['biquote',105],['biquote',106]]);assert.equal(p.continuityGuaranteed,false);
 });
+
+test('automatic Gold pagination does not skip another source beyond a truncated source edge',async()=>{
+ const start=base,end=base+8*3600000,limit=2,target='H1';
+ const observations={'owner-upload':[0,1,2,3,4,5,6],'biquote':[1,3,7]};
+ const request=async(url,init)=>{const q=JSON.parse(init.body).query,source=q.source,all=observations[source].filter(i=>base+i*3600000>=q.start&&base+(i+1)*3600000<=q.end),back=q.direction==='backward',chosen=back?all.slice(-q.limit):all.slice(0,q.limit),seriesId=source==='biquote'?2:1,bars=chosen.map(i=>({...bar,resolution:target,provider:source,openTime:base+i*3600000,endTime:base+(i+1)*3600000,close:source==='biquote'?103:101,high:105}));const cursor=time=>({symbol:q.symbol,target,seriesId,rangeStart:q.start,rangeEnd:q.end,direction:q.direction,time});return {ok:true,json:async()=>({...page,target,sourceResolution:target,provider:source,seriesId,bars,previousCursor:back&&all.length>chosen.length?cursor(bars[0].openTime):null,nextCursor:!back&&all.length>chosen.length?cursor(bars.at(-1).endTime):null})};};
+ for(const direction of ['backward','forward']){
+  let a=start,z=end;const seen=[];
+  for(let n=0;n<12;n++){const p=await requestAutomaticGoldHistory({...options,query:{symbol:'XAUUSD',target,start:a,end:z,limit,direction},request});seen.push(...p.bars.map(b=>[Math.round((b.openTime-base)/3600000),b.provider]));const c=direction==='backward'?p.previousCursor:p.nextCursor;if(!c)break;if(direction==='backward'){assert.ok(c.time<z);z=c.time;}else{assert.ok(c.time>a);a=c.time;}}
+  assert.deepEqual(seen.sort((a,b)=>a[0]-b[0]),[[0,'owner-upload'],[1,'biquote'],[2,'owner-upload'],[3,'biquote'],[4,'owner-upload'],[5,'owner-upload'],[6,'owner-upload'],[7,'biquote']]);
+ }
+});
