@@ -4,12 +4,12 @@ import {chromium} from 'playwright';
 const origin='https://www.pipsepaisa.com',root=process.cwd(),api='https://pipsepaisa-api.vercel.app/api/private-chart';
 const browser=await chromium.launch({headless:true});
 try{
- for(const mode of ['guest','other','owner']){
+ for(const mode of ['guest','other','owner','stalled']){
   const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route(origin+'/**',async route=>{
    const p=new URL(route.request().url()).pathname;
    if(p==='/advancedcharts/'||p==='/advancedcharts/index.html')return route.fulfill({contentType:'text/html',body:(await readFile(root+'/advancedcharts/index.html','utf8')).replace(/<script defer src="https:\/\/cdn\.jsdelivr\.net[^"]+"><\/script>/,'<script src="/fixture-auth.js"></script>')});
-   if(p==='/fixture-auth.js')return route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient(){return {rpc(name,args){window.fixtureArchiveCalls=(window.fixtureArchiveCalls||0)+1;if(name==="psp_private_chart_access_v1")return Promise.resolve({data:true});if(name!=="psp_market_archive_older_v1")return Promise.resolve({error:true});return Promise.resolve({data:{compatible:true,provider:"biquote",symbol:args.p_symbol,interval:args.p_interval,continuityGuaranteed:false,bars:[{openTime:new Date(args.p_before-60000).toISOString(),open:99,high:102,low:98,close:100,tickVolume:5,source:args.p_source,isOpen:false}]}})},auth:{getSession:async()=>({data:{session:'+ (mode==='guest'?'null':JSON.stringify({access_token:'fixture.'+mode+'.token',user:{id:mode}}))+'}}),onAuthStateChange(fn){window.fixtureAuth=fn;return {data:{subscription:{unsubscribe(){}}}}},getUser:async()=>({data:{user:{id:'+JSON.stringify(mode)+'}}})}}}};'});
+   if(p==='/fixture-auth.js')return route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient(){return {rpc(name,args){window.fixtureArchiveCalls=(window.fixtureArchiveCalls||0)+1;if(name==="psp_private_chart_access_v1")return Promise.resolve({data:true});if(name!=="psp_market_archive_older_v1")return Promise.resolve({error:true});return Promise.resolve({data:{compatible:true,provider:"biquote",symbol:args.p_symbol,interval:args.p_interval,continuityGuaranteed:false,bars:[{openTime:new Date(args.p_before-60000).toISOString(),open:99,high:102,low:98,close:100,tickVolume:5,source:args.p_source,isOpen:false}]}})},auth:{getSession:async()=>window.fixtureSessionStalled!==false&&'+JSON.stringify(mode==='stalled')+'?new Promise(()=>{}):({data:{session:'+ (['guest','stalled'].includes(mode)?'null':JSON.stringify({access_token:'fixture.'+mode+'.token',user:{id:mode}}))+'}}),onAuthStateChange(fn){window.fixtureAuth=fn;return {data:{subscription:{unsubscribe(){}}}}},getUser:async()=>({data:{user:{id:'+JSON.stringify(mode)+'}}})}}}};'});
    if(p.startsWith('/advancedcharts/'))return route.fulfill({contentType:p.endsWith('.html')?'text/html':p.endsWith('.css')?'text/css':'application/javascript',body:await readFile(root+p,'utf8')});
    return route.abort();
   });
@@ -70,6 +70,10 @@ try{
    await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
    await page.evaluate(()=>window.fixtureAuth('SIGNED_OUT',null));assert.equal(await iframe.count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);
    assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(await page.locator('#private-chart-host iframe').count(),0);assert.equal(requests,6);
+  }else if(mode==='stalled'){
+   await page.locator('#access-state').filter({hasText:'Secure session check timed out'}).waitFor({timeout:15000});
+   assert.equal(await page.locator('#retry-access').isVisible(),true);assert.equal(await page.locator('#login').isVisible(),true);assert.equal(requests,0);assert.equal(await page.locator('iframe').count(),0);
+   await page.evaluate(()=>window.fixtureSessionStalled=false);await page.locator('#retry-access').click();await page.locator('#access-state').filter({hasText:'Sign in required'}).waitFor();assert.equal(requests,0);
   }else{
    await page.locator('#access-state').filter({hasText:mode==='guest'?'Sign in required':'Access denied'}).waitFor();
    assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);assert.equal(requests,mode==='guest'?0:1);
