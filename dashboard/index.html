@@ -1107,7 +1107,7 @@ body.psp-chart-active #content{flex:1 1 auto;min-height:0!important;min-width:0;
 #page-advancedcharts.active{display:flex!important;flex-direction:column;flex:1 1 auto}
 #page-advancedcharts>iframe{display:block;flex:1 1 0;min-width:0;min-height:0;width:100%;height:0;border:0}
 .psp-chart-view-controls{display:flex;flex:0 0 30px;align-items:center;justify-content:flex-end;gap:4px;padding:0 6px;border-bottom:1px solid var(--border);background:var(--bg-sidebar)}
-.psp-chart-view-controls button{background:transparent;color:var(--text-primary);font:600 11px inherit;font-size:11px;line-height:20px;border:1px solid var(--border);border-radius:4px;padding:0 8px;cursor:pointer;white-space:nowrap}
+.psp-chart-view-controls button{background:transparent;color:var(--text-primary);font:inherit;font-size:11px;font-weight:600;line-height:20px;border:1px solid var(--border);border-radius:4px;padding:0 8px;cursor:pointer;white-space:nowrap}
 .psp-chart-view-controls button:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .psp-chart-view-controls button[aria-pressed="true"]{color:var(--gold);border-color:var(--gold)}
 body.psp-chart-active.psp-chart-expanded #sidebar{display:none!important}
@@ -1116,7 +1116,7 @@ body.psp-chart-active.psp-chart-expanded .mobile-toggle{visibility:hidden!import
 #page-advancedcharts:fullscreen,body.psp-chart-fullscreen-fallback #page-advancedcharts.active{display:flex!important;flex-direction:column;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;min-height:0!important;background:var(--bg-main)}
 body.psp-chart-fullscreen-fallback #page-advancedcharts.active{position:fixed!important;inset:0!important;z-index:2147483000!important}
 #page-advancedcharts:fullscreen [data-chart-expand],body.psp-chart-fullscreen-fallback [data-chart-expand]{display:none}
-@media(max-width:768px){body.psp-chart-active #content{max-width:100%!important}.psp-chart-view-controls{flex-basis:28px}}
+@media(max-width:768px){body.psp-chart-active #content{max-width:100%!important}body.psp-chart-active #mainApp{padding-bottom:0!important}body.psp-chart-active #userBottomNav{display:none!important}.psp-chart-view-controls{flex-basis:28px}}
 </style>
 </head>
 
