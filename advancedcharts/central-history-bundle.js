@@ -194,13 +194,13 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   if(saved){retained.delete(key);entry=saved;controller=saved.controller;source=saved.source;desiredViewport=anchor??saved.viewport;status.dataset.centralCacheHit='true';status.textContent='Historical archive · recent verified cache';publish();older.disabled=controller.stats().ended;newer.disabled=controller.stats().forwardEnded;queueWarm();return;}
   status.dataset.centralCacheHit='false';series.setData([]);status.textContent='Retrieving history…';desiredViewport=anchor;
   if(anchor)before=Math.min(before,Math.max(anchor.last+1,anchor.first+1));
-  entry=makeEntry(instrument,target,before);controller=entry.controller;void navigate('backward');
+  entry=makeEntry(instrument,target,before,{starter:switching});controller=entry.controller;void navigate('backward');
  }
- function makeEntry(instrument,target,before){
-  const key=instrument+':'+target,ctx={key,instrument,target,source:null,verifiedAt:0,viewport:null,controller:null,revisionPages:new Map()};
-  function accept(p,range){if((entry!==ctx&&warming!==ctx)||p.symbol!==instrument||p.target!==target)throw Error('Stale page');if(p.bars.length){const k=identity(p);if(ctx.source!==null&&ctx.source!==k)throw Error('Source changed');if(warming===ctx&&observed.get(key)?.source!==k)throw Error('Warm source changed');ctx.source=k;if(entry===ctx){source=k;const old=observed.get(key);observed.delete(key);observed.set(key,{instrument,target,source:k,visits:old?.visits??1,last:Date.now()});while(observed.size>16)observed.delete(observed.keys().next().value);}if(!ctx.verifiedAt)ctx.verifiedAt=Date.now();const revisions=[...new Set(p.bars.map(b=>String(b.revision??'unreported')))].sort();ctx.revisionPages.set(range,{identity:k,revisions});while(ctx.revisionPages.size>12)ctx.revisionPages.delete(ctx.revisionPages.keys().next().value);}}
+ function makeEntry(instrument,target,before,{starter=false}={}){
+  const key=instrument+':'+target,ctx={key,instrument,target,source:null,verifiedAt:0,viewport:null,controller:null,revisionPages:new Map(),starter};
+  function accept(p,range){if((entry!==ctx&&warming!==ctx)||p.symbol!==instrument||p.target!==target)throw Error('Stale page');if(p.bars.length){const k=identity(p);if(ctx.source!==null&&ctx.source!==k)throw Error('Source changed');if(warming===ctx&&observed.get(key)?.source!==k)throw Error('Warm source changed');ctx.source=k;if(entry===ctx){source=k;const old=observed.get(key);observed.delete(key);observed.set(key,{instrument,target,source:k,visits:old?.visits??1,last:Date.now()});while(observed.size>16)observed.delete(observed.keys().next().value);}ctx.verifiedAt=Date.now();const revisions=[...new Set(p.bars.map(b=>String(b.revision??'unreported')))].sort();ctx.revisionPages.set(range,{identity:k,revisions});while(ctx.revisionPages.size>12)ctx.revisionPages.delete(ctx.revisionPages.keys().next().value);}}
   ctx.controller=createBackwardHistoryController({pageSize:1000,maxPages:12,windowSize:12000,fetchPage:async({before,limit,signal})=>{
-   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit:warming===ctx?Math.min(200,limit):limit,direction:'backward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,before);
+   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit:warming===ctx||ctx.starter?Math.min(200,limit):limit,direction:'backward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,before);ctx.starter=false;
    return {key,before,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:p.bars[0]?.openTime/1000||null,exhausted:p.previousCursor===null};
   },fetchForward:async({after,end,limit,signal})=>{
    const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,after);
@@ -239,7 +239,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
    const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward'},active.signal);
    if(g!==generation||disposed)return;if(p.state==='permission-blocked-or-unavailable'||p.bars.length&&identity(p)!==source){clearRetained();observed.clear();reset();return;}if(p.nextCursor!==null||!p.bars.length)return;
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
-   if(controller.refresh({before:r.before,bars})){if(prefetched)updateStats();else publish();}
+   if(controller.refresh({before:r.before,bars})){entry.verifiedAt=Date.now();if(prefetched)updateStats();else publish();}
   }catch{/* Preserve last verified view on unavailable or conflicting refresh. */}
   finally{if(refreshController===active){refreshController=null;refreshing=false;}}
  }

@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=3-central-native';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory,requestCentralNativeOlder} from './gold-history-bridge.mjs?v=20-central-routing';
+import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=21-fast-selection';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -19,12 +19,25 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
  const archiveBridge=createOwnerArchiveBridge({client,readCentral:args=>centralEnabled?requestCentralNativeOlder({client,request,...args}):null});
+ let seedRequest=null,lastSeedId=0;
+ function cancelSeed(){seedRequest?.abort();seedRequest=null;}
+ async function seedHistory(event){
+  const m=event.data;if(!Number.isSafeInteger(m.requestId)||m.requestId<=lastSeedId)return;lastSeedId=m.requestId;cancelSeed();
+  const n=epoch,id=owner,target=frame,nonce=frameNonce,local=new AbortController();seedRequest=local;
+  const alive=()=>active(n,id)&&target===frame&&nonce===frameNonce&&seedRequest===local&&!local.signal.aborted;
+  let rows=null;
+  try{if(centralEnabled)rows=await requestCentralNativeSeed({client,request,owner:id,isCurrent:alive,query:m.query,signal:local.signal});}catch{}
+  if(alive())target.contentWindow.postMessage({type:'psp-central-native-seed-result',nonce,requestId:m.requestId,rows:rows??null},'*');
+  if(seedRequest===local)seedRequest=null;
+ }
  function olderArchive(event){
   const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data;
   return archiveBridge.load({owner:id,requestId:m.requestId,query:m.query,isCurrent:()=>active(n,id)&&target===frame&&nonce===frameNonce,reply:result=>target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*')});
  }
  function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
+  if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
+  if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
   if(event.data.type==='psp-biquote-archive-request'){void olderArchive(event);return;}
   if(event.data.type==='psp-archive-view-open'){const q=event.data.query;if(q&&['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD'].includes(q.symbol)&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(q.resolution))openHistory({symbol:q.symbol,resolution:q.resolution});return;}
@@ -41,7 +54,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
  function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames)pane.remove();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
-  archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
+  cancelSeed();lastSeedId=0;archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
   ++epoch;granted=false;centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function readSession(signal){
