@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=19-fast-selection&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=20-gold-sources&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
@@ -99,7 +99,7 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
 // The parent alone holds the authenticated session. No token enters the sandbox.
 export const centralTargets=Object.freeze(['M1','M2','M3','M5','M10','M15','M20','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1']);
 export async function requestCentralHistory({client,request=fetch,owner,isCurrent,query:q,signal,clock=Date.now}={}){
- if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).some(k=>!['symbol','target','start','end','limit','direction','cursor'].includes(k))||typeof q.symbol!=='string'||!/^[A-Z0-9._-]{1,32}$/.test(q.symbol)||!centralTargets.includes(q.target)||!Number.isSafeInteger(q.start)||!Number.isSafeInteger(q.end)||q.start<946684800000||q.end<=q.start||q.end>clock()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||!['backward','forward'].includes(q.direction)||!isCurrent()||signal?.aborted)throw Error('Invalid central historical request');
+ if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).some(k=>!['symbol','target','start','end','limit','direction','cursor','source'].includes(k))||(Object.hasOwn(q,'source')&&(q.symbol!=='XAUUSD'||!['biquote','owner-upload'].includes(q.source)))||typeof q.symbol!=='string'||!/^[A-Z0-9._-]{1,32}$/.test(q.symbol)||!centralTargets.includes(q.target)||!Number.isSafeInteger(q.start)||!Number.isSafeInteger(q.end)||q.start<946684800000||q.end<=q.start||q.end>clock()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||!['backward','forward'].includes(q.direction)||!isCurrent()||signal?.aborted)throw Error('Invalid central historical request');
  const {data,error}=await client.auth.getSession(),session=data?.session;
  if(error||session?.user?.id!==owner||session.user.is_anonymous||!session.access_token||!isCurrent()||signal?.aborted)throw Error('Access denied');
  const response=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode:'central-history',query:q}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
@@ -126,7 +126,7 @@ export async function requestCentralNativeOlder({client,request,owner,isCurrent,
  const q=validateArchiveQuery(query,clock()),[target,width]=nativeCentralIntervals[q.interval];
  const end=q.before+width;
  if(end>clock())return null;
- const page=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:q.symbol,target,start:946684800000,end,limit:Math.min(1000,q.limit+1),direction:'backward'}});
+ const page=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:q.symbol,target,start:946684800000,end,limit:Math.min(1000,q.limit+1),direction:'backward',...(q.symbol==='XAUUSD'?{source:'biquote'}:{})}});
  if(page.provider!=='biquote'||page.upstreamSource!==q.source||page.priceBasis!=='provider-ohlc'||page.origin!=='native'||page.sourceResolution!==target)return null;
  const anchor=page.bars.at(-1);
  if(!anchor||anchor.openTime!==q.before||anchor.endTime!==end||!['open','high','low','close'].every(k=>anchor[k]===q[k]))return null;
@@ -141,7 +141,7 @@ export async function requestCentralNativeOlder({client,request,owner,isCurrent,
 export async function requestCentralNativeSeed({client,request,owner,isCurrent,query,signal,clock=Date.now}){
  if(!query||typeof query!=='object'||Object.keys(query).length!==2||!validArchiveSymbol(query.symbol)||!['1','5','15','30','60','240','D'].includes(query.resolution))return null;
  const target=centralTargetForResolution[query.resolution],end=Math.floor(clock()/1000)*1000;
- const p=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:query.symbol,target,start:946684800000,end,limit:200,direction:'backward'}});
+ const p=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:query.symbol,target,start:946684800000,end,limit:200,direction:'backward',...(query.symbol==='XAUUSD'?{source:'biquote'}:{})}});
  if(p.provider!=='biquote'||p.rightsState!=='direct-product'||p.priceBasis!=='provider-ohlc'||p.origin!=='native'||p.sourceResolution!==target||!p.bars.length)return null;
  return p.bars.map(b=>({symbol:query.symbol,resolution:query.resolution,provider:'biquote',instrument:'BIQUOTE:'+query.symbol,providerSymbol:query.symbol,openTime:b.openTime,closeTime:b.endTime-1,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume,tickVolume:b.volume,actualVolume:null,volumeType:b.volumeType,priceBasis:b.priceBasis,source:b.upstreamSource,sourceProvenance:'private-biquote-archive',isOpen:false,completion:'closed',partial:false,providerClosed:true,qualityFlags:[]}));
 }
