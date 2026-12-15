@@ -124,6 +124,9 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  let seq=0,pending=null,disposed=false,source=null,currentRows=[],generation=0,applying=false,controller=null,refreshing=false,refreshController=null,failedDirection=null,navigation=null,restoredRange=null,entry=null,desiredViewport=null,selectionStarted=0;const retained=new Map(),cacheTTL=15000,maxInactive=4;let edgeFrame=null,edgeRange=null,rangeEvents=0,edgeChecks=0,prefetchJob=null,prefetched=false,prefetchTimer=null,prefetchAttempts=[],prefetchBlockedUntil=0,lastRange=null,velocity=0,latency=250,intent=null,hits=0,cancelled=0,warming=null,warmTimer=null;const observed=new Map();
  const header=resolution.parentElement.parentElement;
  const symbol=doc.createElement('input');symbol.value=initial&&/^[A-Z0-9._-]{1,32}$/.test(initial.symbol)?initial.symbol:'XAUUSD';symbol.maxLength=32;symbol.setAttribute('aria-label','Historical instrument');header.prepend(symbol);
+ const providerSelect=doc.createElement('select');providerSelect.setAttribute('aria-label','Gold history source');for(const [value,label] of [['auto','Automatic source'],['biquote','Biquote history'],['owner-upload','Gold history 2019–2025']]){const o=doc.createElement('option');o.value=value;o.textContent=label;providerSelect.append(o);}header.append(providerSelect);
+ const requestedProvider=instrument=>instrument==='XAUUSD'&&providerSelect.value!=='auto'?providerSelect.value:null;
+ const providerQuery=provider=>provider?{source:provider}:{};
  const newer=doc.createElement('button');newer.textContent='Newer';newer.type='button';header.append(newer);
  const latest=doc.createElement('button');latest.textContent='Latest history';latest.type='button';header.append(latest);
  const date=doc.createElement('input');date.type='date';date.min='2000-01-01';date.max=new Date().toISOString().slice(0,10);date.setAttribute('aria-label','Historical UTC date');header.append(date);
@@ -181,7 +184,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   if(disposed)return;
   const instrument=symbol.value.trim().toUpperCase(),target=resolution.value;
   if(!/^[A-Z0-9._-]{1,32}$/.test(instrument)||!targets.includes(target)){if(entry){symbol.value=entry.instrument;resolution.value=entry.target;}status.textContent='Invalid instrument or timeframe';return;}
-  symbol.value=instrument;const key=instrument+':'+target,previous=entry,viewport=position();
+  symbol.value=instrument;providerSelect.disabled=instrument!=='XAUUSD';const provider=requestedProvider(instrument),key=instrument+':'+target+(provider?':'+provider:''),previous=entry,viewport=position();
   if(switching&&previous?.key===key)return;
   const known=observed.get(key);if(known){known.visits++;known.last=Date.now();}
   selectionStarted=performance.now();cancelEdge();cancelPreload();prefetched=false;lastRange=null;intent=null;velocity=0;delete status.dataset.centralPrefetch;generation++;failedDirection=null;navigation=null;restoredRange=null;delete status.dataset.centralPending;delete status.dataset.centralFailedDirection;refreshController?.abort();refreshing=false;cancel();
@@ -194,16 +197,16 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   if(saved){retained.delete(key);entry=saved;controller=saved.controller;source=saved.source;desiredViewport=anchor??saved.viewport;status.dataset.centralCacheHit='true';status.textContent='Historical archive · recent verified cache';publish();older.disabled=controller.stats().ended;newer.disabled=controller.stats().forwardEnded;queueWarm();return;}
   status.dataset.centralCacheHit='false';series.setData([]);status.textContent='Retrieving history…';desiredViewport=anchor;
   if(anchor)before=Math.min(before,Math.max(anchor.last+1,anchor.first+1));
-  entry=makeEntry(instrument,target,before,{starter:switching});controller=entry.controller;void navigate('backward');
+  entry=makeEntry(instrument,target,before,{starter:switching,provider});controller=entry.controller;void navigate('backward');
  }
- function makeEntry(instrument,target,before,{starter=false}={}){
-  const key=instrument+':'+target,ctx={key,instrument,target,source:null,verifiedAt:0,viewport:null,controller:null,revisionPages:new Map(),starter};
-  function accept(p,range){if((entry!==ctx&&warming!==ctx)||p.symbol!==instrument||p.target!==target)throw Error('Stale page');if(p.bars.length){const k=identity(p);if(ctx.source!==null&&ctx.source!==k)throw Error('Source changed');if(warming===ctx&&observed.get(key)?.source!==k)throw Error('Warm source changed');ctx.source=k;if(entry===ctx){source=k;const old=observed.get(key);observed.delete(key);observed.set(key,{instrument,target,source:k,visits:old?.visits??1,last:Date.now()});while(observed.size>16)observed.delete(observed.keys().next().value);}ctx.verifiedAt=Date.now();const revisions=[...new Set(p.bars.map(b=>String(b.revision??'unreported')))].sort();ctx.revisionPages.set(range,{identity:k,revisions});while(ctx.revisionPages.size>12)ctx.revisionPages.delete(ctx.revisionPages.keys().next().value);}}
+ function makeEntry(instrument,target,before,{starter=false,provider=null}={}){
+  const key=instrument+':'+target+(provider?':'+provider:''),ctx={key,instrument,target,provider,source:null,verifiedAt:0,viewport:null,controller:null,revisionPages:new Map(),starter};
+  function accept(p,range){if((entry!==ctx&&warming!==ctx)||p.symbol!==instrument||p.target!==target)throw Error('Stale page');if(p.bars.length){if(provider&&p.provider!==provider)throw Error('Source mismatch');const k=identity(p);if(ctx.source!==null&&ctx.source!==k)throw Error('Source changed');if(warming===ctx&&observed.get(key)?.source!==k)throw Error('Warm source changed');ctx.source=k;if(entry===ctx){source=k;const old=observed.get(key);observed.delete(key);observed.set(key,{instrument,target,provider,source:k,visits:old?.visits??1,last:Date.now()});while(observed.size>16)observed.delete(observed.keys().next().value);}ctx.verifiedAt=Date.now();const revisions=[...new Set(p.bars.map(b=>String(b.revision??'unreported')))].sort();ctx.revisionPages.set(range,{identity:k,revisions});while(ctx.revisionPages.size>12)ctx.revisionPages.delete(ctx.revisionPages.keys().next().value);}}
   ctx.controller=createBackwardHistoryController({pageSize:1000,maxPages:12,windowSize:12000,fetchPage:async({before,limit,signal})=>{
-   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit:warming===ctx||ctx.starter?Math.min(200,limit):limit,direction:'backward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,before);ctx.starter=false;
+   const p=await request({symbol:instrument,target,start:floor,end:before*1000,limit:warming===ctx||ctx.starter?Math.min(200,limit):limit,direction:'backward',...providerQuery(provider)},signal);if(signal.aborted)throw Error('Cancelled');accept(p,before);ctx.starter=false;
    return {key,before,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextBefore:p.previousCursor?.time!=null?p.previousCursor.time/1000:p.bars[0]?.openTime/1000||null,exhausted:p.previousCursor===null};
   },fetchForward:async({after,end,limit,signal})=>{
-   const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward'},signal);if(signal.aborted)throw Error('Cancelled');accept(p,after);
+   const p=await request({symbol:instrument,target,start:after*1000,end:end*1000,limit,direction:'forward',...providerQuery(provider)},signal);if(signal.aborted)throw Error('Cancelled');accept(p,after);
    return {key,after,bars:p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close})),nextAfter:p.nextCursor?.time!=null?p.nextCursor.time/1000:end,exhausted:p.nextCursor===null};
   },onWindow:w=>{if(entry===ctx)render(w);},onState:s=>{if(entry!==ctx||prefetchJob)return;if(s.state==='retry'){failedDirection=s.direction;status.dataset.centralFailedDirection=s.direction;}else if(s.state==='ready'||s.state==='end'){failedDirection=null;delete status.dataset.centralFailedDirection;}status.textContent=s.state==='retry'?'Historical connection unavailable · Retry':s.state==='end'?'No earlier verified page returned · continuity unverified':s.state==='loading'?'Retrieving history…':'Historical archive · continuity unverified';older.disabled=s.state==='end';}});
   ctx.controller.reset(key,before,{latestBefore:Math.floor(Date.now()/1000)});return ctx;
@@ -214,7 +217,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   const g=generation;warmTimer=win.setTimeout(async()=>{warmTimer=null;if(g!==generation||!allowed()||navigation||refreshing||pending||prefetchTimer!==null||prefetchJob||prefetched||failedDirection||Date.now()<prefetchBlockedUntil)return;
    prune();prefetchAttempts=prefetchAttempts.filter(t=>Date.now()-t<60000);if(prefetchAttempts.length>=2)return;
    const [key,info]=candidates[0];if(retained.has(key)||observed.get(key)?.source!==info.source)return;if(retained.size>=maxInactive){const victim=[...retained.keys()].find(k=>(observed.get(k)?.visits??0)<info.visits);if(!victim)return;drop(victim);}
-   const ctx=makeEntry(info.instrument,info.target,Math.floor(Date.now()/1000));warming=ctx;prefetchAttempts.push(Date.now());status.dataset.centralWarm='pending';
+   const ctx=makeEntry(info.instrument,info.target,Math.floor(Date.now()/1000),{provider:info.provider});warming=ctx;prefetchAttempts.push(Date.now());status.dataset.centralWarm='pending';
    try{const result=await ctx.controller.older({prefetch:true});if(warming!==ctx||g!==generation||disposed)return;if(result?.loaded&&ctx.source===info.source){retained.set(key,ctx);status.dataset.centralWarm='ready';status.dataset.centralWarmIdentity=key;warming=null;updateStats();}else{ctx.controller.dispose();prefetchBlockedUntil=Date.now()+60000;status.dataset.centralWarm='unavailable';}}finally{if(warming===ctx)warming=null;}
   },1800);
  }
@@ -236,7 +239,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
   try{
    // Exact existing page boundaries. A full page that grew beyond the limit
    // is not silently replaced with a truncated page.
-   const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward'},active.signal);
+   const p=await request({symbol:symbol.value,target:resolution.value,start:r.first*1000,end:r.before*1000,limit:1000,direction:'forward',...providerQuery(entry.provider)},active.signal);
    if(g!==generation||disposed)return;if(p.state==='permission-blocked-or-unavailable'||p.bars.length&&identity(p)!==source){clearRetained();observed.clear();reset();return;}if(p.nextCursor!==null||!p.bars.length)return;
    const bars=p.bars.map(b=>({time:b.openTime/1000,open:b.open,high:b.high,low:b.low,close:b.close}));
    if(controller.refresh({before:r.before,bars})){entry.verifiedAt=Date.now();if(prefetched)updateStats();else publish();}
@@ -245,7 +248,7 @@ function mountCentralHistoryView({chart,series,nonce,status,resolution,older,ret
  }
  const timer=win.setInterval(()=>{prune();void refreshVisible();},30000);const visibility=()=>{if(!allowed())cancelPreload();};doc.addEventListener('visibilitychange',visibility);win.navigator.connection?.addEventListener?.('change',visibility);const offline=()=>{cancelPreload();prefetched=false;observed.clear();clearRetained();if(entry)entry.verifiedAt=0;cancel();entry?.controller.pause();status.textContent='Offline · historical snapshot';};win.addEventListener('offline',offline);
  const forward=()=>void navigate('forward');
- older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset(undefined,{switching:true});symbol.onchange=()=>reset(undefined,{switching:true});
+ older.onclick=load;newer.onclick=forward;latest.onclick=()=>reset();seek.onclick=()=>{const t=Date.parse(date.value+'T00:00:00Z');if(!Number.isFinite(t)||t<floor||t>Date.now()){status.textContent='Choose a valid UTC date from 2000';return;}reset(Math.floor(Math.min(Date.now(),t+86400000)/1000));};retry.onclick=()=>failedDirection==='forward'?forward():failedDirection==='backward'?load():currentRows.length?void refreshVisible():reset();resolution.onchange=()=>reset(undefined,{switching:true});symbol.onchange=()=>reset(undefined,{switching:true});providerSelect.onchange=()=>reset();
  const scroll=range=>{
   if(disposed||applying||!range||!currentRows.length||!controller)return;
   cancelWarm();rangeEvents++;edgeRange={from:range.from,to:range.to};if(edgeFrame!==null)return;
