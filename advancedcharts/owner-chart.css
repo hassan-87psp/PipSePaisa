@@ -10,7 +10,7 @@
 /* Compact workspace chrome; protected iframe and editor logic remain untouched. */
 body{font-family:Arial,Helvetica,system-ui,sans-serif;--shell-active:#e8eeff}
 body[data-theme=dark]{--shell-active:#243354}
-#editor-bar{height:34px;min-height:34px;gap:3px;padding:0 5px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap}
+#editor-bar{height:32px;min-height:32px;gap:3px;padding:0 5px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap}
 #editor-bar::-webkit-scrollbar{display:none}
 #editor-bar button,#editor-bar a,#editor-bar select,#sync-timeframe-label{height:30px;flex:none;border-radius:5px;font-size:12px;line-height:1;box-sizing:border-box}
 #editor-bar button,#editor-bar a{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 6px;color:var(--text);text-decoration:none}
