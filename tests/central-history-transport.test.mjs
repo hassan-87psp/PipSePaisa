@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requestCentralHistory,centralTargets,centralTargetForResolution,requestCentralNativeOlder,requestCentralNativeSeed} from '../advancedcharts/gold-history-bridge.mjs';
+import {requestCentralHistory,centralTargets,centralTargetForResolution,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from '../advancedcharts/gold-history-bridge.mjs';
 const base=Date.UTC(2024,0,1),q={symbol:'XAUUSD',target:'M1',start:base,end:base+120000,limit:10,direction:'backward'};
 const bar={instrument:'XAUUSD',resolution:'M1',provider:'fixture',upstreamSource:'fixture-upstream',sourceSymbol:'GOLD',priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',closed:true,completion:'closed',openTime:base,endTime:base+60000,open:100,high:102,low:99,close:101,volume:null};
 const page={symbol:q.symbol,target:q.target,seriesId:1,provider:bar.provider,upstreamSource:bar.upstreamSource,priceBasis:bar.priceBasis,calendarId:bar.calendarId,sourceResolution:'M1',origin:'native',continuityGuaranteed:false,bars:[bar],previousCursor:null,nextCursor:null};
@@ -51,3 +51,12 @@ test('native starter is bounded, authenticated and accepts only native direct-pr
 
 
 test('explicit Gold source is passed through only for XAUUSD and known sources',async()=>{let sent;const request=async(url,init)=>{sent=JSON.parse(init.body).query;return {ok:true,json:async()=>page};};await requestCentralHistory({...options,query:{...q,source:'owner-upload'},request});assert.equal(sent.source,'owner-upload');for(const query of [{...q,source:'unknown'},{...q,symbol:'EURUSD',source:'biquote'}])await assert.rejects(requestCentralHistory({...options,query,request}),/Invalid/);});
+
+test('automatic Gold page compares both sources, prefers whole Biquote bar and retains provenance',async()=>{
+ const query={...q,target:'H1',end:base+10800000,limit:3};
+ const mk=(provider,t,close)=>({...bar,resolution:'H1',provider,openTime:t,endTime:t+3600000,close,high:110});
+ const calls=[];
+ const request=async(url,init)=>{const source=JSON.parse(init.body).query.source;calls.push(source);const bars=source==='owner-upload'?[mk(source,base,101),mk(source,base+3600000,102)]:[mk(source,base+3600000,105),mk(source,base+7200000,106)];return {ok:true,json:async()=>({...page,target:'H1',sourceResolution:'H1',provider:source,bars})};};
+ const p=await requestAutomaticGoldHistory({...options,query,request});
+ assert.deepEqual(calls.sort(),['biquote','owner-upload']);assert.equal(p.provider,'gold-composite');assert.equal(p.seriesId,null);assert.deepEqual(p.bars.map(x=>[x.provider,x.close]),[['owner-upload',101],['biquote',105],['biquote',106]]);assert.equal(p.continuityGuaranteed,false);
+});
