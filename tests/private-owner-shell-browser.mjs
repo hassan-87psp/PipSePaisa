@@ -18,6 +18,7 @@ try{
    const req=route.request();if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, content-type'}});
    const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else requests++;
    assert.equal(header,'Bearer fixture.'+mode+'.token');
+   if(mode==='owner'&&body.mode==='workspace'&&requests===1)return route.fulfill({status:503,headers:{'access-control-allow-origin':origin},json:{error:'Transient connection unavailable'}});
    if(mode!=='owner')return route.fulfill({status:403,headers:{'access-control-allow-origin':origin},json:{error:'Access denied'}});
    if(body.mode==='gold-history')return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:'XAUUSD',provider:'histdata',priceBasis:'bid',resolution:body.query.resolution,live:false,mode:'historical-only',bars:[],nextBefore:null}});
    const html='<!doctype html><meta name="psp-drawing-nonce" content="'+body.nonce+'"><p id="fixture-chart">Authorized protected chart</p>';
@@ -69,7 +70,7 @@ try{
    await grid.selectOption('1');assert.equal(await page.locator('#private-chart-host iframe').count(),1);
    await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
    await page.evaluate(()=>window.fixtureAuth('SIGNED_OUT',null));assert.equal(await iframe.count(),0);assert.equal(await page.locator('#owner-workspace').isVisible(),false);
-   assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(await page.locator('#private-chart-host iframe').count(),0);assert.equal(requests,6);
+   assert.match(await page.locator('#access-state').innerText(),/Sign in required/);assert.equal(await page.locator('#private-chart-host iframe').count(),0);assert.equal(requests,7);
   }else if(mode==='stalled'){
    await page.locator('#access-state').filter({hasText:'Secure session check timed out'}).waitFor({timeout:15000});
    assert.equal(await page.locator('#retry-access').isVisible(),true);assert.equal(await page.locator('#login').isVisible(),true);assert.equal(requests,0);assert.equal(await page.locator('iframe').count(),0);

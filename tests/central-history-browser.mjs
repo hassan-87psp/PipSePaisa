@@ -12,7 +12,7 @@ const widths={M1:60000,M2:120000,M3:180000,M5:300000,M10:600000,M15:900000,M20:1
 const width=q=>widths[q.target]||86400000;
 const begin=q=>Math.ceil(start/width(q))*width(q);
 const marker=q=>identityFixture?100+10*Array.from(q.symbol).reduce((n,x)=>n+x.charCodeAt(0),0)+Object.keys(widths).concat(['W1','MN1']).indexOf(q.target)*100:100;
-const make=(q,i)=>({instrument:q.symbol,resolution:q.target,provider:'fixture',upstreamSource:'fixture-upstream',sourceSymbol:q.symbol,priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',volumeType:'none',volume:null,closed:true,completion:'closed',revision:'fixture',openTime:begin(q)+i*width(q),endTime:begin(q)+(i+1)*width(q),open:marker(q)+(i%41)/10,high:marker(q)+3+(i%41)/10,low:marker(q)-1+(i%41)/10,close:marker(q)+2+(i%41)/10});
+const make=(q,i)=>({instrument:q.symbol,resolution:q.target,provider:q.source??'fixture',upstreamSource:'fixture-upstream',sourceSymbol:q.symbol,priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',volumeType:'none',volume:null,closed:true,completion:'closed',revision:'fixture',openTime:begin(q)+i*width(q),endTime:begin(q)+(i+1)*width(q),open:marker(q)+(i%41)/10,high:marker(q)+3+(i%41)/10,low:marker(q)-1+(i%41)/10,close:marker(q)+2+(i%41)/10});
 const request=async(url,init)=>{
  const {mode,query:q}=JSON.parse(init.body);window.calls.push({mode,q,authorized:init.headers.Authorization==='Bearer fixture.token',cache:init.cache});
  if(mode==='gold-history')return {ok:false,status:503};
@@ -26,7 +26,7 @@ const request=async(url,init)=>{
  const selected=q.direction==='backward'?available.slice(-size):available.slice(0,size);
  const prior=selected[0]?.openTime,seriesId=q.target==='M1'?1:q.target==='M2'?2:3;
  const cursor=(direction,time)=>({seriesId,symbol:q.symbol,target:q.target,rangeStart:q.start,rangeEnd:q.end,direction,time});
- return {ok:true,json:async()=>({symbol:q.symbol,target:q.target,seriesId,provider:'fixture',upstreamSource:'fixture-upstream',priceBasis:'bid',calendarId:'fixture-calendar',sourceResolution:q.target,origin:'native',continuityGuaranteed:false,bars:selected,previousCursor:prior>Math.max(q.start,origin)?cursor('backward',prior):null,nextCursor:selected.length&&selected.at(-1).endTime<Math.min(q.end,origin+capacity*w)?cursor('forward',selected.at(-1).endTime):null})};
+ return {ok:true,json:async()=>({symbol:q.symbol,target:q.target,seriesId,provider:q.source??'fixture',upstreamSource:'fixture-upstream',priceBasis:'bid',calendarId:'fixture-calendar',sourceResolution:q.target,origin:'native',continuityGuaranteed:false,bars:selected,previousCursor:prior>Math.max(q.start,origin)?cursor('backward',prior):null,nextCursor:selected.length&&selected.at(-1).endTime<Math.min(q.end,origin+capacity*w)?cursor('forward',selected.at(-1).endTime):null})};
 };
 window.dispose=mountGoldHistory({client,request,owner:'fixture-owner',isCurrent:()=>window.current,host:document.querySelector('#host'),win:window,doc:document,centralEnabled:true});
 </script></body></html>`;
