@@ -55,7 +55,7 @@ try{
    for(const [width,height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844],[844,390]]){
     await page.setViewportSize({width,height});
     for(const theme of ['light','dark']){
-     await archiveFrame.locator('body').evaluate(theme=>parent.postMessage({type:'psp-chart-theme',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,theme},'https://www.pipsepaisa.com'),theme);
+     await archiveFrame.locator('body').evaluate((_,theme)=>parent.postMessage({type:'psp-chart-theme',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,theme},'https://www.pipsepaisa.com'),theme);
      await page.locator('body[data-theme="'+theme+'"]').waitFor();
      const d=await page.locator('#editor-bar').evaluate(e=>({bar:e.clientWidth,scroll:e.scrollWidth,height:e.getBoundingClientRect().height,body:document.body.clientWidth,bodyScroll:document.body.scrollWidth,chart:document.getElementById('private-chart-host').clientHeight,icons:[...e.querySelectorAll('svg')].every(x=>x.getAttribute('viewBox')==='0 0 24 24')}));
      assert.ok(d.height===32&&d.bodyScroll<=d.body+1&&d.chart>0&&d.icons,JSON.stringify({width,height,theme,...d}));
