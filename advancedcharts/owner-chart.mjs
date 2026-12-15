@@ -61,7 +61,9 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
   let cancel;
   try{
-   return await Promise.race([Promise.resolve().then(()=>client.auth.getSession()),new Promise((_,reject)=>{
+   const transient=e=>e&&(['TimeoutError','AbortError','LockAcquireTimeoutError','TypeError'].includes(e.name)||/signal timed out|lock acquire|timed out|network/i.test(String(e.message||'')));
+   const read=async()=>{for(let attempt=0;attempt<2;attempt++){try{const result=await client.auth.getSession();if(!transient(result?.error))return result;if(attempt||deadline.aborted)throw result.error;}catch(e){if(attempt||deadline.aborted||!transient(e))throw e;}}throw Error('Secure session unavailable');};
+   return await Promise.race([read().catch(()=>{throw Object.assign(Error('Secure session unavailable. Retry or sign in.'),{sessionTimeout:true});}),new Promise((_,reject)=>{
     cancel=()=>reject(Object.assign(Error('Secure session check timed out. Retry or sign in.'),{sessionTimeout:true}));
     if(deadline.aborted)cancel();else deadline.addEventListener('abort',cancel,{once:true});
    })]);
