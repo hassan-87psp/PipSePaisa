@@ -13,16 +13,21 @@ try{
    if(p.startsWith('/advancedcharts/'))return route.fulfill({contentType:p.endsWith('.html')?'text/html':p.endsWith('.css')?'text/css':'application/javascript',body:await readFile(root+p,'utf8')});
    return route.abort();
   });
-  let requests=0,goldRequests=0;
+  let requests=0,goldRequests=0,centralRequests=0;
   await page.route(api,async route=>{
    const req=route.request();if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, content-type'}});
-   const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else requests++;
+   const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else if(body.mode==='central-history')centralRequests++;else requests++;
    assert.equal(header,'Bearer fixture.'+mode+'.token');
    if(mode==='owner'&&body.mode==='workspace'&&requests===1)return route.fulfill({status:503,headers:{'access-control-allow-origin':origin},json:{error:'Transient connection unavailable'}});
    if(mode!=='owner')return route.fulfill({status:403,headers:{'access-control-allow-origin':origin},json:{error:'Access denied'}});
    if(body.mode==='gold-history')return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:'XAUUSD',provider:'histdata',priceBasis:'bid',resolution:body.query.resolution,live:false,mode:'historical-only',bars:[],nextBefore:null}});
+   if(body.mode==='central-history'){
+    const q=body.query,provider=q.source,base=Date.UTC(2025,0,1),shared={instrument:'XAUUSD',resolution:q.target,provider,upstreamSource:provider,priceBasis:'bid',calendarId:'UTC',sourceTimezone:'UTC',sourceSymbol:'XAUUSD',volumeType:'unknown',volume:null,closed:true,completion:'closed'};
+    const row=(openTime,open)=>({...shared,openTime,endTime:openTime+3600000,open,high:open+3,low:open-1,close:open+1});
+    return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:q.symbol,target:q.target,provider,seriesId:provider==='biquote'?61:29114,upstreamSource:provider,priceBasis:'bid',calendarId:'UTC',origin:'native',sourceResolution:'H1',continuityGuaranteed:false,previousCursor:null,nextCursor:null,bars:provider==='biquote'?[row(base+3600000,202)]:[row(base,100),row(base+3600000,101)]}});
+   }
    const html='<!doctype html><meta name="psp-drawing-nonce" content="'+body.nonce+'"><p id="fixture-chart">Authorized protected chart</p>';
-   return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:body.mode==='check'?{allowed:true}:{html}});
+   return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:body.mode==='check'?{allowed:true}:{html,centralHistoryAvailable:true}});
   });
   await page.goto(origin+'/advancedcharts/');
   if(mode==='owner'){
@@ -44,11 +49,19 @@ try{
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#private-editor').isVisible(),false);
-   const native=await iframe.elementHandle();await page.locator('#gold-history-toggle').click();assert.equal(await page.locator('#private-chart-host').isVisible(),false);const historical=page.locator('iframe[title="Private Gold historical chart"]');await historical.waitFor();assert.equal(await historical.getAttribute('sandbox'),'allow-scripts');
-   const history=page.frameLocator('iframe[title="Private Gold historical chart"]');await history.locator('#status').filter({hasText:'No approved candles available'}).waitFor({timeout:45000});
-   await page.locator('#saved-history-panel > button').click();await page.locator('#saved-history-state').filter({hasText:'Choose a dataset'}).waitFor();await page.locator('#saved-history-panel > button').click();
-   await history.locator('#history-theme').click();assert.equal(await history.locator('body').getAttribute('data-theme'),'dark');await history.locator('#local-import-toggle').click();assert.match(await history.locator('#local-source-note').innerText(),/EV Trading Labs/);await history.locator('#history-theme').click();assert.equal(await history.locator('body').getAttribute('data-theme'),'light');
-   await page.locator('#gold-history-toggle').click();assert.equal(await historical.count(),0);assert.equal(await native.evaluate(e=>e.isConnected),true);assert.equal(await page.locator('#private-chart-host').isVisible(),true);assert.equal(goldRequests,1);
+   const native=await iframe.elementHandle();
+   assert.equal(await page.locator('#gold-history-toggle').isVisible(),false);
+   assert.equal(await page.locator('#private-chart-host').isVisible(),true);
+   const unified=await archiveFrame.locator('body').evaluate(()=>new Promise((resolve,reject)=>{
+    const nonce=document.querySelector('meta[name=psp-drawing-nonce]').content,timer=setTimeout(()=>reject(Error('Unified reply timeout')),5000);
+    const receive=e=>{if(e.source!==parent||e.origin!=='https://www.pipsepaisa.com'||e.data?.type!=='psp-unified-gold-result'||e.data.nonce!==nonce||e.data.requestId!==41)return;clearTimeout(timer);window.removeEventListener('message',receive);resolve(e.data);};
+    window.addEventListener('message',receive);parent.postMessage({type:'psp-unified-gold-request',nonce,requestId:41,query:{symbol:'XAUUSD',target:'H1',before:Date.UTC(2025,0,2),limit:10}},'https://www.pipsepaisa.com');
+   }));
+   assert.equal(unified.ok,true);assert.equal(unified.bars.length,2);assert.equal(unified.bars[1].provider,'biquote');assert.equal(unified.bars[1].close,203);
+   assert.equal(await native.evaluate(e=>e.isConnected),true);
+   assert.equal(await page.locator('#private-chart-host').isVisible(),true);
+   assert.equal(await page.locator('iframe[title="Private Gold historical chart"]').count(),0);
+   assert.equal(goldRequests,0);assert.equal(centralRequests,2);
    const grid=page.getByLabel('Chart layout',{exact:true});
    await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();
    assert.equal(await page.locator('#private-chart-host iframe').count(),2);
