@@ -68,6 +68,10 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
     if(alive())pane.contentWindow.postMessage({type:'psp-preferences-result',nonce,requestId:event.data.requestId,...result},'*');return;
    }
   }
+  if(granted&&event.origin==='null'&&event.data?.type==='psp-chart-timeframe'){
+   const pane=extraFrames.find(p=>p.contentWindow===event.source),nonce=paneNonces.get(pane);
+   if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){if(event.data.resolution!==primaryResolution)syncPane(pane);return;}
+  }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
