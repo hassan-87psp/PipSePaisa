@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=20-gold-sources&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=21-auto-gold&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
@@ -71,7 +71,7 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
    const {id,query}=event.data;if(!Number.isSafeInteger(id)||id<=lastCentralId)return;
    lastCentralId=id;centralRequest?.abort();const active=new AbortController();centralRequest=active;
    const alive=()=>current()&&centralRequest===active&&!active.signal.aborted&&win.navigator.onLine!==false;
-   try{const page=await requestCentralHistory({client,request,owner,isCurrent:alive,query,signal:AbortSignal.any([controller.signal,active.signal])});if(alive())frame.contentWindow.postMessage({type:'psp-central-history-result',nonce,id,ok:true,page},'*');}
+   try{const page=await requestAutomaticGoldHistory({client,request,owner,isCurrent:alive,query,signal:AbortSignal.any([controller.signal,active.signal])});if(alive())frame.contentWindow.postMessage({type:'psp-central-history-result',nonce,id,ok:true,page},'*');}
    catch(e){if(alive())frame.contentWindow.postMessage({type:'psp-central-history-result',nonce,id,ok:false,error:String(e.message).slice(0,120)},'*');}
    finally{if(centralRequest===active)centralRequest=null;}return;
   }
@@ -89,7 +89,7 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
   finally{busy=false;}
   if(current())frame.contentWindow.postMessage({type:'psp-gold-history-result',nonce,id,...result},'*');
  };
- let ready=false;frame.addEventListener('load',()=>{ready=true;if(centralEnabled===true&&current()){const initial=initialArchive?{symbol:initialArchive.symbol,target:centralTargetForResolution[initialArchive.resolution]}:null;frame.contentWindow.postMessage({type:'psp-central-history-enable',nonce,initial},'*');}else if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
+ let ready=false;frame.addEventListener('load',()=>{ready=true;if(centralEnabled===true&&current()){const initial=initialArchive?{symbol:initialArchive.symbol,target:centralTargetForResolution[initialArchive.resolution],...(Number.isSafeInteger(initialArchive.before)?{before:initialArchive.before}:{})}:null;frame.contentWindow.postMessage({type:'psp-central-history-enable',nonce,initial},'*');}else if(initialArchive&&current())frame.contentWindow.postMessage({type:'psp-archive-view-start',nonce,query:routeArchiveView(initialArchive)},'*');});
  const authorize=async()=>{if(!current()||win.navigator.onLine===false)return false;const {data,error}=await client.auth.getSession();if(error||data?.session?.user?.id!==owner||data.session.user.is_anonymous||!current())return false;let check=client.rpc('psp_private_chart_access_v1');if(typeof check?.abortSignal==='function')check=check.abortSignal(controller.signal);const result=await check;return !result.error&&result.data===true&&current()&&win.navigator.onLine!==false;};
  const panel=mountSavedHistoryPanel({doc,owner,authorize,isCurrent:current,signal:controller.signal,onOpen:({metadata,data})=>{if(!current()||!ready)throw Error('Historical workspace not ready. Retry.');frame.contentWindow.postMessage({type:'psp-saved-history-open',nonce,metadata:{instrument:metadata.instrument,provider:metadata.provider,rights:metadata.rights,resolution:metadata.resolution,priceBasis:metadata.priceBasis,timezone:metadata.timezone,count:metadata.count,earliest:metadata.earliest,latest:metadata.latest},data},'*',[data.buffer]);},onClear:()=>{if(current()&&ready)frame.contentWindow.postMessage({type:'psp-saved-history-clear',nonce},'*');}});
  const offline=()=>{archiveRequest?.abort();centralRequest?.abort();panel.lock();if(current()){frame.contentWindow.postMessage({type:'psp-archive-view-clear',nonce},'*');frame.contentWindow.postMessage({type:'psp-central-history-offline',nonce},'*');}};win.addEventListener('offline',offline);win.addEventListener('message',receive);host.replaceChildren(panel.element,frame);
@@ -144,4 +144,30 @@ export async function requestCentralNativeSeed({client,request,owner,isCurrent,q
  const p=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:query.symbol,target,start:946684800000,end,limit:200,direction:'backward',...(query.symbol==='XAUUSD'?{source:'biquote'}:{})}});
  if(p.provider!=='biquote'||p.rightsState!=='direct-product'||p.priceBasis!=='provider-ohlc'||p.origin!=='native'||p.sourceResolution!==target||!p.bars.length)return null;
  return p.bars.map(b=>({symbol:query.symbol,resolution:query.resolution,provider:'biquote',instrument:'BIQUOTE:'+query.symbol,providerSymbol:query.symbol,openTime:b.openTime,closeTime:b.endTime-1,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume,tickVolume:b.volume,actualVolume:null,volumeType:b.volumeType,priceBasis:b.priceBasis,source:b.upstreamSource,sourceProvenance:'private-biquote-archive',isOpen:false,completion:'closed',partial:false,providerClosed:true,qualityFlags:[]}));
+}
+
+const goldDeepTargets=new Set(['H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1']);
+// A composite display page, never a permanent series. Each input page is
+// independently owner-checked and validated; no OHLC values are synthesized.
+// When both sources contain the same target bucket, prefer Biquote's entire bar.
+export async function requestAutomaticGoldHistory(args){
+ const q=args.query;
+ if(q?.symbol!=='XAUUSD'||!goldDeepTargets.has(q.target)||Object.hasOwn(q,'source')||q.cursor!=null)return requestCentralHistory(args);
+ const providers=['owner-upload','biquote'];
+ const pages=await Promise.all(providers.map(source=>requestCentralHistory({...args,query:{...q,source}})));
+ if(!args.isCurrent()||args.signal?.aborted)throw Error('Request cancelled');
+ for(let i=0;i<pages.length;i++)if(pages[i].bars.length&&pages[i].provider!==providers[i])throw Error('Gold source mismatch');
+ const backward=q.direction==='backward',cursorKey=backward?'previousCursor':'nextCursor';
+ // If a source has more rows, its cursor defines the common scanned boundary.
+ // Do not return rows past that boundary until BOTH sources can be compared.
+ const edges=pages.map(p=>p[cursorKey]?.time).filter(Number.isSafeInteger);
+ const edge=edges.length?(backward?Math.max(...edges):Math.min(...edges)):(backward?q.start:q.end);
+ const byTime=new Map();
+ for(const p of pages)for(const bar of p.bars)if(backward?bar.openTime>=edge:bar.endTime<=edge)byTime.set(bar.openTime,bar);
+ const ordered=[...byTime.values()].sort((a,b)=>a.openTime-b.openTime);
+ const bars=backward?ordered.slice(-q.limit):ordered.slice(0,q.limit);
+ const more=edges.length>0||ordered.length>q.limit;
+ const boundary=ordered.length>q.limit?(backward?bars[0].openTime:bars.at(-1).endTime):edge;
+ const cursor=more&&boundary>q.start&&boundary<q.end?{time:boundary}:null;
+ return {symbol:q.symbol,target:q.target,seriesId:null,provider:'gold-composite',origin:'source-preserving-display',bars,continuityGuaranteed:false,sessionCompletenessVerified:false,state:bars.length?'partial-coverage':'no-observations-in-window',previousCursor:backward?cursor:null,nextCursor:backward?null:cursor};
 }
