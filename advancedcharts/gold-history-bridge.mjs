@@ -97,7 +97,7 @@ export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,in
 }
 
 // The parent alone holds the authenticated session. No token enters the sandbox.
-export const centralTargets=Object.freeze(['M1','M2','M3','M5','M10','M15','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1']);
+export const centralTargets=Object.freeze(['M1','M2','M3','M5','M10','M15','M20','M30','M45','H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1']);
 export async function requestCentralHistory({client,request=fetch,owner,isCurrent,query:q,signal,clock=Date.now}={}){
  if(!q||typeof q!=='object'||Array.isArray(q)||Object.keys(q).some(k=>!['symbol','target','start','end','limit','direction','cursor'].includes(k))||typeof q.symbol!=='string'||!/^[A-Z0-9._-]{1,32}$/.test(q.symbol)||!centralTargets.includes(q.target)||!Number.isSafeInteger(q.start)||!Number.isSafeInteger(q.end)||q.start<946684800000||q.end<=q.start||q.end>clock()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000||!['backward','forward'].includes(q.direction)||!isCurrent()||signal?.aborted)throw Error('Invalid central historical request');
  const {data,error}=await client.auth.getSession(),session=data?.session;
@@ -110,7 +110,7 @@ export async function requestCentralHistory({client,request=fetch,owner,isCurren
  for(const [direction,cursor] of [['backward',p.previousCursor],['forward',p.nextCursor]])if(cursor!==null&&(!cursor||cursor.symbol!==q.symbol||cursor.target!==q.target||cursor.seriesId!==p.seriesId||cursor.direction!==direction||cursor.rangeStart!==q.start||cursor.rangeEnd!==q.end||!Number.isSafeInteger(cursor.time)||cursor.time<=q.start||cursor.time>=q.end))throw Error('Invalid central cursor');
  let last=0;
  for(const b of p.bars){
-  if(b.instrument!==q.symbol||b.resolution!==q.target||b.provider!==p.provider||b.upstreamSource!==p.upstreamSource||b.priceBasis!==p.priceBasis||b.calendarId!==p.calendarId||b.sourceTimezone!=='UTC'||typeof b.sourceSymbol!=='string'||!b.sourceSymbol||b.sourceSymbol!==p.bars[0].sourceSymbol||b.volumeType!==p.bars[0].volumeType||b.closed!==true||b.completion!=='closed'||!Number.isSafeInteger(b.openTime)||!Number.isSafeInteger(b.endTime)||b.openTime<=last||b.openTime<q.start||b.endTime>q.end||b.endTime<=b.openTime||![b.open,b.high,b.low,b.close].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close))throw Error('Invalid central candle');
+  if(b.instrument!==q.symbol||b.resolution!==q.target||b.provider!==p.provider||b.upstreamSource!==p.upstreamSource||b.priceBasis!==p.priceBasis||b.calendarId!==p.calendarId||b.sourceTimezone!=='UTC'||typeof b.sourceSymbol!=='string'||!b.sourceSymbol||b.sourceSymbol!==p.bars[0].sourceSymbol||b.volumeType!==p.bars[0].volumeType||b.closed!==true||(b.completion!=='closed'&&!(p.origin==='aggregated'&&p.sessionCompletenessVerified===false&&b.completion==='observed'))||!Number.isSafeInteger(b.openTime)||!Number.isSafeInteger(b.endTime)||b.openTime<=last||b.openTime<q.start||b.endTime>q.end||b.endTime<=b.openTime||![b.open,b.high,b.low,b.close].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>0)||b.high<Math.max(b.open,b.low,b.close)||b.low>Math.min(b.open,b.high,b.close))throw Error('Invalid central candle');
   last=b.openTime;
  }
  if(p.bars.length&&(!Number.isSafeInteger(p.seriesId)||p.seriesId<1||!['native','aggregated'].includes(p.origin)||!centralTargets.includes(p.sourceResolution)))throw Error('Invalid source identity');
