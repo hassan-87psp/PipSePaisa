@@ -16,13 +16,13 @@ try{
   let requests=0,goldRequests=0,centralRequests=0;
   await page.route(api,async route=>{
    const req=route.request();if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST, OPTIONS','access-control-allow-headers':'authorization, content-type'}});
-   const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else if(body.mode==='central-history')centralRequests++;else requests++;
+   const header=req.headers().authorization,body=req.postDataJSON();if(body.mode==='gold-history')goldRequests++;else if(body.mode==='central-history'){if(body.query.target==='H1')centralRequests++;}else requests++;
    assert.equal(header,'Bearer fixture.'+mode+'.token');
    if(mode==='owner'&&body.mode==='workspace'&&requests===1)return route.fulfill({status:503,headers:{'access-control-allow-origin':origin},json:{error:'Transient connection unavailable'}});
    if(mode!=='owner')return route.fulfill({status:403,headers:{'access-control-allow-origin':origin},json:{error:'Access denied'}});
    if(body.mode==='gold-history')return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:'XAUUSD',provider:'histdata',priceBasis:'bid',resolution:body.query.resolution,live:false,mode:'historical-only',bars:[],nextBefore:null}});
    if(body.mode==='central-history'){
-    const q=body.query,provider=q.source,base=Date.UTC(2025,0,1),shared={instrument:'XAUUSD',resolution:q.target,provider,upstreamSource:provider,priceBasis:'bid',calendarId:'UTC',sourceTimezone:'UTC',sourceSymbol:'XAUUSD',volumeType:'unknown',volume:null,closed:true,completion:'closed'};
+    const q=body.query;if(q.target!=='H1')return route.fulfill({status:503,headers:{'access-control-allow-origin':origin},json:{error:'Fixture fallback'}});const provider=q.source,base=Date.UTC(2025,0,1),shared={instrument:'XAUUSD',resolution:q.target,provider,upstreamSource:provider,priceBasis:'bid',calendarId:'UTC',sourceTimezone:'UTC',sourceSymbol:'XAUUSD',volumeType:'unknown',volume:null,closed:true,completion:'closed'};
     const row=(openTime,open)=>({...shared,openTime,endTime:openTime+3600000,open,high:open+3,low:open-1,close:open+1});
     return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},json:{symbol:q.symbol,target:q.target,provider,seriesId:provider==='biquote'?61:29114,upstreamSource:provider,priceBasis:'bid',calendarId:'UTC',origin:'native',sourceResolution:'H1',continuityGuaranteed:false,previousCursor:null,nextCursor:null,bars:provider==='biquote'?[row(base+3600000,202)]:[row(base,100),row(base+3600000,101)]}});
    }
