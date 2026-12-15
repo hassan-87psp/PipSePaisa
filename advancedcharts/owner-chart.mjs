@@ -1,7 +1,7 @@
-import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=3-central-native';
+import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=21-fast-selection';
+import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=22-catalogue';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -40,7 +40,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
   if(event.data.type==='psp-biquote-archive-request'){void olderArchive(event);return;}
-  if(event.data.type==='psp-archive-view-open'){const q=event.data.query;if(q&&['XAUUSD','EURUSD','BTCUSD','ETHUSD','US30','XRPUSD','LTCUSD','SOLUSD','BNBUSD'].includes(q.symbol)&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(q.resolution))openHistory({symbol:q.symbol,resolution:q.resolution});return;}
+  if(event.data.type==='psp-archive-view-open'){const q=event.data.query;if(q&&typeof q.symbol==='string'&&/^[A-Z0-9._-]{1,32}$/.test(q.symbol)&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(q.resolution))openHistory({symbol:q.symbol,resolution:q.resolution});return;}
   if(!historyDispose&&event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
   if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
   if(['psp-preferences-load','psp-preferences-save'].includes(event.data.type)){const n=epoch,id=owner;let result;try{const prefs=createOwnerPreferences({storage:win.localStorage,owner:id,isCurrent:()=>active(n,id)});result={ok:true,value:event.data.type==='psp-preferences-load'?prefs.load():prefs.save(event.data.value)};}catch{result={ok:false};}if(active(n,id))frame.contentWindow.postMessage({type:'psp-preferences-result',nonce:frameNonce,requestId:event.data.requestId,...result},'*');}
