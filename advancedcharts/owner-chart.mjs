@@ -60,6 +60,14 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    const pane=[frame,...extraFrames].find(p=>p&&p.contentWindow===event.source),nonce=pane===frame?frameNonce:paneNonces.get(pane);
    if(pane&&nonce&&event.data.nonce===nonce)void unifiedHistory(event,pane,nonce);return;
   }
+  if(granted&&event.origin==='null'&&['psp-preferences-load','psp-preferences-save'].includes(event.data?.type)){
+   const pane=extraFrames.find(p=>p.contentWindow===event.source),nonce=paneNonces.get(pane);
+   if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){
+    const n=epoch,id=owner,index=extraFrames.indexOf(pane)+2,alive=()=>active(n,id)&&pane.isConnected&&paneNonces.get(pane)===nonce;let result;
+    try{const prefs=createOwnerPreferences({storage:win.localStorage,owner:id+'-pane-'+index,isCurrent:alive});const value=event.data.type==='psp-preferences-load'?prefs.load():prefs.save(event.data.value);result={ok:true,value};}catch{result={ok:false};}
+    if(alive())pane.contentWindow.postMessage({type:'psp-preferences-result',nonce,requestId:event.data.requestId,...result},'*');return;
+   }
+  }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
@@ -139,7 +147,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
     if(!valid())return;
     if(actual!==id||typeof payload.html!=='string'||payload.html.length>500000||!payload.html.includes('psp-drawing-nonce'))throw Error('Additional pane authorization failed');
     const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);
-    // Secondary panes receive drawing-only ports, never credentials or preference write access.
+    // Secondary panes receive drawing-only ports and separately scoped preferences, never credentials.
     extraFrames.push(pane);paneNonces.set(pane,nonce);pane.addEventListener('load',()=>{if(valid())syncPane(pane);},{once:true});host.append(pane);if(shared)paneBridges.set(pane,prepare({frame:pane,client,owner:id,isCurrent:()=>active(n,id)&&paneNonces.get(pane)===nonce&&pane.isConnected,nonce,coordinator,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win}));pane.srcdoc=payload.html;
    }
    if(valid()){host.dataset.grid=String(count);gridStatus.textContent=paneBridges.size===extraFrames.length?'Drawings shared by symbol · saved privately.':'Primary chart saves drawings; additional panes are analysis-only.';saveShell();}
