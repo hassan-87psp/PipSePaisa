@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=24-auto-gold';
+import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -34,7 +34,27 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data;
   return archiveBridge.load({owner:id,requestId:m.requestId,query:m.query,isCurrent:()=>active(n,id)&&target===frame&&nonce===frameNonce,reply:result=>target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*')});
  }
- function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
+ const unifiedRequests=new Map();
+ function cancelUnified(pane){const job=unifiedRequests.get(pane);if(job){job.controller.abort();unifiedRequests.delete(pane);}}
+ async function unifiedHistory(event,pane,nonce){
+  const m=event.data,n=epoch,id=owner,q=m.query;
+  if(m.type==='psp-unified-gold-cancel'){if(unifiedRequests.get(pane)?.requestId===m.requestId)cancelUnified(pane);return;}
+  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||q.symbol!=='XAUUSD'||!['H1','H4','D1'].includes(q.target)||!Number.isSafeInteger(q.before)||q.before<=1546300800000||q.before>Date.now()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000)return;
+  cancelUnified(pane);const controller=new AbortController(),job={controller,requestId:m.requestId};unifiedRequests.set(pane,job);
+  const alive=()=>active(n,id)&&pane.isConnected&&(pane===frame?frameNonce===nonce:paneNonces.get(pane)===nonce)&&unifiedRequests.get(pane)===job&&!controller.signal.aborted;
+  try{
+   if(!centralEnabled)throw Error('Central history unavailable');
+   const p=await requestAutomaticGoldHistory({client,request,owner:id,isCurrent:alive,signal:controller.signal,query:{symbol:'XAUUSD',target:q.target,start:1546300800000,end:q.before,limit:q.limit,direction:'backward'}});
+   if(alive())pane.contentWindow.postMessage({type:'psp-unified-gold-result',nonce,requestId:m.requestId,ok:true,bars:p.bars,before:p.previousCursor?.time??null},'*');
+  }catch(e){if(alive())pane.contentWindow.postMessage({type:'psp-unified-gold-result',nonce,requestId:m.requestId,ok:false},'*');}
+  finally{if(unifiedRequests.get(pane)===job)unifiedRequests.delete(pane);}
+ }
+ function chartMessage(event){
+  if(granted&&event.origin==='null'&&['psp-unified-gold-request','psp-unified-gold-cancel'].includes(event.data?.type)){
+   const pane=[frame,...extraFrames].find(p=>p&&p.contentWindow===event.source),nonce=pane===frame?frameNonce:paneNonces.get(pane);
+   if(pane&&nonce&&event.data.nonce===nonce)void unifiedHistory(event,pane,nonce);return;
+  }
+  if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
@@ -55,7 +75,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames)pane.remove();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
   cancelSeed();lastSeedId=0;archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
-  ++epoch;granted=false;centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
+  ++epoch;granted=false;for(const pane of unifiedRequests.keys())cancelUnified(pane);centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function readSession(signal){
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
