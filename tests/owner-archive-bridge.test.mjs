@@ -20,3 +20,12 @@ test('empty/incompatible pages are not negatively cached',async()=>{const s=setu
 test('bounded LRU and source-sensitive exact anchor',async()=>{const s=setup({maxPages:2});await s.load(1);await s.load(2,{...query,source:'other'});await s.load(3,{...query,symbol:'EURUSD'});await s.load(4);assert.equal(s.calls[3].name,'psp_market_archive_older_v1');});
 
 test('explicit cancellation aborts matching request only, preserves valid cached page and rejects late reply',async()=>{const s=setup({deferred:true});const a=s.load(1);assert.equal(s.bridge.cancel('owner-b',1),false);assert.equal(s.bridge.cancel('owner-a',2),false);assert.equal(s.bridge.cancel('owner-a',1),true);assert.equal(s.calls[0].signal.aborted,true);s.calls[0].resolve({data:page()});await a;assert.equal(s.replies.length,0);const b=s.load(2);s.calls[1].resolve({data:page()});await b;await s.load(3);assert.equal(s.calls[2].name,'psp_private_chart_access_v1');assert.equal(s.replies.length,2);});
+
+test('central preferred reader is cancellable and retains protected exact-anchor fallback',async()=>{
+ let fallback=0;const client={rpc:async()=>{fallback++;return {data:page()};}};const replies=[];let read=0;
+ const bridge=createOwnerArchiveBridge({client,clock:()=>now,readCentral:async({query:q,signal})=>{assert.ok(!signal.aborted);return ++read===1?page(q):null;}});
+ await bridge.load({owner:'owner',requestId:1,query,isCurrent:()=>true,reply:r=>replies.push(r)});
+ assert.equal(fallback,0);assert.equal(replies[0].ok,true);
+ await bridge.load({owner:'owner',requestId:2,query:{...query,limit:3},isCurrent:()=>true,reply:r=>replies.push(r)});
+ assert.equal(fallback,1);assert.equal(replies[1].ok,true);
+});

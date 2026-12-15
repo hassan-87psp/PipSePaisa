@@ -1,7 +1,7 @@
-import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=2-cancel';
+import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=3-central-native';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory} from './gold-history-bridge.mjs?v=19-m20-central';
+import {mountGoldHistory,requestCentralNativeOlder} from './gold-history-bridge.mjs?v=20-central-routing';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -18,7 +18,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
- const archiveBridge=createOwnerArchiveBridge({client});
+ const archiveBridge=createOwnerArchiveBridge({client,readCentral:args=>centralEnabled?requestCentralNativeOlder({client,request,...args}):null});
  function olderArchive(event){
   const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data;
   return archiveBridge.load({owner:id,requestId:m.requestId,query:m.query,isCurrent:()=>active(n,id)&&target===frame&&nonce===frameNonce,reply:result=>target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*')});
