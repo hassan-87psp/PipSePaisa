@@ -1,6 +1,6 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=15-unified';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=37-unified';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
@@ -39,7 +39,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  async function unifiedHistory(event,pane,nonce){
   const m=event.data,n=epoch,id=owner,q=m.query;
   if(m.type==='psp-unified-gold-cancel'){if(unifiedRequests.get(pane)?.requestId===m.requestId)cancelUnified(pane);return;}
-  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||q.symbol!=='XAUUSD'||!['H1','H4','D1'].includes(q.target)||!Number.isSafeInteger(q.before)||q.before<=1546300800000||q.before>Date.now()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000)return;
+  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||q.symbol!=='XAUUSD'||!['H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'].includes(q.target)||!Number.isSafeInteger(q.before)||q.before<=1546300800000||q.before>Date.now()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000)return;
   cancelUnified(pane);const controller=new AbortController(),job={controller,requestId:m.requestId};unifiedRequests.set(pane,job);
   const alive=()=>active(n,id)&&pane.isConnected&&(pane===frame?frameNonce===nonce:paneNonces.get(pane)===nonce)&&unifiedRequests.get(pane)===job&&!controller.signal.aborted;
   try{
@@ -55,7 +55,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    if(pane&&nonce&&event.data.nonce===nonce)void unifiedHistory(event,pane,nonce);return;
   }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
-  if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
+  if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
