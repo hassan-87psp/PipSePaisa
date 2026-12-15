@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
 import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=23-gold-sources';
+import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -40,7 +40,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
   if(event.data.type==='psp-biquote-archive-request'){void olderArchive(event);return;}
-  if(event.data.type==='psp-archive-view-open'){const q=event.data.query;if(q&&typeof q.symbol==='string'&&/^[A-Z0-9._-]{1,32}$/.test(q.symbol)&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(q.resolution))openHistory({symbol:q.symbol,resolution:q.resolution});return;}
+  if(event.data.type==='psp-archive-view-open'){const q=event.data.query;if(q&&typeof q.symbol==='string'&&/^[A-Z0-9._-]{1,32}$/.test(q.symbol)&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(q.resolution))openHistory({symbol:q.symbol,resolution:q.resolution,...(q.symbol==='XAUUSD'&&Number.isSafeInteger(q.before)&&q.before>=946684800&&q.before<=Math.floor(Date.now()/1000)?{before:q.before}:{})});return;}
   if(!historyDispose&&event.data.type==='psp-chart-recording'&&typeof event.data.enabled==='boolean'){doc.body.classList.toggle('recording',event.data.enabled);if(event.data.enabled)collapseEditor();}
   if(event.data.type==='psp-chart-theme'&&['light','dark'].includes(event.data.theme))doc.body.dataset.theme=event.data.theme;
   if(['psp-preferences-load','psp-preferences-save'].includes(event.data.type)){const n=epoch,id=owner;let result;try{const prefs=createOwnerPreferences({storage:win.localStorage,owner:id,isCurrent:()=>active(n,id)});result={ok:true,value:event.data.type==='psp-preferences-load'?prefs.load():prefs.save(event.data.value)};}catch{result={ok:false};}if(active(n,id))frame.contentWindow.postMessage({type:'psp-preferences-result',nonce:frameNonce,requestId:event.data.requestId,...result},'*');}
@@ -69,7 +69,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  }
  async function call(mode,nonce,signal){
   const {data,error}=await readSession(signal);const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
-  const r=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode,...(nonce?{nonce}:{})}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+  let r;for(let attempt=0;attempt<2;attempt++){try{r=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode,...(nonce?{nonce}:{})}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(attempt?20000:15000)])});if(attempt===0&&[502,503,504].includes(r.status)&&!signal.aborted)continue;break;}catch(e){if(signal.aborted)throw e;if(attempt===1||!['TimeoutError','AbortError','TypeError'].includes(e?.name))throw Object.assign(Error('Secure chart connection unavailable. Retry or sign in.'),{sessionTimeout:true});}}
   if(!r.ok)throw Object.assign(Error(r.status===401||r.status===403?'Access denied. This workspace is private.':'Secure workspace temporarily unavailable.'),{signIn:r.status===401});
   const payload=await r.json();return {id:session.user.id,payload};
  }
