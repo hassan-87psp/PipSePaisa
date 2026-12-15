@@ -44,8 +44,18 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
   ++epoch;granted=false;centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
+ async function readSession(signal){
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
+  let cancel;
+  try{
+   return await Promise.race([Promise.resolve().then(()=>client.auth.getSession()),new Promise((_,reject)=>{
+    cancel=()=>reject(Object.assign(Error('Secure session check timed out. Retry or sign in.'),{sessionTimeout:true}));
+    if(deadline.aborted)cancel();else deadline.addEventListener('abort',cancel,{once:true});
+   })]);
+  }finally{if(cancel)deadline.removeEventListener('abort',cancel);}
+ }
  async function call(mode,nonce,signal){
-  const {data,error}=await client.auth.getSession();const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
+  const {data,error}=await readSession(signal);const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
   const r=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode,...(nonce?{nonce}:{})}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
   if(!r.ok)throw Object.assign(Error(r.status===401||r.status===403?'Access denied. This workspace is private.':'Secure workspace temporarily unavailable.'),{signIn:r.status===401});
   const payload=await r.json();return {id:session.user.id,payload};
@@ -71,7 +81,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    bridge=prepare({frame,client,owner:id,isCurrent:()=>active(n,id),nonce,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win});
    frame.srcdoc=payload.html;panel.hidden=true;workspace.hidden=false;toggle.disabled=fullscreen.disabled=false;if(historyToggle)historyToggle.disabled=false;if(layout)layout.disabled=false;
    timer=setTimeout(heartbeat,15000);
-  }catch(e){if(n===epoch&&!closed)destroy(e.message||'Secure workspace unavailable.',!!e.signIn);}
+  }catch(e){if(n===epoch&&!closed){destroy(e.message||'Secure workspace unavailable.',!!e.signIn);if(e.sessionTimeout){login.hidden=false;retry.hidden=false;}}}
  }
  async function changeGrid(){
   if(!granted||closed||historyDispose||!layout||!gridStatus)return;
