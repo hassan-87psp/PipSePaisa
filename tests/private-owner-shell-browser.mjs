@@ -76,5 +76,33 @@ try{
   }
   assert.deepEqual(errors,[]);await page.close();
  }
+
+ // Exercise the real dashboard workspace helpers and production CSS in a browser.
+ {
+  const core=await readFile(root+'/user-app-core-v29.js','utf8'),dashboard=await readFile(root+'/dashboard/index.html','utf8');
+  const start=core.indexOf('  let pspOwnerNavEpoch='),end=core.indexOf('  async function pspInstallAdvancedChartsPreview()',start);
+  assert.ok(start>=0&&end>start);
+  const css=dashboard.match(/<style id="pspEmbeddedChartWorkspace">([\s\S]*?)<\/style>/)[1];
+  const page=await browser.newPage({viewport:{width:1440,height:900}});let loads=0;
+  await page.route(origin+'/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/advancedcharts/'){loads++;return route.fulfill({contentType:'text/html',body:'<!doctype html><p id="fixture">Protected chart fixture</p>'});}
+   return route.fulfill({contentType:'text/html',body:'<!doctype html><style>body{margin:0;--bg-main:white;--bg-sidebar:white;--text-primary:black;--border:#ddd}#mainApp{display:flex}#sidebar{width:260px;position:fixed;inset:0 auto 0 0}.main{flex:1;margin-left:260px}.topbar{height:64px}.page{display:none}@media(max-width:768px){.main{margin-left:0}#sidebar{display:none}}</style><style>'+css+'</style><div id="mainApp"><aside id="sidebar">Navigation</aside><main class="main"><div class="topbar">Header</div><div id="content"></div></main></div><script>let currentUser={id:"fixture"};function showPage(){};'+core.slice(start,end)+';window.openFixture=()=>{pspChartOwner="fixture";const p=pspEnsureEmbeddedChart();p.classList.add("active");document.body.classList.add("psp-chart-active");};</script>'});
+  });
+  await page.goto(origin+'/fixture-embedded-workspace/');
+  assert.equal(await page.locator('iframe').count(),0);
+  await page.evaluate(()=>window.openFixture());await page.frameLocator('iframe').locator('#fixture').waitFor();
+  const iframe=page.locator('iframe');const first=await iframe.boundingBox();assert.ok(first.width>1100&&first.height>780);assert.equal(await page.locator('#sidebar').isVisible(),true);
+  await iframe.evaluate(e=>e.dataset.identity='same-frame');
+  await page.getByRole('button',{name:'Expand chart'}).click();const expanded=await iframe.boundingBox();assert.ok(expanded.width>first.width+200);assert.equal(await page.locator('#sidebar').isVisible(),false);
+  await page.getByRole('button',{name:'Restore sidebar'}).click();assert.equal(await page.locator('#sidebar').isVisible(),true);
+  await page.evaluate(()=>{document.getElementById('page-advancedcharts').requestFullscreen=undefined});
+  await page.getByRole('button',{name:'Fullscreen',exact:true}).click();const full=await iframe.boundingBox();assert.ok(full.width>=1430&&full.height>=850);
+  await page.getByRole('button',{name:'Exit fullscreen'}).click();assert.equal(await iframe.getAttribute('data-identity'),'same-frame');assert.equal(loads,1);
+  await page.setViewportSize({width:390,height:844});const mobile=await iframe.boundingBox();assert.ok(mobile.width<=390&&mobile.height>700);
+  await page.evaluate(()=>pspChartDispose());assert.equal(await iframe.count(),0);
+  await page.close();
+  console.log('PASS embedded dashboard browser geometry, single iframe, normal/expanded/fullscreen fallback, mobile and disposal');
+ }
  console.log('PASS actual owner shell browser: guest/other denied, authorized iframe opaque, logout immediately destroys workspace; credentials not passed to iframe. Controlled auth fixture only.');
 }finally{await browser.close();}
