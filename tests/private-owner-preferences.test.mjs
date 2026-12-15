@@ -100,3 +100,5 @@ test('private local EV Gold history validates 100k cap and rejects conflicting d
  assert.throws(()=>parseEVGoldFiles([JSON.stringify([{...rows[0],h:1999}])],'5'),/Invalid UTC/);
  assert.throws(()=>parseEVGoldFiles([JSON.stringify([{...rows[0],o:'2000'}])],'5'),/Invalid UTC/);
 });
+
+test('all fourteen live-supported timeframe favorites round trip without enabling historical-only intervals',()=>{const resolutions=['1','5','15','30','60','120','180','240','360','480','720','D','W','M'];const map=new Map(),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};const prefs=createOwnerPreferences({storage,owner:'owner-a',isCurrent:()=>true});assert.deepEqual(prefs.save({favoriteIntervals:[...resolutions,'2','3','10','20','45','invalid','60']}).favoriteIntervals,resolutions);assert.deepEqual(prefs.load().favoriteIntervals,resolutions);});
