@@ -1,7 +1,7 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=14-drawing-style';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=36-studies';
-import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed} from './gold-history-bridge.mjs?v=24-auto-gold';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=15-unified';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=37-unified';
+import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
@@ -12,9 +12,9 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function syncPane(pane){const nonce=paneNonces.get(pane);if(granted&&!historyDispose&&syncTimeframe?.checked&&nonce&&primaryResolution&&pane.isConnected)pane.contentWindow.postMessage({type:'psp-chart-sync-timeframe',nonce,resolution:primaryResolution},'*');}
  if(syncTimeframe)syncTimeframe.onchange=()=>{for(const pane of extraFrames)syncPane(pane);};
  const historyHost=doc.getElementById('gold-history-host'),historyToggle=doc.getElementById('gold-history-toggle');let historyDispose=null,centralEnabled=false;
- function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle){historyToggle.setAttribute('aria-pressed','false');historyToggle.textContent='Gold History';historyToggle.title='Switch to separate private Gold historical sources';}toggle.disabled=!granted;if(layout)layout.disabled=!granted;}
- function openHistory(initialArchive=null){if(!granted||!historyHost||!historyToggle)return;if(historyDispose){if(!initialArchive){closeHistory();return;}closeHistory();}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc,initialArchive,centralEnabled});}
- if(historyToggle&&historyHost)historyToggle.onclick=()=>openHistory();
+ function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle){historyToggle.hidden=true;historyToggle.setAttribute('aria-pressed','false');historyToggle.textContent='Gold History';historyToggle.title='Switch to separate private Gold historical sources';}toggle.disabled=!granted;if(layout)layout.disabled=!granted;}
+ function openHistory(initialArchive=null){if(!granted||!historyHost||!historyToggle)return;if(historyDispose){if(!initialArchive){closeHistory();return;}closeHistory();}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc,initialArchive,centralEnabled});}
+ if(historyToggle&&historyHost){historyToggle.hidden=true;historyToggle.onclick=()=>openHistory();}
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
@@ -34,8 +34,28 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   const n=epoch,id=owner,target=frame,nonce=frameNonce,m=event.data;
   return archiveBridge.load({owner:id,requestId:m.requestId,query:m.query,isCurrent:()=>active(n,id)&&target===frame&&nonce===frameNonce,reply:result=>target.contentWindow.postMessage({type:'psp-biquote-archive-result',nonce,requestId:m.requestId,...result},'*')});
  }
- function chartMessage(event){if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
-  if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','240','D'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
+ const unifiedRequests=new Map();
+ function cancelUnified(pane){const job=unifiedRequests.get(pane);if(job){job.controller.abort();unifiedRequests.delete(pane);}}
+ async function unifiedHistory(event,pane,nonce){
+  const m=event.data,n=epoch,id=owner,q=m.query;
+  if(m.type==='psp-unified-gold-cancel'){if(unifiedRequests.get(pane)?.requestId===m.requestId)cancelUnified(pane);return;}
+  if(!Number.isSafeInteger(m.requestId)||m.requestId<1||!q||q.symbol!=='XAUUSD'||!['H1','H2','H3','H4','H6','H8','H12','D1','W1','MN1'].includes(q.target)||!Number.isSafeInteger(q.before)||q.before<=1546300800000||q.before>Date.now()||!Number.isInteger(q.limit)||q.limit<1||q.limit>1000)return;
+  cancelUnified(pane);const controller=new AbortController(),job={controller,requestId:m.requestId};unifiedRequests.set(pane,job);
+  const alive=()=>active(n,id)&&pane.isConnected&&(pane===frame?frameNonce===nonce:paneNonces.get(pane)===nonce)&&unifiedRequests.get(pane)===job&&!controller.signal.aborted;
+  try{
+   if(!centralEnabled)throw Error('Central history unavailable');
+   const p=await requestAutomaticGoldHistory({client,request,owner:id,isCurrent:alive,signal:controller.signal,query:{symbol:'XAUUSD',target:q.target,start:1546300800000,end:q.before,limit:q.limit,direction:'backward'}});
+   if(alive())pane.contentWindow.postMessage({type:'psp-unified-gold-result',nonce,requestId:m.requestId,ok:true,bars:p.bars,before:p.previousCursor?.time??null},'*');
+  }catch(e){if(alive())pane.contentWindow.postMessage({type:'psp-unified-gold-result',nonce,requestId:m.requestId,ok:false},'*');}
+  finally{if(unifiedRequests.get(pane)===job)unifiedRequests.delete(pane);}
+ }
+ function chartMessage(event){
+  if(granted&&event.origin==='null'&&['psp-unified-gold-request','psp-unified-gold-cancel'].includes(event.data?.type)){
+   const pane=[frame,...extraFrames].find(p=>p&&p.contentWindow===event.source),nonce=pane===frame?frameNonce:paneNonces.get(pane);
+   if(pane&&nonce&&event.data.nonce===nonce)void unifiedHistory(event,pane,nonce);return;
+  }
+  if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
+  if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}
@@ -52,10 +72,10 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  resize.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();sizeEditor(editor.getBoundingClientRect().height+(e.key==='ArrowUp'?30:-30));}});
  expand.onclick=()=>sizeEditor(editor.getBoundingClientRect().height>win.innerHeight*.65?win.innerHeight*.35:win.innerHeight-110);
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
- function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames)pane.remove();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
+ function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames){cancelUnified(pane);pane.remove();}extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
   cancelSeed();lastSeedId=0;archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
-  ++epoch;granted=false;centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
+  ++epoch;granted=false;for(const pane of unifiedRequests.keys())cancelUnified(pane);centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
  async function readSession(signal){
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
