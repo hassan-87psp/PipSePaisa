@@ -63,7 +63,7 @@ export async function requestArchiveView({client,request=fetch,owner,authorize,i
 }
 export function mountGoldHistory({client,request,owner,isCurrent,host,win,doc,initialArchive=null,centralEnabled=false}){
  const nonce=win.crypto.randomUUID(),frame=doc.createElement('iframe'),controller=new AbortController();let closed=false,busy=false,archiveRequest=null,lastArchiveId=0,centralRequest=null,lastCentralId=0;
- frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=18-central-routing&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
+ frame.title='Private Gold historical chart';frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src='./gold-history.html?v=19-fast-selection&theme='+(doc.body.dataset.theme==='dark'?'dark':'light')+'#'+nonce;
  const current=()=>!closed&&isCurrent()&&frame.isConnected;
  const receive=async event=>{
   if(current()&&event.source===frame.contentWindow&&event.origin==='null'&&event.data?.nonce===nonce&&event.data.type==='psp-central-history-request'){
@@ -135,4 +135,13 @@ export async function requestCentralNativeOlder({client,request,owner,isCurrent,
  // exact-anchor legacy reader to check its independently protected archive.
  if(!bars.length)return null;
  return {compatible:true,bars,provider:'biquote',symbol:q.symbol,interval:q.interval,continuityGuaranteed:false};
+}
+
+/** A small, historical-only first paint for the native chart. Never invent a live bar. */
+export async function requestCentralNativeSeed({client,request,owner,isCurrent,query,signal,clock=Date.now}){
+ if(!query||typeof query!=='object'||Object.keys(query).length!==2||!archiveSymbols.has(query.symbol)||!['1','5','15','30','60','240','D'].includes(query.resolution))return null;
+ const target=centralTargetForResolution[query.resolution],end=Math.floor(clock()/1000)*1000;
+ const p=await requestCentralHistory({client,request,owner,isCurrent,signal,clock,query:{symbol:query.symbol,target,start:946684800000,end,limit:200,direction:'backward'}});
+ if(p.provider!=='biquote'||p.rightsState!=='direct-product'||p.priceBasis!=='provider-ohlc'||p.origin!=='native'||p.sourceResolution!==target||!p.bars.length)return null;
+ return p.bars.map(b=>({symbol:query.symbol,resolution:query.resolution,provider:'biquote',instrument:'BIQUOTE:'+query.symbol,providerSymbol:query.symbol,openTime:b.openTime,closeTime:b.endTime-1,open:b.open,high:b.high,low:b.low,close:b.close,volume:b.volume,tickVolume:b.volume,actualVolume:null,volumeType:b.volumeType,priceBasis:b.priceBasis,source:b.upstreamSource,sourceProvenance:'private-biquote-archive',isOpen:false,completion:'closed',partial:false,providerClosed:true,qualityFlags:[]}));
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requestCentralHistory,centralTargets,centralTargetForResolution,requestCentralNativeOlder} from '../advancedcharts/gold-history-bridge.mjs';
+import {requestCentralHistory,centralTargets,centralTargetForResolution,requestCentralNativeOlder,requestCentralNativeSeed} from '../advancedcharts/gold-history-bridge.mjs';
 const base=Date.UTC(2024,0,1),q={symbol:'XAUUSD',target:'M1',start:base,end:base+120000,limit:10,direction:'backward'};
 const bar={instrument:'XAUUSD',resolution:'M1',provider:'fixture',upstreamSource:'fixture-upstream',sourceSymbol:'GOLD',priceBasis:'bid',calendarId:'fixture-calendar',sourceTimezone:'UTC',closed:true,completion:'closed',openTime:base,endTime:base+60000,open:100,high:102,low:99,close:101,volume:null};
 const page={symbol:q.symbol,target:q.target,seriesId:1,provider:bar.provider,upstreamSource:bar.upstreamSource,priceBasis:bar.priceBasis,calendarId:bar.calendarId,sourceResolution:'M1',origin:'native',continuityGuaranteed:false,bars:[bar],previousCursor:null,nextCursor:null};
@@ -38,4 +38,13 @@ test('native history uses the central endpoint and preserves exact archived over
  const result=await requestCentralNativeOlder(args);assert.equal(queried.mode,'central-history');assert.equal(queried.query.target,'M1');assert.equal(result.bars.length,1);assert.equal(result.bars[0].openTime,new Date(base).toISOString());assert.equal(result.bars[0].tickVolume,5);
  assert.equal(await requestCentralNativeOlder({...args,query:{...query,close:100}}),null);
  assert.equal(await requestCentralNativeOlder({...args,request:async()=>({ok:true,json:async()=>({...p,provider:'other',bars:p.bars.map(r=>({...r,provider:'other'}))})})}),null);
+});
+
+test('native starter is bounded, authenticated and accepts only native direct-product Biquote closed candles',async()=>{
+ const b={...bar,provider:'biquote',upstreamSource:'not-reported',priceBasis:'provider-ohlc',sourceSymbol:'XAUUSD',volumeType:'tick',volume:5};
+ const p={...page,provider:'biquote',upstreamSource:'not-reported',priceBasis:'provider-ohlc',rightsState:'direct-product',bars:[b]};
+ const args={...options,query:{symbol:'XAUUSD',resolution:'1'},clock:()=>base+86400000,request:async(url,init)=>{const q=JSON.parse(init.body).query;assert.equal(q.limit,200);assert.equal(q.target,'M1');assert.equal(init.headers.Authorization,'Bearer fixture.token');return {ok:true,json:async()=>p};}};
+ const result=await requestCentralNativeSeed(args);assert.equal(result.length,1);assert.equal(result[0].providerClosed,true);assert.equal(result[0].isOpen,false);assert.equal(result[0].open,b.open);
+ for(const wrong of [{...p,rightsState:'approved'},{...p,provider:'other',bars:[{...b,provider:'other'}]}])assert.equal(await requestCentralNativeSeed({...args,request:async()=>({ok:true,json:async()=>wrong})}),null);
+ assert.equal(await requestCentralNativeSeed({...args,query:{symbol:'XAUUSD',resolution:'20'}}),null);
 });
