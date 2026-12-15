@@ -351,27 +351,98 @@
   // Independent public UI preview only; no data feed, script collection or runtime is activated.
   // Only the server-authorized, session-bound owner gets a navigation entry.
   let pspOwnerNavEpoch=0,pspOwnerNavTimer=null;
-  function pspRemoveAdvancedChartsNav(){document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')?.remove();}
+  let pspChartMode='normal',pspChartOwner=null;
+  function pspChartSetMode(mode){
+    const page=document.getElementById('page-advancedcharts');
+    if(!page)return;
+    pspChartMode=mode;
+    document.body.classList.toggle('psp-chart-expanded',mode==='expanded');
+    document.body.classList.toggle('psp-chart-fullscreen-fallback',mode==='fullscreen');
+    page.querySelector('[data-chart-expand]')?.setAttribute('aria-pressed',String(mode==='expanded'));
+    const expand=page.querySelector('[data-chart-expand]');
+    if(expand)expand.textContent=mode==='expanded'?'Restore sidebar':'Expand chart';
+    pspChartSyncFullscreen();
+  }
+  function pspChartSyncFullscreen(){
+    const page=document.getElementById('page-advancedcharts');
+    if(!page)return;
+    const full=pspChartMode==='fullscreen'||!!(document.fullscreenElement&&page.contains(document.fullscreenElement));
+    const button=page.querySelector('[data-chart-fullscreen]');
+    if(button){button.textContent=full?'Exit fullscreen':'Fullscreen';button.setAttribute('aria-pressed',String(full));}
+  }
+  async function pspChartToggleFullscreen(){
+    const page=document.getElementById('page-advancedcharts');
+    if(!page?.classList.contains('active'))return;
+    if(document.fullscreenElement){try{await document.exitFullscreen();}catch{}return;}
+    if(pspChartMode==='fullscreen'){pspChartSetMode('normal');return;}
+    try{if(!page.requestFullscreen)throw Error('Fullscreen unavailable');await page.requestFullscreen();}
+    catch{pspChartSetMode('fullscreen');}
+  }
+  function pspChartDeactivate(){
+    const page=document.getElementById('page-advancedcharts');
+    if(document.fullscreenElement&&page?.contains(document.fullscreenElement))document.exitFullscreen().catch(()=>{});
+    pspChartSetMode('normal');
+    document.body.classList.remove('psp-chart-active','psp-chart-expanded','psp-chart-fullscreen-fallback');
+  }
+  function pspChartDispose(){
+    pspChartDeactivate();
+    document.getElementById('page-advancedcharts')?.remove();
+    pspChartOwner=null;
+  }
+  function pspRemoveAdvancedChartsNav(){
+    document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')?.remove();
+    const active=document.getElementById('page-advancedcharts')?.classList.contains('active');
+    pspChartDispose();
+    if(active)showPage('dashboard',document.querySelector('#sidebar .menu-item[data-page="dashboard"]'));
+  }
+  function pspEnsureEmbeddedChart(){
+    if(!currentUser?.id||currentUser.is_anonymous||pspChartOwner!==currentUser.id)return null;
+    let page=document.getElementById('page-advancedcharts');
+    if(page)return page;
+    const content=document.getElementById('content');if(!content)return null;
+    page=document.createElement('section');page.className='page';page.id='page-advancedcharts';page.setAttribute('aria-label','Advanced Charts workspace');
+    const controls=document.createElement('div');controls.className='psp-chart-view-controls';
+    const make=(label,attr,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.setAttribute(attr,'');b.setAttribute('aria-pressed','false');b.onclick=handler;controls.append(b);return b;};
+    make('Expand chart','data-chart-expand',()=>pspChartSetMode(pspChartMode==='expanded'?'normal':'expanded'));
+    make('Fullscreen','data-chart-fullscreen',()=>void pspChartToggleFullscreen());
+    const frame=document.createElement('iframe');frame.title='PipSePaisa Advanced Charts';frame.src='/advancedcharts/?embedded=1';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
+    page.append(controls,frame);content.append(page);
+    return page;
+  }
+  document.addEventListener('fullscreenchange',pspChartSyncFullscreen);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&pspChartMode==='fullscreen')pspChartSetMode('normal');});
+  window.addEventListener('message',e=>{
+    const page=document.getElementById('page-advancedcharts'),frame=page?.querySelector('iframe');
+    if(e.origin!==location.origin||!frame||e.source!==frame.contentWindow)return;
+    if(e.data?.type==='psp-embedded-chart-dashboard')showPage('dashboard',document.querySelector('#sidebar .menu-item[data-page="dashboard"]'));
+    if(e.data?.type==='psp-embedded-chart-escape'&&pspChartMode==='fullscreen')pspChartSetMode('normal');
+  });
   async function pspInstallAdvancedChartsPreview(){
     const epoch=++pspOwnerNavEpoch,owner=currentUser?.id;
-    pspRemoveAdvancedChartsNav();clearTimeout(pspOwnerNavTimer);
-    if(!owner||currentUser.is_anonymous||!sb)return;
+    clearTimeout(pspOwnerNavTimer);
+    if(!owner||currentUser.is_anonymous||!sb){pspRemoveAdvancedChartsNav();return;}
+    if(pspChartOwner&&pspChartOwner!==owner)pspRemoveAdvancedChartsNav();
     try{
       const {data,error}=await sb.rpc('psp_private_chart_access_v1');
-      if(epoch!==pspOwnerNavEpoch||currentUser?.id!==owner||error||data!==true)return;
+      if(epoch!==pspOwnerNavEpoch||currentUser?.id!==owner)return;
+      if(error||data!==true){pspRemoveAdvancedChartsNav();return;}
+      pspChartOwner=owner;
+      if(document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')){pspOwnerNavTimer=setTimeout(()=>void pspInstallAdvancedChartsPreview(),30000);return;}
       const oldNav=document.querySelector('#sidebar .menu-item[data-page="charts"]');if(!oldNav)return;
       const nav=document.createElement('div');nav.className='menu-item';nav.dataset.page='advancedcharts';nav.style.order='7';nav.tabIndex=0;nav.setAttribute('role','link');
       const icon=document.createElement('span');icon.className='menu-icon';icon.textContent='📈';
       const label=document.createElement('span');label.textContent='Advanced Charts';nav.append(icon,label);
-      nav.onclick=()=>location.assign('/advancedcharts/');nav.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
+      nav.onclick=()=>showPage('advancedcharts',nav);nav.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav.click();}};
       oldNav.insertAdjacentElement('afterend',nav);
       pspOwnerNavTimer=setTimeout(()=>void pspInstallAdvancedChartsPreview(),30000);
-    }catch{pspRemoveAdvancedChartsNav();}
+    }catch{if(epoch===pspOwnerNavEpoch)pspRemoveAdvancedChartsNav();}
   }
 
   function showPage(page, el) {
-    if(page==='advancedcharts'){location.assign('/advancedcharts/');return;}
+    if(page==='advancedcharts'&&!pspEnsureEmbeddedChart())return;
     if(_disabledTabs[page] && !PSP_ALWAYS_VISIBLE_TABS[page] && page!=='dashboard'){ page='dashboard'; el=document.querySelector('.menu-item[data-page="dashboard"]'); }
+    if(page!=='advancedcharts')pspChartDeactivate();
+    document.body.classList.toggle('psp-chart-active',page==='advancedcharts');
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
@@ -6230,8 +6301,7 @@
   // ============ INIT ============
   // ============ LANDING PAGE LOGIC ============
   function showLandingPage() {
-    document.querySelector('#sidebar .menu-item[data-page="advancedcharts"]')?.remove();
-    document.getElementById('page-advancedcharts')?.remove();
+    ++pspOwnerNavEpoch;clearTimeout(pspOwnerNavTimer);pspRemoveAdvancedChartsNav();
     const landing = document.getElementById('landingPage');
     const app = document.getElementById('mainApp');
     if (landing) landing.style.display = 'block';
