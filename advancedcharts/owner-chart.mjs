@@ -1,6 +1,6 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=15-unified';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=38-live-favorites';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=16-derived-visibility';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=39-chart-view';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
