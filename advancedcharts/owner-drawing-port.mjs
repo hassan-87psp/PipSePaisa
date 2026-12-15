@@ -8,8 +8,8 @@ function key(m){
 }
 export async function bindDrawingPort({port,store,owner,isCurrent=()=>true}){
  if(!owner||await store.identity()!==owner||!isCurrent())throw Error('Account changed');
- let closed=false,pending=0,lastId=0,queue=Promise.resolve();
- function close(){if(closed)return;closed=true;port.onmessage=null;port.close();}
+ let closed=false,pending=0,lastId=0,queue=Promise.resolve(),unsubscribe=null;
+ function close(){if(closed)return;closed=true;unsubscribe?.();port.onmessage=null;port.close();}
  async function guard(){if(closed||!isCurrent()||await store.identity()!==owner||closed||!isCurrent())throw Error('Account changed');}
  function send(data){if(!closed&&isCurrent())port.postMessage(data);}
  port.onmessage=({data:m})=>{
@@ -27,6 +27,7 @@ export async function bindDrawingPort({port,store,owner,isCurrent=()=>true}){
    }else{throw Error('Invalid operation');}
   }).catch(()=>{send({id:m.id,ok:false,error:'Drawing request failed'});}).finally(()=>pending--);
  };
+ unsubscribe=store.subscribe?.((symbol,resolution)=>send({type:'drawing-changed',symbol,resolution}));
  port.start?.();
  return {flush:()=>queue,close};
 }
@@ -52,4 +53,30 @@ export function createDrawingPortClient(port,{timeoutMs=15000}={}){
  }
  function close(){if(closed)return;closed=true;port.onmessage=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('Drawing connection closed'));}pending.clear();port.close();}
  return {load:(s,r)=>call('load',s,r),save:(s,r,rows)=>call('save',s,r,rows),close};
+}
+
+/* One authenticated parent serializes durable writes across its panes.
+ * Stale whole-book writes are rejected, never silently overwrite another pane. */
+export function createDrawingCoordinator({store,owner,isCurrent}){
+ const books=new Map(),listeners=new Set();let queue=Promise.resolve(),closed=false;
+ const guard=async()=>{if(closed||!isCurrent()||await store.identity()!==owner||closed||!isCurrent())throw Error('Account changed');};
+ function run(fn){const job=queue.then(async()=>{await guard();return fn();});queue=job.catch(()=>{});return job;}
+ function connect(){
+  const versions=new Map();let listener=null,disposed=false;
+  return {identity:()=>store.identity(),load:(symbol,resolution)=>run(async()=>{
+   if(disposed)throw Error('Pane closed');const k=JSON.stringify([symbol,resolution]);
+   const rows=validateDrawings(await store.load(symbol,resolution));await guard();
+   const old=books.get(k),revision=old&&JSON.stringify(old.rows)===JSON.stringify(rows)?old.revision:(old?.revision??0)+1;
+   books.set(k,{rows,revision});versions.set(k,revision);return rows;
+  }),save:(symbol,resolution,rows,expectedOwner)=>run(async()=>{
+   if(disposed||expectedOwner!==owner)throw Error('Account changed');const k=JSON.stringify([symbol,resolution]),old=books.get(k);
+   if(!old||versions.get(k)!==old.revision)throw Error('Drawing changed in another pane');
+   const latest=validateDrawings(await store.load(symbol,resolution));await guard();
+   if(JSON.stringify(latest)!==JSON.stringify(old.rows)){books.set(k,{rows:latest,revision:old.revision+1});for(const l of listeners)l(symbol,resolution);throw Error('Drawing changed outside pane');}
+   const safe=validateDrawings(rows);await store.save(symbol,resolution,safe,owner);await guard();
+   const revision=old.revision+1;books.set(k,{rows:safe,revision});versions.set(k,revision);
+   for(const l of listeners)if(l!==listener)l(symbol,resolution);
+  }),subscribe(fn){listener=fn;listeners.add(fn);return ()=>{disposed=true;listeners.delete(fn);};}};
+ }
+ return {connect,close(){closed=true;listeners.clear();books.clear();}};
 }

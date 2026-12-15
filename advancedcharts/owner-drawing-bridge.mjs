@@ -1,9 +1,9 @@
 // Parent of the isolated chart iframe. No credential or account ID crosses the port.
-import {bindDrawingPort,createDrawingPortClient} from './owner-drawing-port.mjs';
+import {bindDrawingPort,createDrawingPortClient} from './owner-drawing-port.mjs?v=2-shared-pane';
 import {createDrawingStore} from './owner-drawing-store.mjs?v=16-drawing-groups';
-export function prepareDrawingFrame({frame,client,owner,isCurrent,windowObject=window,nonce=crypto.randomUUID(),sourceUrl=frame?.src}){
+export function prepareDrawingFrame({frame,client,owner,isCurrent,windowObject=window,nonce=crypto.randomUUID(),sourceUrl=frame?.src,coordinator=null}){
  if(!frame||!owner||typeof isCurrent!=='function')throw Error('Invalid drawing frame');
- const store=createDrawingStore(client);
+ const store=coordinator?coordinator.connect():createDrawingStore(client);
  let disposed=false,binding=null,channel=null,attached=false;
  const current=()=>!disposed&&isCurrent()&&frame.isConnected;
  const url=new URL(sourceUrl,windowObject.location.href);

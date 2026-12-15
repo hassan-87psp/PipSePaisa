@@ -6,6 +6,7 @@ on:
       - 'advanced-chart-preview/**'
       - 'user-app-core-v29.js'
       - 'tests/private-owner-shell-browser.mjs'
+      - 'tests/private-integrated-pane-browser.mjs'
       - 'tests/advanced-charts-preview.test.cjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
   workflow_dispatch:
@@ -14,7 +15,7 @@ permissions:
 jobs:
   owner-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,6 +28,14 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tests/private-owner-shell-browser.mjs
       - run: node tests/private-editor-gated-action.mjs
+      - name: Checkout exact backend acceptance candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hassan-87psp/pipsepaisa-api
+          ref: 20540222090a19270ffafe7c7b83522e02d8fe0f
+          path: backend-candidate
+          persist-credentials: false
+      - run: node tests/private-integrated-pane-browser.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: premium-editor-evidence
