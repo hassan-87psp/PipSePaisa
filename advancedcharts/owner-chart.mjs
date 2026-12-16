@@ -79,6 +79,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){if(event.data.resolution!==primaryResolution)syncPane(pane);return;}
   }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
+  if(pineEnabled&&event.data.type==='psp-pine-legend-action'&&typeof event.data.id==='string'&&['settings','more','remove'].includes(event.data.action)){const detail={id:event.data.id,action:event.data.action},n=epoch,id=owner;void (async()=>{if(editor.hidden)toggle.click();await mountEditor();for(let i=0;i<40&&editorLoading;i++)await new Promise(r=>setTimeout(r,50));if(active(n,id)&&editorDispose)editor.dispatchEvent(new CustomEvent('psp-pine-legend-action',{detail}));})();return;}
   if(pineEnabled&&event.data.type==='psp-pine-ready'){pineReady=true;void mountEditor();return;}
   if(pineEnabled&&event.data.type==='psp-pine-runtime-error'&&typeof event.data.error==='string'){editor.dispatchEvent(new CustomEvent('psp-pine-runtime-error',{detail:event.data.error.slice(0,240)}));return;}
   if(pineEnabled&&event.data.type==='psp-pine-alert'&&event.data.alert&&typeof event.data.alert==='object'){editor.dispatchEvent(new CustomEvent('psp-pine-alert',{detail:event.data.alert}));return;}
@@ -179,7 +180,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   editor.hidden=false;resize.hidden=expand.hidden=false;toggle.setAttribute('aria-expanded','true');doc.getElementById('editor-chevron').textContent='⌄';
   await mountEditor();
  };
- async function mountEditor(){if(!granted||editorLoading||editorDispose||pineEnabled&&!pineReady)return;const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';try{const mod=pineEnabled?await import('/development/pine-workspace/runtime-workspace.mjs?v=6-compact'):await loadEditor();if(!active(n,id))return;editor.replaceChildren();const args={client,owner:id,isCurrent:()=>active(n,id),requestPine:pineRequest};const dispose=pineEnabled?await mod.mountPrivatePineRuntime(editor,args):await mod.mountPrivateScriptStorage(editor,args);if(!active(n,id)){dispose();return;}editorDispose=dispose;}catch{if(active(n,id))editor.textContent='Private editor unavailable. Reopen to retry.';}finally{if(n===epoch)editorLoading=false;}}
+ async function mountEditor(){if(!granted||editorLoading||editorDispose||pineEnabled&&!pineReady)return;const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';try{const mod=pineEnabled?await import('/development/pine-workspace/runtime-workspace.mjs?v=7-legend'):await loadEditor();if(!active(n,id))return;editor.replaceChildren();const args={client,owner:id,isCurrent:()=>active(n,id),requestPine:pineRequest};const dispose=pineEnabled?await mod.mountPrivatePineRuntime(editor,args):await mod.mountPrivateScriptStorage(editor,args);if(!active(n,id)){dispose();return;}editorDispose=dispose;}catch{if(active(n,id))editor.textContent='Private editor unavailable. Reopen to retry.';}finally{if(n===epoch)editorLoading=false;}}
 
  fullscreen.onclick=async()=>{if(!granted)return;try{if(doc.fullscreenElement)await doc.exitFullscreen();else await workspace.requestFullscreen();}catch{}};
  retry.onclick=()=>void start();
