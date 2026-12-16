@@ -24,6 +24,8 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  function closeHistory(){historyDispose?.();historyDispose=null;if(historyHost)historyHost.hidden=true;host.hidden=false;if(historyToggle){historyToggle.hidden=true;historyToggle.setAttribute('aria-pressed','false');historyToggle.textContent='Gold History';historyToggle.title='Switch to separate private Gold historical sources';}toggle.disabled=!granted;if(layout)layout.disabled=!granted;}
  function openHistory(initialArchive=null){if(!granted||!historyHost||!historyToggle)return;if(historyDispose){if(!initialArchive){closeHistory();return;}closeHistory();}const n=epoch,id=owner;collapseEditor();clearExtra();if(layout)layout.disabled=true;toggle.disabled=true;host.hidden=true;historyHost.hidden=false;historyToggle.hidden=false;historyToggle.setAttribute('aria-pressed','true');historyToggle.textContent='Native chart';historyToggle.title='Return to native Biquote chart';historyDispose=mountGoldHistory({client,request,owner:id,isCurrent:()=>active(n,id),host:historyHost,win,doc,initialArchive,centralEnabled});}
  if(historyToggle&&historyHost){historyToggle.hidden=true;historyToggle.onclick=()=>openHistory();}
+ let pineEnabled=false,pineReady=false,pineSequence=0;const pinePending=new Map();
+ function pineRequest(op,draft){if(!granted||!pineEnabled||!pineReady||!frame?.contentWindow)return Promise.reject(Error('Pine runtime unavailable.'));if(pinePending.size>=8)return Promise.reject(Error('Pine request limit reached.'));const id=++pineSequence;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pinePending.delete(id);reject(Error('Pine calculation timed out.'));},10000);pinePending.set(id,{resolve,reject,timer});frame.contentWindow.postMessage({type:'psp-pine-request',nonce:frameNonce,id,op,draft:{id:draft.id,source:draft.source,input_overrides:draft.input_overrides,display_settings:draft.display_settings}},'*');});}
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
  function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
@@ -76,6 +78,8 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){if(event.data.resolution!==primaryResolution)syncPane(pane);return;}
   }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
+  if(pineEnabled&&event.data.type==='psp-pine-ready'){pineReady=true;void mountEditor();return;}
+  if(pineEnabled&&event.data.type==='psp-pine-result'){const p=pinePending.get(event.data.id);if(p){pinePending.delete(event.data.id);clearTimeout(p.timer);if(event.data.ok===true)p.resolve(event.data.result);else p.reject(Error(typeof event.data.error==='string'?event.data.error.slice(0,240):'Pine execution failed.'));}return;}
   if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
@@ -95,6 +99,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  const active=(n,id)=>!closed&&n===epoch&&granted&&owner===id&&frame?.isConnected===true;
  function clearExtra(){gridEpoch++;gridAbort?.abort();gridAbort=null;for(const pane of extraFrames){cancelUnified(pane);paneBridges.get(pane)?.dispose();pane.remove();}paneBridges.clear();extraFrames=[];paneNonces.clear();host.dataset.grid='1';if(layout)layout.value='1';if(gridStatus)gridStatus.textContent='';}
  function destroy(message,signIn=false){
+  pineEnabled=pineReady=false;for(const p of pinePending.values()){clearTimeout(p.timer);p.reject(Error('Workspace closed.'));}pinePending.clear();
   cancelSeed();lastSeedId=0;archiveBridge.reset();clearExtra();if(layout)layout.disabled=true;
   ++epoch;granted=false;for(const pane of unifiedRequests.keys())cancelUnified(pane);centralEnabled=false;primaryResolution=null;if(syncTimeframe)syncTimeframe.checked=false;closeHistory();if(historyToggle)historyToggle.disabled=true;if(layout)layout.disabled=true;owner=null;clearTimeout(timer);abort?.abort();abort=null;checking=false;bridge?.dispose();bridge=null;coordinator?.close();coordinator=null;sharedDrawingSupport=false;editorDispose?.();editorDispose=null;editorLoading=false;frame=null;frameNonce=null;doc.body.classList.remove('recording');host.replaceChildren();editor.replaceChildren();collapseEditor();toggle.disabled=fullscreen.disabled=true;toggle.setAttribute('aria-expanded','false');workspace.hidden=true;panel.hidden=false;state.textContent=message;login.hidden=!signIn;retry.hidden=signIn;
  }
@@ -131,7 +136,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
    if(!validWorkspace(payload,nonce))throw Error('Invalid protected workspace response.');
-   owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');
+   owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;pineEnabled=payload.html.includes('<meta name="psp-pine-runtime-v1" content="1">');sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
    if(sharedDrawingSupport)coordinator=createDrawingCoordinator({store:createDrawingStore(client),owner:id,isCurrent:()=>active(n,id)});
@@ -166,11 +171,10 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   if(!granted||editorLoading)return;
   if(!editor.hidden){collapseEditor();return;}
   editor.hidden=false;resize.hidden=expand.hidden=false;toggle.setAttribute('aria-expanded','true');doc.getElementById('editor-chevron').textContent='⌄';
-  if(editorDispose)return;
-  const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';
-  try{const mod=await loadEditor();if(!active(n,id))return;editor.replaceChildren();const dispose=await mod.mountPrivateScriptStorage(editor,{client,owner:id,isCurrent:()=>active(n,id)});if(!active(n,id)){dispose();return;}editorDispose=dispose;}
-  catch{if(active(n,id))editor.textContent='Private script storage unavailable.';}finally{if(n===epoch)editorLoading=false;}
+  await mountEditor();
  };
+ async function mountEditor(){if(!granted||editorLoading||editorDispose||pineEnabled&&!pineReady)return;const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';try{const mod=pineEnabled?await import('/development/pine-workspace/runtime-workspace.mjs?v=1-bounded-pine'):await loadEditor();if(!active(n,id))return;editor.replaceChildren();const args={client,owner:id,isCurrent:()=>active(n,id),requestPine:pineRequest};const dispose=pineEnabled?await mod.mountPrivatePineRuntime(editor,args):await mod.mountPrivateScriptStorage(editor,args);if(!active(n,id)){dispose();return;}editorDispose=dispose;}catch{if(active(n,id))editor.textContent='Private editor unavailable. Reopen to retry.';}finally{if(n===epoch)editorLoading=false;}}
+
  fullscreen.onclick=async()=>{if(!granted)return;try{if(doc.fullscreenElement)await doc.exitFullscreen();else await workspace.requestFullscreen();}catch{}};
  retry.onclick=()=>void start();
  const visible=()=>{if(!doc.hidden&&granted){clearTimeout(timer);void heartbeat();}};
