@@ -127,7 +127,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   try{
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
-   if(typeof payload.html!=='string'||payload.html.length>500000||!payload.html.includes('psp-drawing-nonce'))throw Error('Invalid protected workspace response.');
+   if(typeof payload.html!=='string'||payload.html.length>550000||!payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">'))throw Error('Invalid protected workspace response.');
    owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
@@ -149,7 +149,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    for(let i=1;i<count;i++){
     const nonce=win.crypto.randomUUID(),{id:actual,payload}=await call('workspace',nonce,controller.signal);
     if(!valid())return;
-    if(actual!==id||typeof payload.html!=='string'||payload.html.length>500000||!payload.html.includes('psp-drawing-nonce'))throw Error('Additional pane authorization failed');
+    if(actual!==id||typeof payload.html!=='string'||payload.html.length>550000||!payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">'))throw Error('Additional pane authorization failed');
     const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);
     // Secondary panes receive drawing-only ports and separately scoped preferences, never credentials.
     extraFrames.push(pane);paneNonces.set(pane,nonce);pane.addEventListener('load',()=>{if(valid())syncPane(pane);},{once:true});host.append(pane);if(shared)paneBridges.set(pane,prepare({frame:pane,client,owner:id,isCurrent:()=>active(n,id)&&paneNonces.get(pane)===nonce&&pane.isConnected,nonce,coordinator,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win}));pane.srcdoc=payload.html;
