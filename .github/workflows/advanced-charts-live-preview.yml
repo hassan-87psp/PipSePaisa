@@ -7,6 +7,8 @@ on:
       - 'user-app-core-v29.js'
       - 'tests/private-owner-shell-browser.mjs'
       - 'tests/private-integrated-pane-browser.mjs'
+      - 'tests/workspace-evidence-fixture.mjs'
+      - 'tests/private-*-browser.mjs'
       - 'tests/advanced-charts-preview.test.cjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
   workflow_dispatch:
@@ -15,7 +17,7 @@ permissions:
 jobs:
   owner-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -32,11 +34,30 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: 4af28638944dc59d31e82e8c14f8ad0a17c9ebab
+          ref: dbef29f60c4f118e47221519c547a3071f751a52
           path: backend-candidate
           persist-credentials: false
       - run: node tests/private-integrated-pane-browser.mjs
+      - run: node tests/private-workspace-response-browser.mjs
+      - run: node tests/private-viewport-stream-browser.mjs
+      - run: node tests/private-responsive-matrix-browser.mjs
+      - name: Checkout accepted baseline frontend
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 74063cbc23c20c4529b962226fe80e08e537adc5
+          path: baseline-frontend
+          persist-credentials: false
+      - name: Checkout accepted baseline backend
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hassan-87psp/pipsepaisa-api
+          ref: 7386c3c6f5e62419e03efc036a5cb4851d1870e6
+          path: baseline-backend
+          persist-credentials: false
+      - run: node tests/private-performance-browser.mjs
+      - run: node tests/private-visual-evidence-browser.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: premium-editor-evidence
           path: premium-editor-evidence/

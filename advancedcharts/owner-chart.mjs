@@ -7,6 +7,9 @@ import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requ
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
+// Bounded above the current renderer size; the document must carry the exact nonce requested for its own pane.
+export const WORKSPACE_LIMIT=550000;
+export function validWorkspace(payload,nonce){return typeof payload?.html==='string'&&payload.html.length<=WORKSPACE_LIMIT&&typeof nonce==='string'&&nonce.length>=20&&payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">');}
 export function mountOwnerChart({client,request=fetch,doc=document,win=window,prepare=prepareDrawingFrame,loadEditor=()=>import('/development/pine-workspace/storage-only.mjs?v=5-private-revisions')}={}){
  const panel=doc.getElementById('access-panel'),state=doc.getElementById('access-state'),login=doc.getElementById('login'),retry=doc.getElementById('retry-access'),workspace=doc.getElementById('owner-workspace'),host=doc.getElementById('private-chart-host'),editor=doc.getElementById('private-editor'),toggle=doc.getElementById('pine-toggle'),fullscreen=doc.getElementById('workspace-fullscreen');
  const resize=doc.getElementById('editor-resize'),expand=doc.getElementById('editor-expand'),layout=doc.getElementById('workspace-grid'),gridStatus=doc.getElementById('workspace-grid-status');
@@ -127,7 +130,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   try{
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
-   if(typeof payload.html!=='string'||payload.html.length>550000||!payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">'))throw Error('Invalid protected workspace response.');
+   if(!validWorkspace(payload,nonce))throw Error('Invalid protected workspace response.');
    owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
@@ -149,7 +152,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    for(let i=1;i<count;i++){
     const nonce=win.crypto.randomUUID(),{id:actual,payload}=await call('workspace',nonce,controller.signal);
     if(!valid())return;
-    if(actual!==id||typeof payload.html!=='string'||payload.html.length>550000||!payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">'))throw Error('Additional pane authorization failed');
+    if(actual!==id||!validWorkspace(payload,nonce))throw Error('Additional pane authorization failed');
     const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);
     // Secondary panes receive drawing-only ports and separately scoped preferences, never credentials.
     extraFrames.push(pane);paneNonces.set(pane,nonce);pane.addEventListener('load',()=>{if(valid())syncPane(pane);},{once:true});host.append(pane);if(shared)paneBridges.set(pane,prepare({frame:pane,client,owner:id,isCurrent:()=>active(n,id)&&paneNonces.get(pane)===nonce&&pane.isConnected,nonce,coordinator,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win}));pane.srcdoc=payload.html;

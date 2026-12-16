@@ -8,14 +8,6 @@ const origin='https://www.pipsepaisa.com',api='https://pipsepaisa-api.vercel.app
 const browser=await chromium.launch({headless:true});
 const page=await browser.newPage({viewport:{width:1920,height:1080}});const errors=[];
 page.on('pageerror',e=>errors.push(e.message));
-const diagnostics=[];
-const safeUrl=value=>{try{const u=new URL(value);return u.protocol==='https:'||u.protocol==='http:'?u.origin+u.pathname:u.protocol;}catch{return 'unknown';}};
-const record=(kind,details)=>{if(diagnostics.length<150)diagnostics.push({kind,...details});};
-page.on('pageerror',e=>record('pageerror',{message:e.message.slice(0,300)}));
-page.on('requestfailed',r=>record('requestfailed',{url:safeUrl(r.url()),reason:r.failure()?.errorText}));
-page.on('response',r=>{if(r.url().includes('biquote.io')||r.url().includes('/api/private-chart')||r.status()>=400)record('response',{url:safeUrl(r.url()),status:r.status()});});
-page.on('framenavigated',f=>record('frame',{url:safeUrl(f.url())}));
-
 let authorized=true;
 const authScript=String.raw`window.supabase={createClient(){
 const load=()=>JSON.parse(sessionStorage.getItem('fixture-drawings')||'{}');
@@ -96,10 +88,4 @@ try{
  await page.reload();await page.locator('#private-chart-host[data-grid="2"]').waitFor({timeout:60000});assert.equal(await page.locator('#sync-timeframe').isChecked(),true);await ready(1);await count(1,2);await ready(2);const primaryRes=await pane(1).locator('#displayed-timeframe').getAttribute('data-displayed-resolution');await pane(2).locator('#displayed-timeframe[data-displayed-resolution="'+primaryRes+'"]').waitFor({timeout:15000});
  authorized=false;await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.locator('#access-state').filter({hasText:'Access denied'}).waitFor({timeout:20000});assert.equal(await page.locator('#private-chart-host iframe').count(),0);
  assert.deepEqual(errors,[]);console.log('INTEGRATED_PANE_ACCEPTANCE PASS: actual candidate shell and chart, one/two/four panes, shared persisted drawing changes, conflict rejection/reload, undo/redo, symbol isolation, scoped autosave, refresh, signout, revocation and shared comparison fixture. Controlled auth/storage/provider inputs; not production or genuine live prices.');
-}catch(error){
- console.error('INTEGRATED_DIAGNOSTICS',JSON.stringify(diagnostics));
- for(const frame of page.frames()){
-  try{console.error('FRAME_STATE',JSON.stringify(await frame.evaluate(()=>({history:document.querySelector('#history-status')?.textContent?.slice(0,200),first:document.querySelector('#history-status')?.getAttribute('data-first'),chart:!!document.querySelector('#chart'),ready:document.readyState,access:document.querySelector('#access-state')?.textContent?.slice(0,100)}))));}catch{console.error('FRAME_STATE unavailable');}
- }
- throw error;
 }finally{await browser.close();}

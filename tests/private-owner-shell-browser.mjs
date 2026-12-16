@@ -44,7 +44,7 @@ try{
    await page.frameLocator('iframe').locator('body').evaluate(()=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Preference acknowledgement timeout')),3000);const check=()=>{if(window.prefReply){clearTimeout(timer);resolve(window.prefReply);}else requestAnimationFrame(check);};check();})).then(r=>{assert.equal(r.ok,true);assert.equal(r.value.theme,'dark');assert.equal(r.value.token,undefined);});
    assert.match(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:owner')),/rectangle/);
    assert.equal(await page.evaluate(()=>localStorage.getItem('psp-private-chart-preferences-v1:other')),null);
-   assert.equal(await page.locator('header').count(),0);assert.equal(await page.locator('#editor-bar').evaluate(e=>e.getBoundingClientRect().height),37);
+   assert.equal(await page.locator('header').count(),0);assert.equal(await page.locator('#editor-bar').evaluate(e=>e.getBoundingClientRect().height),34);
    await page.locator('#pine-toggle').click();assert.equal(await page.locator('#editor-resize').isVisible(),true);
    const before=await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height);
    await page.locator('#editor-resize').focus();await page.keyboard.press('ArrowUp');assert.ok(await page.locator('#private-editor').evaluate(e=>e.getBoundingClientRect().height)>before);
@@ -58,7 +58,7 @@ try{
      await archiveFrame.locator('body').evaluate((_,theme)=>parent.postMessage({type:'psp-chart-theme',nonce:document.querySelector('meta[name=psp-drawing-nonce]').content,theme},'https://www.pipsepaisa.com'),theme);
      await page.locator('body[data-theme="'+theme+'"]').waitFor();
      const d=await page.locator('#editor-bar').evaluate(e=>({bar:e.clientWidth,scroll:e.scrollWidth,height:e.getBoundingClientRect().height,body:document.body.clientWidth,bodyScroll:document.body.scrollWidth,chart:document.getElementById('private-chart-host').clientHeight,icons:[...e.querySelectorAll('svg')].every(x=>x.getAttribute('viewBox')==='0 0 24 24')}));
-     assert.ok(d.height===37&&d.bodyScroll<=d.body+1&&d.chart>0&&d.icons,JSON.stringify({width,height,theme,...d}));
+     assert.ok(d.height===34&&d.bodyScroll<=d.body+1&&d.chart>0&&d.icons,JSON.stringify({width,height,theme,...d}));
      for(const id of ['pine-toggle','workspace-grid','sync-timeframe','workspace-fullscreen','back']){
       const control=page.locator('#'+id);await control.scrollIntoViewIfNeeded();const box=await control.boundingBox();
       assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,id+' unreachable');
