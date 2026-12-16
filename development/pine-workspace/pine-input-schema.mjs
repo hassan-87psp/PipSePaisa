@@ -24,7 +24,7 @@ export function describePineInputs(source){
  if(typeof source!=='string'||source.length>262144)return [];
  const result=[],seen=new Set();
  // Only inspect actual assignment statements, never comments or quoted examples.
- const re=/^\s*(?:var\s+)?(?:bool|int|float|string|color)?\s*([A-Za-z_]\w*)\s*=\s*input\.(bool|int|float|string|color|timeframe|session)\s*\(/gm;
+ const re=/^\s*(?:var\s+)?(?:bool|int|float|string|color)?\s*([A-Za-z_]\w*)\s*=\s*input\.(bool|int|float|string|color|source|timeframe|session)\s*\(/gm;
  for(const m of source.matchAll(re)){
   let i=m.index+m[0].length,depth=1,q=null,esc=false;
   for(;i<source.length&&depth;i++){
@@ -34,13 +34,13 @@ export function describePineInputs(source){
   if(depth)continue;
   const args=splitArgs(source.slice(m.index+m[0].length,i-1)),named=new Map(),pos=[];
   for(const a of args){const n=a.match(/^([A-Za-z_]\w*)\s*=\s*([\s\S]*)$/);if(n)named.set(n[1],n[2]);else pos.push(a);}
-  const title=literal(named.get('title')??pos[1]),value=literal(named.get('defval')??pos[0]),type=m[2];
+  const title=literal(named.get('title')??pos[1]),type=m[2],raw=named.get('defval')??pos[0],value=type==='source'?raw:literal(raw);
   if(typeof title!=='string'||!title.trim()||title.length>120||seen.has(title)||['__proto__','constructor','prototype'].includes(title))continue;
   if(type==='bool'?typeof value!=='boolean':type==='int'? !Number.isSafeInteger(value):type==='float'?typeof value!=='number'||!Number.isFinite(value):type==='color'?typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value):typeof value!=='string')continue;
-  const optionsText=named.get('options');let options;
+  const optionsText=named.get('options');let options;if(type==='source'){options=['open','high','low','close','hl2','hlc3','ohlc4'];if(!options.includes(value))continue;}
   if(optionsText){if(!optionsText.startsWith('[')||!optionsText.endsWith(']'))continue;options=splitArgs(optionsText.slice(1,-1)).map(literal);if(options.some(x=>typeof x!==typeof value)||!options.includes(value))continue;}
   const min=literal(named.get('minval')),max=literal(named.get('maxval')),step=literal(named.get('step'));
-  seen.add(title);result.push({title,type,value,options,min,max,step,...(['timeframe','session'].includes(type)?{variable:m[1]}:{})});if(result.length>=64)break;
+  seen.add(title);result.push({title,type,value,options,min,max,step,...(typeof literal(named.get('group'))==='string'?{group:literal(named.get('group'))}:{}),...(typeof literal(named.get('tooltip'))==='string'?{tooltip:literal(named.get('tooltip'))}:{}),...(['timeframe','session'].includes(type)?{variable:m[1]}:{})});if(result.length>=64)break;
  }
  return result;
 }

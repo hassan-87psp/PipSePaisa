@@ -1,5 +1,5 @@
 // Account-bound Pine storage adapter. Never use a service-role key in this module.
-import {validateInputOverrides} from './input-overrides.mjs';
+import {validateInputOverrides} from './input-overrides.mjs?v=2-complete';
 export function validateDisplaySettings(value={}) {
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid indicator display settings');
  const {lineColor,lineWidth}=value;
@@ -16,7 +16,7 @@ export function createPrivatePineStore(client) {
   function validate(name,source){
     if(typeof name!=='string'||!name.trim()||name.trim().length>120)throw new Error('Enter a name (1–120 characters).');
     if(typeof source!=='string'||new TextEncoder().encode(source).length>262144)throw new Error('Source exceeds 256 KiB.');
-    const match=source.match(/^\s*\/\/@version\s*=\s*([56])\s*(?:\r?\n|$)/);
+    const match=source.match(/^\uFEFF?(?:[ \t]*(?:\/\/(?![ \t]*@version)[^\n]*)?\r?\n)*[ \t]*\/\/[ \t]*@version[ \t]*=[ \t]*([56])[ \t]*(?:\r?\n|$)/);
     if(!match)throw new Error('Paste Pine Script beginning with //@version=5 or //@version=6.');
     return {name:name.trim(),source,pine_version:Number(match[1])};
   }

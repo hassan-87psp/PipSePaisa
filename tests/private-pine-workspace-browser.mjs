@@ -1,0 +1,85 @@
+// End-to-end Pine workflow in the real shell, real protected renderer and real sandbox worker.
+// Authentication, storage, quotes and candles are controlled fixtures; nothing here is genuine market data.
+import assert from 'node:assert/strict';import path from 'node:path';import {mkdir} from 'node:fs/promises';import {pathToFileURL} from 'node:url';
+import {openWorkspace} from './workspace-evidence-fixture.mjs';
+const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');const backend=process.env.BACKEND_ROOT||'backend-candidate',out=process.env.EVIDENCE_DIR||'premium-editor-evidence';
+const {renderWorkspace}=await import(pathToFileURL(path.resolve(backend,'api/private-chart.js')));await mkdir(out,{recursive:true});
+const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
+// Independent demonstration script: user types, loops, MTF requests, drawings, a table, inputs and alerts.
+const DEMO=`// Public fixture licence header
+//@version=6
+indicator("Structure Demo", "Structure", overlay=true, max_boxes_count=100, max_labels_count=100)
+len = input.int(5, "Pivot length", minval=2, maxval=20, group="Structure", tooltip="Bars on each side")
+showTable = input.bool(true, "Show panel", group="Panel")
+place = input.string("Top Right", "Panel position", options=["Top Right", "Bottom Left"], group="Panel")
+tint = input.color(color.new(color.blue, 75), "Zone color", group="Structure")
+type Zone
+    float top
+    float bottom
+    int left
+    box view
+var zones = array.new<Zone>()
+method extend(Zone z, int right) =>
+    if na(z.view)
+        z.view := box.new(z.left, z.top, right, z.bottom, bgcolor=tint, border_color=color.blue, text="ZONE", text_color=color.white, text_size=size.small)
+    else
+        box.set_right(z.view, right)
+top = ta.pivothigh(high, len, len)
+if not na(top)
+    zones.push(Zone.new(top, top - ta.atr(14), bar_index - len))
+    if zones.size() > 12
+        old = zones.shift()
+        box.delete(old.view)
+trend() => ta.ema(close, 20) > ta.ema(close, 50) ? 1 : -1
+t5 = request.security(syminfo.tickerid, "5", trend(), lookahead=barmerge.lookahead_off)
+t60 = request.security(syminfo.tickerid, "60", trend(), lookahead=barmerge.lookahead_off)
+td = request.security(syminfo.tickerid, "D", trend(), lookahead=barmerge.lookahead_off)
+if barstate.islast
+    for z in zones
+        z.extend(bar_index + 3)
+    label.new(bar_index + 2, close, str.tostring(close, format.mintick), style=label.style_label_left, color=color.orange, textcolor=color.black, size=size.small)
+var panel = table.new(position.top_right, 2, 4, bgcolor=#0b1220, border_color=#26324a, border_width=1)
+word(int t) => t == 1 ? "BULL" : t == -1 ? "BEAR" : "N/A"
+if barstate.islast and showTable
+    table.set_position(panel, place == "Top Right" ? position.top_right : position.bottom_left)
+    for [i, row] in array.from("5m " + word(t5), "1h " + word(t60), "1D " + word(td))
+        panel.cell(0, i, syminfo.ticker, text_color=color.silver, text_size=size.small)
+        panel.cell(1, i, row, text_color=str.contains(row, "BULL") ? color.lime : color.red, text_size=size.small)
+plot(ta.ema(close, 20), "Fast", color.orange)
+plotshape(ta.crossover(close, ta.ema(close, 50)), "Cross", shape.triangleup, location.belowbar, color.lime)
+barcolor(close > open ? color.teal : color.red)
+alertcondition(close > 0, "Price update", "{{ticker}} {{interval}} {{close}}")`;
+const storeScript=`(()=>{const base=window.supabase.createClient;window.supabase.createClient=()=>{const client=base(),from=client.from.bind(client);client.from=table=>{if(table!=='psp_private_pine_scripts')return from(table);const load=()=>JSON.parse(sessionStorage.getItem('fixture-pine')||'[]'),keep=v=>sessionStorage.setItem('fixture-pine',JSON.stringify(v));let filters={},kind='list',values;const hit=r=>Object.entries(filters).every(([k,v])=>r[k]===v),run=()=>{const rows=load();if(kind==='insert'){const row={...values,id:crypto.randomUUID()};keep([row,...rows]);return {data:row};}const i=rows.findIndex(hit);if(i<0)return {data:null};if(kind==='delete'){const [row]=rows.splice(i,1);keep(rows);return {data:row};}rows[i]={...rows[i],...values};keep(rows);return {data:rows[i]};};const q={select:()=>q,order:()=>q,eq:(k,v)=>(filters[k]=v,q),limit:async()=>({data:load().filter(hit)}),insert:v=>(kind='insert',values=v,q),update:v=>(kind='update',values=v,q),delete:()=>(kind='delete',q),single:async()=>run(),maybeSingle:async()=>run()};return q;};return client;};})();`;
+async function session(options){const w=await openWorkspace(browser,{frontendRoot:'.',renderWorkspace,authExtra:storeScript,...options,prefs:{...options.prefs}});return w;}
+async function openEditor(w){await w.page.locator('#pine-toggle').click();const source=w.page.getByLabel('Pine Script source');await source.waitFor({timeout:30000});return source;}
+const data=w=>w.body(1).evaluate(()=>{const d=document.getElementById('chart').dataset;return {count:d.pineCount,engine:d.pineEngine,error:d.pineError??null,draw:d.pineDrawError??null,metrics:JSON.parse(d.pineMetrics||'{}'),items:window.fixtureChart.pine.items().map(i=>({title:i.title,n:i.n,boxes:i.boxes.length,labels:i.labels.length,tables:i.tables.map(t=>[t.position,t.cells.map(c=>c.text)]),plots:i.plots.map(p=>p.values.at(-1)),trades:i.trades.length}))};});
+try{
+ const w=await session({viewport:{width:1600,height:1000},theme:'dark'});const {page}=w;await w.ready(1);
+ const source=await openEditor(w),status=page.locator('.psp-pine-editor [role=status]');
+ await page.getByLabel('Indicator name').fill('Structure');await source.fill(DEMO);await page.getByRole('button',{name:'Compile',exact:true}).click();await status.filter({hasText:/Compilation passed|Line \d/}).waitFor({timeout:60000});assert.match(await status.innerText(),/Compilation passed/);
+ await page.getByRole('button',{name:'Add to Chart',exact:true}).click();await status.filter({hasText:'Indicator added to your chart.'}).waitFor({timeout:60000});
+ let d=await data(w);assert.equal(d.engine,'worker');assert.equal(d.count,'1');assert.equal(d.draw,null);assert.ok(d.items[0].boxes>0&&d.items[0].boxes<=12);assert.equal(d.items[0].labels,1);assert.equal(d.items[0].tables[0][1].length,6);assert.ok(d.items[0].tables[0][1].filter(x=>/BULL|BEAR/.test(x)).length===3,JSON.stringify(d.items[0].tables));
+ await page.screenshot({path:path.join(out,'pine-structure-demo.png')});
+ // A candle refresh in the same frame must not restore the view that Latest just replaced.
+ const view=await w.body(1).evaluate(async()=>{const c=window.fixtureChart,rows=c.displayedRows().map(r=>({openTime:r.time*1000,closeTime:r.time*1000+59999,open:r.open,high:r.high,low:r.low,close:r.close})),two=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));c.navigate(rows[50].openTime/1000,rows[50].openTime/1000,true);await two();c.latest();c.refreshCandles(rows);await two();return [c.visibleDates().to,rows.at(-1).openTime/1000];});assert.equal(view[0],view[1]);
+ // Live updates recalculate only the open candle and keep drawings stable.
+ await w.stream(1);await page.waitForTimeout(2500);const live=await data(w);assert.ok(live.metrics.calculations>d.metrics.calculations,'live ticks recalculate');assert.equal(live.items[0].boxes,d.items[0].boxes);assert.equal(live.items[0].labels,1,'redrawn objects never accumulate');assert.ok(live.metrics.lastMs<250,'incremental recalculation '+live.metrics.lastMs);
+ // Typed settings: groups, options, range validation and per-instance persistence.
+ await page.getByRole('button',{name:'Settings',exact:true}).last().click();const dialog=page.locator('.pine-settings-dialog');await dialog.getByLabel('Panel position',{exact:true}).waitFor();assert.deepEqual(await dialog.locator('.pine-input-group').allInnerTexts(),['Structure','Panel']);await dialog.getByLabel('Panel position',{exact:true}).selectOption({label:'Bottom Left'});await dialog.getByLabel('Pivot length',{exact:true}).fill('3');await dialog.getByLabel('Pivot length',{exact:true}).press('Tab');
+ await dialog.getByRole('button',{name:'Alerts',exact:true}).click();await dialog.getByLabel('Alert Price update',{exact:true}).selectOption('bar');await status.filter({hasText:'Browser alert enabled: Price update.'}).waitFor({state:'attached'});await page.screenshot({path:path.join(out,'pine-alert-settings.png')});
+ await dialog.getByRole('button',{name:'Apply',exact:true}).click();await status.filter({hasText:'Indicator settings applied.'}).waitFor({timeout:60000});d=await data(w);assert.equal(d.items[0].tables[0][0],'bottom_left');
+ await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('psp-pine-alerts:')&&JSON.parse(localStorage[k]).history.length),null,{timeout:130000}).catch(()=>{throw Error('browser alert was not delivered on a new candle');});
+ const history=await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('psp-pine-alerts:'));return JSON.parse(localStorage[k]).history;});assert.equal(history[0].title,'Price update');assert.match(history[0].message,/^XAUUSD \d+ \d+/);assert.equal(new Set(history.map(h=>h.time)).size,history.length,'one alert per candle');
+ // Changing timeframe and symbol recalculates without stale visuals.
+ await w.pane(1).locator('[data-resolution="15"]').first().click();await w.pane(1).locator('#displayed-timeframe[data-displayed-resolution="15"]').waitFor();await page.waitForFunction(()=>true);await w.body(1).evaluate(async()=>{for(let i=0;i<200;i++){const x=window.fixtureChart.pine.items()[0];if(x?.ready&&x.n>0&&document.getElementById('displayed-timeframe').dataset.displayedResolution==='15')return;await new Promise(r=>setTimeout(r,50));}throw Error('indicator did not recalculate after the timeframe change');});d=await data(w);assert.equal(d.error,null);assert.equal(d.items[0].tables[0][1].length,6);
+ // A second independent instance and a strategy with executions, report and trade markers.
+ await page.getByRole('button',{name:'New',exact:true}).click();await page.getByLabel('Indicator name').fill('Cross strategy');await source.fill('//@version=6\nstrategy("Cross strategy", overlay=true, initial_capital=10000, commission_type=strategy.commission.percent, commission_value=0.01)\nf = ta.ema(close, 9)\ns = ta.ema(close, 21)\nif ta.crossover(f, s)\n    strategy.entry("Long", strategy.long)\nif ta.crossunder(f, s)\n    strategy.entry("Short", strategy.short)\nplot(f, "Fast", color.aqua)\nplot(s, "Slow", color.fuchsia)');
+ await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Strategy Tester',exact:true}).click();await status.filter({hasText:/Backtest complete|Line \d|failed/}).waitFor({timeout:60000});const report=page.getByRole('region',{name:'Strategy results'});assert.match(await report.innerText(),/Profit factor/);assert.ok(await report.locator('tr[data-result]').count()>3);assert.equal(await report.locator('svg.pine-equity path').count(),1);await report.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'pine-strategy-report.png')});
+ await page.getByRole('button',{name:'Compile',exact:true}).click();await status.filter({hasText:'Compilation passed.'}).waitFor({timeout:60000});await page.getByRole('button',{name:'Add to Chart',exact:true}).click();await status.filter({hasText:'Indicator added to your chart.'}).waitFor({timeout:60000});d=await data(w);assert.equal(d.count,'2');assert.ok(d.items.find(i=>i.title==='Cross strategy').trades>3);await page.locator('#pine-toggle').click();await page.waitForTimeout(500);await page.screenshot({path:path.join(out,'pine-two-instances.png')});
+ // Editor operations: multi-line indent, comment toggle, completion, replace all, undo and redo.
+ await page.locator('#pine-toggle').click();await source.fill('//@version=6\nindicator("E")\nif close > open');await source.press('End');await source.press('Control+End');await source.press('Enter');await source.pressSequentially('x = 1');assert.match(await source.inputValue(),/if close > open\n    x = 1$/);await source.press('Control+/');assert.match(await source.inputValue(),/\n    \/\/ x = 1$/);await source.press('Control+z');assert.match(await source.inputValue(),/\n    x = 1$/);await source.press('Control+y');assert.match(await source.inputValue(),/\/\/ x = 1$/);
+ await source.press('Enter');await source.pressSequentially('y = ta.supert');await source.press('Control+Space');await page.getByLabel('Pine code suggestions').press('Enter');assert.match(await source.inputValue(),/y = ta\.supertrend$/);
+ await source.fill('//@version=6\nindicator("E")\nwhile true\n    close\nplot(close)');await page.getByRole('button',{name:'Compile',exact:true}).click();await status.filter({hasText:/Execution (time )?limit/}).waitFor({timeout:60000});assert.match(await status.innerText(),/Line \d+/);d=await data(w);assert.equal(d.count,'2','a runaway script never affects running instances');
+ assert.deepEqual(w.errors,[]);console.log('PASS: Pine workspace fixture — editor, worker engine, MTF panel, drawings, settings, alerts, timeframe change, strategy report and isolation',JSON.stringify(d.metrics));await w.context.close();
+ for(const [name,viewport] of [['mobile',{width:390,height:844}],['tablet',{width:820,height:1180}]]){const m=await session({viewport,theme:'dark'});await m.ready(1);const r=await m.body(1).evaluate(async(_,source)=>{const q=await window.fixtureChart.pine.apply({id:'m',source,input_overrides:{},display_settings:{}});await new Promise(r=>setTimeout(r,500));return {outputs:q.outputs,error:document.getElementById('chart').dataset.pineDrawError??null};},DEMO);assert.equal(r.error,null);assert.equal(r.outputs.tables,1);await m.page.screenshot({path:path.join(out,'pine-structure-'+name+'.png')});assert.deepEqual(m.errors,[]);await m.context.close();}
+}finally{await browser.close();}
