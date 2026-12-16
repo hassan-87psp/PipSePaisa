@@ -57,12 +57,17 @@ try{
  const w=await session({viewport:{width:1600,height:1000},theme:'dark'});const {page}=w;await w.ready(1);
  // Verify genuine-field volume transport and persistent instance identity with the actual protected chart/worker.
  await w.body(1).evaluate(async()=>{const c=window.fixtureChart;await c.pine.apply({id:'tf-volume-fixture',source:'//@version=6\nindicator("Timeframe volume",overlay=true)\nplot(volume)',input_overrides:{},display_settings:{}});});
- await w.pane(1).locator('#indicators-open').click();await w.pane(1).locator('#indicator-kind').selectOption('Volume');await w.pane(1).locator('#indicator-length').fill('3');await w.pane(1).locator('#indicator-add').click();await w.pane(1).locator('.indicator-row[data-kind="Volume"]').waitFor();await w.pane(1).locator('#indicator-dialog .dialog-close').click();
+ await w.pane(1).locator('#indicators-open').click();await w.pane(1).locator('#indicator-kind').selectOption('Volume');await w.pane(1).locator('#indicator-length').fill('3');await w.pane(1).locator('#indicator-add').click();await w.pane(1).locator('.indicator-row[data-kind="Volume"]').waitFor();
+ const row=w.pane(1).locator('.indicator-row[data-kind="Volume"]');
+ await row.locator('summary').click();
+ for(const [label,value] of [['Up bar color','#112233'],['Down bar color','#445566'],['Volume opacity','0.5'],['Indicator pane size','0.45']])await row.getByLabel(label,{exact:true}).evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},value);
+ await row.getByLabel('Show volume moving average',{exact:true}).uncheck();
+ await w.pane(1).locator('#indicator-dialog .dialog-close').click();
  const indicatorId=await w.body(1).evaluate(()=>window.fixtureChart.indicators().find(i=>i.kind==='Volume').id);
  for(const tf of ['5','60','D','1']){
   await w.pane(1).locator('[data-resolution="'+tf+'"]').first().click();await w.pane(1).locator('#displayed-timeframe[data-displayed-resolution="'+tf+'"]').waitFor({timeout:45000});
-  const checked=await w.body(1).evaluate(async(_,args)=>{for(let n=0;n<200;n++){const c=window.fixtureChart,p=c.pine.items().find(i=>i.id==='tf-volume-fixture'),v=c.indicators().find(i=>i.id===args.id),rows=c.displayedRows();if(p?.ready&&p.n===rows.length&&v?.plots?.[0]?.length&&p.plots[0]?.values?.length){const point=v.plots[0].at(-1),rowIndex=rows.findIndex(r=>r.time===point.time);if(rowIndex>=0&&Number.isFinite(rows[rowIndex].tickVolume)&&p.plots[0].values[rowIndex]===point.value)return {id:v.id,value:point.value,source:rows[rowIndex].tickVolume};}await new Promise(r=>setTimeout(r,50));}throw Error('Volume/Pine mismatch or indicator lost on '+args.tf);},{id:indicatorId,tf});
-  assert.equal(checked.id,indicatorId);assert.equal(checked.value,checked.source);assert.ok(checked.value>0);
+  const checked=await w.body(1).evaluate(async(_,args)=>{for(let n=0;n<200;n++){const c=window.fixtureChart,p=c.pine.items().find(i=>i.id==='tf-volume-fixture'),v=c.indicators().find(i=>i.id===args.id),rows=c.displayedRows();if(p?.ready&&p.n===rows.length&&v?.plots?.[0]?.length&&p.plots[0]?.values?.length){const point=v.plots[0].at(-1),rowIndex=rows.findIndex(r=>r.time===point.time);if(rowIndex>=0&&Number.isFinite(rows[rowIndex].tickVolume)&&p.plots[0].values[rowIndex]===point.value)return {id:v.id,value:point.value,source:rows[rowIndex].tickVolume,style:[v.paneSize,v.upColor,v.downColor,v.opacity,v.maVisible],color:point.color};}await new Promise(r=>setTimeout(r,50));}throw Error('Volume/Pine mismatch or indicator lost on '+args.tf);},{id:indicatorId,tf});
+  assert.equal(checked.id,indicatorId);assert.equal(checked.value,checked.source);assert.ok(checked.value>0);assert.deepEqual(checked.style,[.45,'#112233','#445566',.5,false]);assert.ok(['rgba(17,34,51,0.5)','rgba(68,85,102,0.5)'].includes(checked.color));
  }
  await w.body(1).evaluate(async(_,id)=>{const c=window.fixtureChart;c.indicatorAction(id,'remove');await c.pine.remove('tf-volume-fixture');},indicatorId);
  console.log('PASS: optional tick volume histogram and custom Pine volume preserve identity and values on M5, H1, D1 and M1.');
