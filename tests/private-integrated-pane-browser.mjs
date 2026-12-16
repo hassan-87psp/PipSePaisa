@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
-import {renderWorkspace} from '../backend-candidate/api/private-chart.js';
+import {renderWorkspace} from '../backend-candidate/api/private-chart.mjs';
 // Actual frontend shell, opaque chart renderer and drawing port from pinned candidates.
 // Authentication, storage and provider inputs are isolated fixtures. No production writes.
 const origin='https://www.pipsepaisa.com',api='https://pipsepaisa-api.vercel.app/api/private-chart';

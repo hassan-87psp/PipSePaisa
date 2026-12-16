@@ -12,7 +12,7 @@ const states={before:[process.env.BASELINE_FRONTEND_ROOT||'baseline-frontend',pr
 const prefs={watchlists:[{id:'gold',name:'Gold watch',symbols:['XAUUSD','XAGUSD','EURUSD','GBPUSD','BTCUSD']}],activeWatchlist:'gold',favoriteTools:['trendline','horizontal','rectangle','fibonacci','long-position'],favoriteToolbarVisible:true};
 const manifest=[];let failed=0;
 for(const [state,[frontendRoot,backend]] of Object.entries(states)){
- const {renderWorkspace}=await import(pathToFileURL(path.resolve(backend,'api/private-chart.js')));
+ const {renderWorkspace}=await import(pathToFileURL(path.resolve(backend,backend===(process.env.BASELINE_BACKEND_ROOT||'baseline-backend')?'api/private-chart.js':'api/private-chart.mjs')));
  const open=async(width,height,theme,extra={},touch=false)=>{const x=await openWorkspace(browser,{frontendRoot,renderWorkspace,viewport:{width,height},theme,prefs:{...prefs,...extra},contextOptions:touch?{hasTouch:true,isMobile:true,deviceScaleFactor:2}:{}});await x.ready(1);await x.stream(1);await x.page.waitForTimeout(400);return x;};
  const save=async(x,name,target=x.page,options={})=>{const file=name+'-'+state+'.png';await target.screenshot({path:path.join(out,file),...options});manifest.push({category:Number(name.slice(0,2)),state,file});};
  const category=async(name,fn)=>{try{await fn();console.log('CAPTURED',name,state);}catch(e){failed++;console.error('FAIL',name,state,e.message.split('\n')[0]);}};

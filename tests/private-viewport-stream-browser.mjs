@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fixtureBars,fixtureTick,openWorkspace} from './workspace-evidence-fixture.mjs';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const backend=path.resolve(process.env.BACKEND_ROOT||'backend-candidate');
-const {renderWorkspace}=await import(pathToFileURL(path.join(backend,'api/private-chart.js')));
+const {renderWorkspace}=await import(pathToFileURL(path.join(backend,'api/private-chart.mjs')));
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const failures=[];async function check(name,fn){try{const note=await fn();console.log('PASS',name,note?JSON.stringify(note):'');}catch(e){failures.push(name);console.error('FAIL',name,e.message.split('\n')[0]);}}
 const view=x=>x.body(1).evaluate(()=>{const c=window.fixtureNative,t=c.timeScale(),r=t.getVisibleLogicalRange(),s=c.priceScale('right');return {width:t.width(),spacing:t.width()/(r.to-r.from),from:r.from,to:r.to,auto:s.options().autoScale,button:document.getElementById('scale-auto-bottom').getAttribute('aria-pressed')};});
