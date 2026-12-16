@@ -6,8 +6,8 @@ import {openWorkspace} from './workspace-evidence-fixture.mjs';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const {renderWorkspace}=await import(pathToFileURL(path.join(path.resolve(process.env.BACKEND_ROOT||'backend-candidate'),'api/private-chart.js')));
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
-// Match the production validator's deliberately bounded 555k contract.
-const LIMIT=555000,size=renderWorkspace('https://www.pipsepaisa.com','fixture-size-nonce-000000').length;
+// Match the production validator's deliberately bounded 900k contract.
+const LIMIT=900000,size=renderWorkspace('https://www.pipsepaisa.com','fixture-size-nonce-000000').length;
 assert.ok(size<=LIMIT-10000,'renderer must keep at least 10,000 characters of headroom: '+size);
 const pad=(html,length)=>html+'<!--'+'x'.repeat(length-html.length-7)+'-->';
 const open=respond=>openWorkspace(browser,{renderWorkspace,viewport:{width:1440,height:900},respond});
