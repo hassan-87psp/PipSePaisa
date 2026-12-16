@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: dbef29f60c4f118e47221519c547a3071f751a52
+          ref: 701d1795253ddfc0fdea57702a98f5ecc0f8f853
           path: backend-candidate
           persist-credentials: false
       - run: node tests/private-integrated-pane-browser.mjs
