@@ -118,8 +118,8 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    })]);
   }finally{if(cancel)deadline.removeEventListener('abort',cancel);}
  }
- async function call(mode,nonce,signal){
-  const {data,error}=await readSession(signal);const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
+ async function call(mode,nonce,signal,sessionResult){
+  const {data,error}=sessionResult??await readSession(signal);const session=data?.session;if(error||!session?.access_token||!session.user?.id||session.user.is_anonymous)throw Object.assign(Error('Sign in required'),{signIn:true});
   let r;for(let attempt=0;attempt<2;attempt++){try{r=await request(API,{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode,...(nonce?{nonce}:{})}),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(attempt?20000:15000)])});if(attempt===0&&[502,503,504].includes(r.status)&&!signal.aborted)continue;break;}catch(e){if(signal.aborted)throw e;if(attempt===1||!['TimeoutError','AbortError','TypeError'].includes(e?.name))throw Object.assign(Error('Secure chart connection unavailable. Retry or sign in.'),{sessionTimeout:true});}}
   if(!r.ok)throw Object.assign(Error(r.status===401||r.status===403?'Access denied. This workspace is private.':'Secure workspace temporarily unavailable.'),{signIn:r.status===401});
   const payload=await r.json();return {id:session.user.id,payload};
@@ -144,7 +144,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    host.append(frame);
    if(sharedDrawingSupport)coordinator=createDrawingCoordinator({store:createDrawingStore(client),owner:id,isCurrent:()=>active(n,id)});
    bridge=prepare({frame,client,owner:id,isCurrent:()=>active(n,id),nonce,coordinator,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win});
-   frame.srcdoc=payload.html;panel.hidden=true;workspace.hidden=false;toggle.disabled=fullscreen.disabled=false;if(historyToggle)historyToggle.disabled=false;if(layout)layout.disabled=false;
+   panel.hidden=true;workspace.hidden=false;frame.srcdoc=payload.html;toggle.disabled=fullscreen.disabled=false;if(historyToggle)historyToggle.disabled=false;if(layout)layout.disabled=false;
    timer=setTimeout(heartbeat,15000);void restoreShell();
   }catch(e){if(n===epoch&&!closed){destroy(e.message||'Secure workspace unavailable.',!!e.signIn);if(e.sessionTimeout){login.hidden=false;retry.hidden=false;}}}
  }
@@ -157,8 +157,11 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   const valid=()=>active(n,id)&&revision===gridEpoch&&!controller.signal.aborted;
   gridStatus.textContent='Opening independent analysis panes…';
   try{
+   const sessionResult=await readSession(controller.signal);if(!valid())return;
+   const requests=Array.from({length:count-1},async()=>{const nonce=win.crypto.randomUUID(),result=await call('workspace',nonce,controller.signal,sessionResult);return {nonce,...result};});
+   const candidates=await Promise.all(requests);if(!valid())return;
    for(let i=1;i<count;i++){
-    const nonce=win.crypto.randomUUID(),{id:actual,payload}=await call('workspace',nonce,controller.signal);
+    const {nonce,id:actual,payload}=candidates[i-1];
     if(!valid())return;
     if(actual!==id||!validWorkspace(payload,nonce))throw Error('Additional pane authorization failed');
     const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);
