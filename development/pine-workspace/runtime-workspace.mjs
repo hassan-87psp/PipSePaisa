@@ -1,6 +1,6 @@
 // Authenticated private editor bridge. Source is only sent to the nonce-bound sandbox.
 import {createPrivatePineStore} from './private-store.mjs?v=2-revision';
-import {mountPineEditor} from './editor.mjs?v=6-compile';
+import {mountPineEditor} from './editor.mjs?v=7-compile';
 export async function mountPrivatePineRuntime(root,{client,owner,isCurrent,requestPine}){
  const store=createPrivatePineStore(client),records=new Map();let closed=false,unmount,subscription;
  async function guard(){if(closed||!isCurrent()||await store.identity()!==owner||closed||!isCurrent())throw Error('Account changed.');}
