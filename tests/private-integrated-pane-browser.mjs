@@ -42,6 +42,7 @@ try{
  async function count(i,n){await body(i).evaluate((_,n)=>new Promise((resolve,reject)=>{const end=Date.now()+10000;function check(){if(window.fixtureDraw.ready()&&window.fixtureDraw.rows().length===n)return resolve();if(Date.now()>end)return reject(Error('Drawing count mismatch '+window.fixtureDraw.rows().length+' expected '+n));requestAnimationFrame(check);}check();}),n);}
  const grid=page.locator('#workspace-grid');await ready(1);
  await grid.selectOption('2');await page.locator('#private-chart-host[data-grid="2"]').waitFor();await ready(2);
+ await mkdir('premium-editor-evidence/integrated',{recursive:true});await page.screenshot({path:'premium-editor-evidence/integrated/dual-pane.png'});
  assert.equal(await page.locator('#private-chart-host iframe').nth(1).getAttribute('data-analysis-only'),'false');
  async function draw(i){const f=pane(i);await f.locator('[data-drawing="rectangle"]').click();await f.locator('#chart').click({position:{x:120,y:110}});await f.locator('#chart').click({position:{x:230,y:180}});}
  await draw(1);await count(1,1);await count(2,1);assert.deepEqual((await state(1)).rows,(await state(2)).rows);
