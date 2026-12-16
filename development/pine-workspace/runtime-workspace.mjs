@@ -1,6 +1,6 @@
 // Authenticated private editor bridge. Source is only sent to the nonce-bound sandbox.
 import {createPrivatePineStore} from './private-store.mjs?v=2-revision';
-import {mountPineEditor} from './editor.mjs?v=4-completion';
+import {mountPineEditor} from './editor.mjs?v=5-strategy';
 export async function mountPrivatePineRuntime(root,{client,owner,isCurrent,requestPine}){
  const store=createPrivatePineStore(client),records=new Map();let closed=false,unmount,subscription;
  async function guard(){if(closed||!isCurrent()||await store.identity()!==owner||closed||!isCurrent())throw Error('Account changed.');}
@@ -9,8 +9,9 @@ export async function mountPrivatePineRuntime(root,{client,owner,isCurrent,reque
  async function write(draft,enabled){await guard();const previous=draft.id?records.get(draft.id):null;if(draft.id&&!previous)throw Error('Script not found.');const row=await store.save({...draft,enabled},owner,previous?.updated_at);await guard();records.set(row.id,row);return row;}
  const workspace={
   async load(){await guard();const rows=await store.list(owner);await guard();records.clear();for(const row of rows)records.set(row.id,row);return rows;},
-  async validateDraft(draft){await request('validate',draft);},
-  async save(draft,{activate=false}={}){const enabled=activate||records.get(draft.id)?.enabled===true;if(enabled)await request('validate',draft);const row=await write(draft,enabled);if(enabled){try{await request('apply',row);}catch(e){try{await write(fields(row),false);await request('remove',{id:row.id});}catch{}throw e;}}return row;},
+  async validateDraft(draft){return request('validate',draft);},
+  async backtestDraft(draft){return request('backtest',draft);},
+  async save(draft,{activate=false}={}){const enabled=activate||records.get(draft.id)?.enabled===true;if(enabled){const report=await request('validate',draft);if(report.kind==='strategy')throw Error('Use Strategy Tester to evaluate strategies.');if(!report.plots)throw Error('Add to Chart requires at least one numeric plot.');}const row=await write(draft,enabled);if(enabled){try{await request('apply',row);}catch(e){try{await write(fields(row),false);await request('remove',{id:row.id});}catch{}throw e;}}return row;},
   async duplicate(id){const r=records.get(id);if(!r)throw Error('Script not found.');return write({...fields(r),id:undefined,name:r.name.slice(0,113)+' (copy)'},false);},
   async hide(id){const r=records.get(id);if(!r)throw Error('Script not found.');await write(fields(r),false);await request('remove',{id});},
   async remove(id){await guard();const r=records.get(id);if(!r)throw Error('Script not found.');await store.remove(id,owner,r.updated_at);await guard();records.delete(id);await request('remove',{id});},
