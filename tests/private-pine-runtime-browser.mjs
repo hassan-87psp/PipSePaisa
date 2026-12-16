@@ -1,5 +1,5 @@
 import {chromium} from 'playwright';import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';
-(async()=>{const browser=await chromium.launch({headless:true,});try{
+(async()=>{const {renderWorkspace}=await import('../backend-candidate/api/private-chart.js');const limit=Number(fs.readFileSync('advancedcharts/owner-chart.mjs','utf8').match(/WORKSPACE_LIMIT=(\d+)/)?.[1]);const html=renderWorkspace('https://www.pipsepaisa.com','nonce-fixture-12345678901234567890');assert.ok(Number.isSafeInteger(limit)&&html.length<=limit&&html.includes('psp-pine-runtime-v1'),'Candidate backend workspace must fit the bounded frontend contract');const browser=await chromium.launch({headless:true,});try{
  const page=await browser.newPage({viewport:{width:1200,height:850}});let errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://fixture.local/**',async route=>{const n=new URL(route.request().url()).pathname.slice(1);if(!n)return route.fulfill({contentType:'text/html',body:'<!doctype html><div id="editor"></div>'});if(!/^[a-z-]+\.mjs$/.test(n))return route.abort();return route.fulfill({contentType:'text/javascript',body:fs.readFileSync(n==='pine-runtime.mjs'?path.join('backend-candidate','lib',n):path.join('development','pine-workspace',n),'utf8')});});
  await page.goto('https://fixture.local/');

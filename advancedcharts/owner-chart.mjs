@@ -8,7 +8,8 @@ const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
 const KEY='sb_publishable_LgmfuH2ePiY8fxNGs7nTTA_FSS_oPBw';
 // Bounded above the current renderer size; the document must carry the exact nonce requested for its own pane.
-export const WORKSPACE_LIMIT=550000;
+// Bounded response limit: current Pine-capable workspace is approximately 551.4k characters.
+export const WORKSPACE_LIMIT=555000;
 export function validWorkspace(payload,nonce){return typeof payload?.html==='string'&&payload.html.length<=WORKSPACE_LIMIT&&typeof nonce==='string'&&nonce.length>=20&&payload.html.includes('<meta name="psp-drawing-nonce" content="'+nonce+'">');}
 export function mountOwnerChart({client,request=fetch,doc=document,win=window,prepare=prepareDrawingFrame,loadEditor=()=>import('/development/pine-workspace/storage-only.mjs?v=5-private-revisions')}={}){
  const panel=doc.getElementById('access-panel'),state=doc.getElementById('access-state'),login=doc.getElementById('login'),retry=doc.getElementById('retry-access'),workspace=doc.getElementById('owner-workspace'),host=doc.getElementById('private-chart-host'),editor=doc.getElementById('private-editor'),toggle=doc.getElementById('pine-toggle'),fullscreen=doc.getElementById('workspace-fullscreen');
