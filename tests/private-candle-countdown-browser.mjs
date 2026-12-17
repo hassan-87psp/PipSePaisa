@@ -26,7 +26,7 @@ try{
  assert.ok(values.length>=4,'updates each second '+values);for(let i=1;i<values.length;i++)assert.equal(seconds(values[i-1])-seconds(values[i]),1,'no skipped second '+values);assert.equal(w.stats.history,before.history,'no extra history requests');
  await w.page.screenshot({path:path.join(out,'countdown.png')});
  // Every offered timeframe.
- const every={1:60,5:300,15:900,30:1800,60:3600,120:7200,180:10800,240:14400,360:21600,480:28800,720:43200,D:86400},all=await w.body(1).evaluate(()=>[...document.getElementById('resolution').options].map(o=>o.value));assert.equal(all.length,14);
+ const every={1:60,2:120,3:180,5:300,10:600,15:900,20:1200,30:1800,45:2700,60:3600,120:7200,180:10800,240:14400,360:21600,480:28800,720:43200,D:86400},all=await w.body(1).evaluate(()=>[...document.getElementById('resolution').options].map(o=>o.value));assert.equal(all.length,19);
  for(const r of all){await w.body(1).evaluate((_,r)=>{const s=document.getElementById('resolution');s.value=r;s.dispatchEvent(new Event('change'));},r);await w.pane(1).locator('#displayed-timeframe[data-displayed-resolution="'+r+'"]').waitFor({state:'attached'});
   const ok=()=>{const now=Date.now()/1000;return every[r]?every[r]-now%every[r]:(r==='W'?Date.UTC(2026,11,21):Date.UTC(2027,0,1))/1000-now;};await until(w,v=>v.shown&&v.text&&Math.abs(seconds(v.text)-ok())<=1.6,'timeframe '+r);}
  // New candle, background tab and market close.
@@ -40,5 +40,5 @@ try{
  assert.deepEqual(w.errors,[]);await w.context.close();
  // New workspace, Friday close inside an H4 candle.
  w=await open('2026-12-18T21:00:05Z',{prefs:{theme:undefined}});await w.body(1).evaluate(()=>{const s=document.getElementById('resolution');s.value='240';s.dispatchEvent(new Event('change'));});await until(w,v=>/^57:5\d$/.test(v.text),'Friday close');assert.deepEqual(w.errors,[]);await w.context.close();
- console.log('PASS candle countdown: default on, 14 timeframes, reset, recovery, market pause, Friday close and setting');
+ console.log('PASS candle countdown: default on, 19 timeframes, reset, recovery, market pause, Friday close and setting');
 }finally{await native.close();}

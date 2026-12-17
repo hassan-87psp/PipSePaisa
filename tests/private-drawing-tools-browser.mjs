@@ -12,7 +12,7 @@ const failures=[],POSITIONS=['long-position','short-position'],LOCKED_SIZE=['gan
 // Zigzag anchors, chosen so that every tool has a sensible shape.
 const layout=n=>Array.from({length:n},(_,i)=>n===2?[[330,420],[560,290]][i]:n===3?[[300,430],[520,300],[640,390]][i]:[250+i*80,i%2?290+(i%3)*14:420-(i%4)*12]);
 try{
- const w=await openWorkspace(browser,{frontendRoot:'.',renderWorkspace,viewport:{width:1280,height:800},theme:'dark'});await w.ready(1);await w.body(1).evaluate(()=>window.fixtureNative.timeScale().applyOptions({shiftVisibleRangeOnNewBar:false}));
+ const w=await openWorkspace(browser,{frontendRoot:'.',renderWorkspace,viewport:{width:1280,height:800},theme:'dark'});await w.ready(1);await w.hourly(1);await w.body(1).evaluate(()=>window.fixtureNative.timeScale().applyOptions({shiftVisibleRangeOnNewBar:false}));
  const f=w.pane(1),page=w.page,body=w.body(1),box=await f.locator('#chart').boundingBox(),X=x=>box.x+x,Y=y=>box.y+y;
  const rows=()=>body.evaluate(()=>window.fixtureDraw.rows()),px=()=>body.evaluate(()=>window.fixtureDraw.rows().at(-1)?.points.map(p=>window.fixtureChart.project(p))),ink=()=>body.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const c=document.querySelector('#chart>canvas'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>20)n++;return n;});
  const choose=kind=>body.evaluate((_,kind)=>document.querySelector('[data-drawing="'+kind+'"]').click(),kind);

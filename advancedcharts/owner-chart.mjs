@@ -87,7 +87,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   if(pineEnabled&&event.data.type==='psp-pine-runtime-error'&&typeof event.data.error==='string'){editor.dispatchEvent(new CustomEvent('psp-pine-runtime-error',{detail:event.data.error.slice(0,240)}));return;}
   if(pineEnabled&&event.data.type==='psp-pine-alert'&&event.data.alert&&typeof event.data.alert==='object'){editor.dispatchEvent(new CustomEvent('psp-pine-alert',{detail:event.data.alert}));return;}
   if(pineEnabled&&event.data.type==='psp-pine-result'){const p=pinePending.get(event.data.id);if(p){pinePending.delete(event.data.id);clearTimeout(p.timer);if(event.data.ok===true)p.resolve(event.data.result);else p.reject(Error(typeof event.data.error==='string'?event.data.error.slice(0,400):'Pine execution failed.'));}return;}
-  if(event.data.type==='psp-chart-timeframe'&&['1','5','15','30','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
+  if(event.data.type==='psp-chart-timeframe'&&['1','2','3','5','10','15','20','30','45','60','120','180','240','360','480','720','D','W','M'].includes(event.data.resolution)){primaryResolution=event.data.resolution;for(const pane of extraFrames)syncPane(pane);return;}
   if(event.data.type==='psp-central-native-seed-request'){void seedHistory(event);return;}
   if(event.data.type==='psp-central-native-seed-cancel'){if(event.data.requestId===lastSeedId)cancelSeed();return;}
   if(event.data.type==='psp-biquote-archive-cancel'){archiveBridge.cancel(owner,event.data.requestId);return;}

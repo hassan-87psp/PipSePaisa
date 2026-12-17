@@ -8,7 +8,7 @@ const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright'),back
 const {renderWorkspace}=await import(pathToFileURL(path.resolve(backend,'api/private-chart.mjs')));
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 try{
- const w=await openWorkspace(browser,{frontendRoot:'.',renderWorkspace,viewport:{width:1280,height:800},theme:'dark'});await w.ready(1);
+ const w=await openWorkspace(browser,{frontendRoot:'.',renderWorkspace,viewport:{width:1280,height:800},theme:'dark'});await w.ready(1);await w.hourly(1);
  const f=w.pane(1),page=w.page,body=w.body(1);let box=await f.locator('#chart').boundingBox();const X=x=>box.x+x,Y=y=>box.y+y;
  const rows=()=>body.evaluate(()=>window.fixtureDraw.rows()),last=async()=>(await rows()).at(-1),px=()=>body.evaluate(()=>window.fixtureDraw.rows().at(-1).points.map(p=>window.fixtureChart.project(p))),choose=kind=>body.evaluate((_,k)=>document.querySelector('[data-drawing="'+k+'"]').click(),kind);
  const near=(a,b,t=1.6)=>assert.ok(Math.abs(a.x-b.x)<=t&&Math.abs(a.y-b.y)<=t,JSON.stringify(a)+' is not at '+JSON.stringify(b));
