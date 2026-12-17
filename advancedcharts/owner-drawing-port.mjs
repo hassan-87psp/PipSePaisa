@@ -1,6 +1,6 @@
 // Internal release candidate: parent retains Supabase credentials; isolated chart gets drawing data only.
 // Never give this port to arbitrary Pine/runtime code. Attach only to verified chart iframe.
-import {validateDrawings} from './owner-drawing-store.mjs?v=51-integrated';
+import {validateDrawings} from './owner-drawing-store.mjs?v=52-library';
 const intervals=new Set(['1','5','15','30','60','240','D']);
 function key(m){
  if(typeof m.symbol!=='string'||!/^[A-Z0-9._-]{1,32}$/.test(m.symbol)||!intervals.has(m.resolution))throw Error('Invalid chart key');

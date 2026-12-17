@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: 7809092ddeccaaf007a6d2e7262bc9623b54d682
+          ref: a7ab848ff8338a470e20f68fb312cf57b6534684
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
@@ -58,6 +58,7 @@ jobs:
       - run: node tests/private-pine-workspace-browser.mjs
       - run: node tests/private-position-tool-browser.mjs
       - run: node tests/private-gold-focus-browser.mjs
+      - run: node tests/private-indicator-library-browser.mjs
       - run: node tests/private-protected-indicator-browser.mjs
       - name: Indicator management on the proposed migration in a throwaway PostgreSQL
         run: |

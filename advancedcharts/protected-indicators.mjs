@@ -21,13 +21,13 @@ export function styled(result,settings,resolution){
  return out;
 }
 const STATES={open:['Add to Chart','add'],approved:['Add to Chart','add'],locked:['Request Access','request'],pending:['Pending Approval',null],expired:['Request Access','request'],rejected:['Not approved',null],revoked:['Access ended',null]},NOTES={expired:'Your access has expired.',rejected:'Your request was not approved.',revoked:'An administrator ended your access.'};
-export function createProtectedRelay({call,rpc,scripts,runScript,requestPine,post,isCurrent,doc}){
+export function createProtectedRelay({offered=true,call,rpc,scripts,runScript,requestPine,post,isCurrent,doc}){
  const jobs=new Map(),meta=new Map(),shown=new Map();let closed=false,library=[],own=[],active=new Map(),dialog=null,loaded=0,notice='';
  const live=()=>!closed&&isCurrent(),usable=r=>r.state==='open'||r.state==='approved',titleOf=id=>library.find(r=>r.id===id)?.title??'Indicator';
- async function refresh(){const [rows,mine]=await Promise.all([rpc('psp_protected_library_v1',{}),scripts().catch(()=>[])]);if(!live())return;library=(Array.isArray(rows)?rows:[]).filter(r=>UUID.test(r?.id)&&typeof r.title==='string'&&Object.hasOwn(STATES,r.state));own=mine;loaded=Date.now();for(const id of [...active.keys()])if(!library.some(r=>r.id===id&&usable(r)))drop(id);await publish();}
+ async function refresh(){const [rows,mine]=await Promise.all([offered?rpc('psp_protected_library_v1',{}):[],scripts().catch(()=>[])]);if(!live())return;library=(Array.isArray(rows)?rows:[]).filter(r=>UUID.test(r?.id)&&typeof r.title==='string'&&Object.hasOwn(STATES,r.state));own=mine;loaded=Date.now();for(const id of [...active.keys()])if(!library.some(r=>r.id===id&&usable(r)))drop(id);await publish();}
  function publish(){
   const row=r=>{const on=active.has(r.id)&&usable(r),[button,action]=on?['On chart',null]:STATES[r.state];return {id:r.id,title:r.title,state:r.state,locked:!usable(r),note:[notice&&notice.id===r.id?notice.text:NOTES[r.state],r.description,r.category].filter(Boolean).join(' · ').slice(0,400),button,action};};
-  return requestPine('library',{items:{scripts:own.map(s=>({id:s.id,title:s.name,state:'own',locked:false,note:'Private to you. Edit it in the Pine Editor.',button:s.enabled?'On chart':'Add to Chart',action:s.enabled?null:'script'})),premium:library.map(row),approved:library.filter(r=>r.state==='approved').map(row)}}).catch(()=>{});
+  return requestPine('library',{items:{scripts:own.map(s=>({id:s.id,title:s.name,state:'own',locked:false,note:'Private to you. Edit it in the Pine Editor.',button:s.enabled?'On chart':'Add to Chart',action:s.enabled?null:'script'})),...(offered?{premium:library.map(row),approved:library.filter(r=>r.state==='approved').map(row)}:{})}}).catch(()=>{});
  }
  const show=id=>requestPine('protected-apply',{id:'protected:'+id,protected:id,name:titleOf(id),input_overrides:active.get(id).inputs});
  const store=(id,on)=>rpc('psp_protected_indicator_preferences_v1',{p_indicator:id,p_settings:on?active.get(id):null,p_on_chart:on});

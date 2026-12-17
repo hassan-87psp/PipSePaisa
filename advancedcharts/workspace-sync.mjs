@@ -1,6 +1,6 @@
 // Chart settings of one account: tool looks, layouts, watchlists and the pane grid. They are kept in this browser and, when the
 // database offers it, in the account's own row, so the next sign-in finds them on any device. Row security admits only that account.
-import {preferenceKey,validatePreferences} from './owner-preferences.mjs?v=51-integrated';
+import {preferenceKey,validatePreferences} from './owner-preferences.mjs?v=52-library';
 export const WORKSPACE_LIMIT=262144;
 export function createWorkspaceSync({client,owner,storage,shellKey,isCurrent,delay=1500,onState=()=>{}}){
  const places={main:preferenceKey(owner),...Object.fromEntries([2,3,4].map(n=>['pane'+n,preferenceKey(owner+'-pane-'+n)])),shell:shellKey},mark='psp-chart-workspace-sync-v1:'+owner;let timer=null,closed=false,available=true,running=Promise.resolve();
