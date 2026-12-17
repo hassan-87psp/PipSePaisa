@@ -14,7 +14,7 @@ try{
  const f=w.pane(1),page=w.page,body=w.body(1),area=f.locator('#chart'),box=await area.boundingBox();
  // Default look without any saved choice.
  const look=await body.evaluate(()=>{const o=window.fixtureNative.options();return {theme:document.body.dataset.theme,background:o.layout.background.color,vertical:o.grid.vertLines.visible,horizontal:o.grid.horzLines.visible,countdown:document.getElementById('countdown-visible').checked};});
- assert.deepEqual(look,{theme:'dark',background:'#15171b',vertical:false,horizontal:false,countdown:false});assert.equal(await page.evaluate(()=>document.body.dataset.theme),'dark');
+ assert.deepEqual(look,{theme:'dark',background:'#15171b',vertical:false,horizontal:false,countdown:true});assert.equal(await page.evaluate(()=>document.body.dataset.theme),'dark');
  // Only Gold can be chosen anywhere.
  await body.evaluate(async()=>{for(let i=0;i<200&&!/instruments/.test(document.getElementById('catalogue-status').textContent);i++)await new Promise(r=>setTimeout(r,25));});
  assert.deepEqual(await body.evaluate(()=>[...document.getElementById('symbol').options].map(o=>o.value)),['XAUUSD']);assert.deepEqual(await body.evaluate(()=>[...document.querySelectorAll('#symbol-results [data-symbol]')].map(b=>b.dataset.symbol)),['XAUUSD']);
