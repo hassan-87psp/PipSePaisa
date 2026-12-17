@@ -61,7 +61,7 @@ try{
  const expected=prices(state.rows[0].points);assertLabels(await read(),expected);
  await page.waitForTimeout(600);await page.reload();await w.ready(1);await w.hourly(1);
  state=await read();assert.equal(state.rows[1].style.priceLabels,false);assertLabels(state,expected);
- assert.equal(await body.evaluate(()=>window.fixtureDraw.getDefaults().rectangle.style.priceLabels),false);
+ assert.equal(await body.evaluate(()=>window.fixtureDraw.getDefaults().rectangle.style.priceLabels),true,'the last choice made for this tool is kept, also after a reload');
  const switchTo=async tf=>{
   await body.evaluate((_,tf)=>{const s=document.getElementById('resolution');s.value=tf;s.dispatchEvent(new Event('change'));},tf);
   await f.locator('#displayed-timeframe[data-displayed-resolution="'+tf+'"]').waitFor({state:'attached'});await w.ready(1);

@@ -10,6 +10,7 @@ on:
       - 'tests/workspace-evidence-fixture.mjs'
       - 'tests/private-*-browser.mjs'
       - 'admin-premium-indicators-v1.js'
+      - 'admin-suite-v90.js'
       - 'tests/premium-indicator-admin-browser.mjs'
       - 'tests/advanced-charts-preview.test.cjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs
+      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs tests/professional-text-storage.test.mjs tests/background-alert-bridge.test.mjs
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/private-owner-shell-browser.mjs
@@ -36,7 +37,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: 332fd331826b207c77f16521fbcb0408038f2c36
+          ref: 2d26057c028350db54f5a837f70fe776707fc775
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
@@ -67,6 +68,7 @@ jobs:
       - run: node tests/private-drawing-tools-browser.mjs
       - run: node tests/private-drawing-interaction-browser.mjs
       - run: node tests/private-drawing-axis-browser.mjs
+      - run: node tests/private-drawing-memory-browser.mjs
       - run: node tests/private-shared-stream-browser.mjs
       - run: node tests/private-replay-journal-browser.mjs
       - run: node tests/private-mobile-drawing-browser.mjs
