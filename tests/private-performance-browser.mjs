@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {fixtureTick,openWorkspace} from './workspace-evidence-fixture.mjs';
+// This test switches between provider symbols; the released chart offers Gold only.
+process.env.PSP_CHART_SYMBOLS='*';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const browser=await chromium.launch({headless:true,args:['--js-flags=--expose-gc','--enable-precise-memory-info'],...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const report={};

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {fixtureBars,fixtureTick,openWorkspace} from './workspace-evidence-fixture.mjs';
+// This test switches between provider symbols; the released chart offers Gold only.
+process.env.PSP_CHART_SYMBOLS='*';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const backend=path.resolve(process.env.BACKEND_ROOT||'backend-candidate');
 const {renderWorkspace}=await import(pathToFileURL(path.join(backend,'api/private-chart.mjs')));

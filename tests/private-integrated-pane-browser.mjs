@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {renderWorkspace} from '../backend-candidate/api/private-chart.mjs';
+// This test switches between provider symbols; the released chart offers Gold only.
+process.env.PSP_CHART_SYMBOLS='*';
 // Actual frontend shell, opaque chart renderer and drawing port from pinned candidates.
 // Authentication, storage and provider inputs are isolated fixtures. No production writes.
 const origin='https://www.pipsepaisa.com',api='https://pipsepaisa-api.vercel.app/api/private-chart';
