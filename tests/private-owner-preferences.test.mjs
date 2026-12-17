@@ -132,3 +132,12 @@ test('candle countdown is switched on once in an existing workspace and a later 
  const key='psp-private-chart-preferences-v1:owner-c',map=new Map([[key,JSON.stringify({version:1,theme:'dark',chartView:{grid:false,verticalGrid:false,countdown:false,up:'#123456'}})]]),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)},a=createOwnerPreferences({storage,owner:'owner-c',isCurrent:()=>true});
  const first=a.load();assert.equal(first.chartView.countdown,true);assert.equal(first.chartView.grid,false);assert.equal(first.chartView.verticalGrid,false);assert.equal(first.chartView.up,'#123456');
  a.save({...first,chartView:{...first.chartView,countdown:false}});assert.equal(a.load().chartView.countdown,false);});
+
+test('axis visibility survives drawing and default validation independently of Fibonacci text',()=>{
+ const points=[{time:1000,price:2081.3},{time:2000,price:2089.1}];
+ const row={id:'fib',kind:'fibonacci',color:'#2299aa',points,style:{priceLabels:false,levelLabels:'price'}};
+ const [saved]=validateDrawings([row]);assert.equal(saved.style.priceLabels,false);
+ assert.equal(saved.style.levelLabels,'price');
+ assert.equal(validatePreferences({drawingDefaults:{fibonacci:saved}}).drawingDefaults.fibonacci.style.priceLabels,false);
+ assert.ok(!Object.hasOwn(validateDrawings([{...row,style:{priceLabels:'false'}}])[0].style,'priceLabels'));
+});

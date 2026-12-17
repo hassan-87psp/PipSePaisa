@@ -9,6 +9,9 @@ on:
       - 'tests/private-integrated-pane-browser.mjs'
       - 'tests/workspace-evidence-fixture.mjs'
       - 'tests/private-*-browser.mjs'
+      - 'admin-premium-indicators-v1.js'
+      - 'admin-suite-v90.js'
+      - 'tests/premium-indicator-admin-browser.mjs'
       - 'tests/advanced-charts-preview.test.cjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
   workflow_dispatch:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs
+      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs tests/professional-text-storage.test.mjs tests/background-alert-bridge.test.mjs
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/private-owner-shell-browser.mjs
@@ -34,7 +37,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: ced587d71b00e274968964fe083fbc014671779d
+          ref: 7809092ddeccaaf007a6d2e7262bc9623b54d682
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
@@ -55,9 +58,17 @@ jobs:
       - run: node tests/private-pine-workspace-browser.mjs
       - run: node tests/private-position-tool-browser.mjs
       - run: node tests/private-gold-focus-browser.mjs
+      - run: node tests/private-protected-indicator-browser.mjs
+      - name: Indicator management on the proposed migration in a throwaway PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser --superuser "$USER"
+          PGHOST=/var/run/postgresql PGUSER="$USER" node tests/premium-indicator-admin-browser.mjs
       - run: node tests/private-candle-countdown-browser.mjs
       - run: node tests/private-drawing-tools-browser.mjs
       - run: node tests/private-drawing-interaction-browser.mjs
+      - run: node tests/private-drawing-axis-browser.mjs
+      - run: node tests/private-drawing-memory-browser.mjs
       - run: node tests/private-shared-stream-browser.mjs
       - run: node tests/private-replay-journal-browser.mjs
       - run: node tests/private-mobile-drawing-browser.mjs

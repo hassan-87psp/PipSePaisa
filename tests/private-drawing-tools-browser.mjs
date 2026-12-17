@@ -8,7 +8,7 @@ const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright'),back
 const {renderWorkspace}=await import(pathToFileURL(path.resolve(backend,'api/private-chart.mjs')));if(shots)await mkdir(shots,{recursive:true});
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const html=renderWorkspace('https://www.pipsepaisa.com','fixture-1234567890123456'),arities=JSON.parse(html.match(/const drawingArities=Object\.freeze\((\{.*?\})\)/)[1]);
-const failures=[],POSITIONS=['long-position','short-position'],LOCKED_SIZE=['gann-fixed-square'],WRITTEN=['text','note','anchored-text','callout','flag','pin'];
+const failures=[],POSITIONS=['long-position','short-position'],LOCKED_SIZE=['gann-fixed-square'],WRITTEN=['text','price-label','note','anchored-text','callout','flag','pin'];
 // Zigzag anchors, chosen so that every tool has a sensible shape.
 const layout=n=>Array.from({length:n},(_,i)=>n===2?[[330,420],[560,290]][i]:n===3?[[300,430],[520,300],[640,390]][i]:[250+i*80,i%2?290+(i%3)*14:420-(i%4)*12]);
 try{
@@ -19,13 +19,15 @@ try{
  const near=(a,b,t=1.6)=>Math.abs(a.x-b.x)<=t&&Math.abs(a.y-b.y)<=t;
  const drag=async(from,to)=>{await page.mouse.move(X(from.x),Y(from.y));await page.mouse.down();await page.mouse.move(X((from.x+to.x)/2),Y((from.y+to.y)/2),{steps:3});await page.mouse.move(X(to.x),Y(to.y),{steps:3});await page.mouse.up();};
  for(const [kind,arity] of Object.entries(arities)){try{
-  const fail=m=>failures.push(kind+': '+m);await choose(kind);const free=arity===0,stroke=['brush','highlighter'].includes(kind),position=POSITIONS.includes(kind),at=layout(position?1:free?4:arity);
+  const fail=m=>failures.push(kind+': '+m);await choose(kind);const free=arity===0,stroke=['brush','highlighter'].includes(kind),position=POSITIONS.includes(kind),at=layout(position||kind==='anchored-text'?1:free?4:arity);
   if(stroke){await page.mouse.move(X(300),Y(400));await page.mouse.down();for(let i=1;i<=20;i++)await page.mouse.move(X(300+i*12),Y(400-Math.sin(i/3)*60));if(await ink()<200)fail('no preview while drawing');await page.mouse.up();}
-  else{for(let i=0;i<at.length;i++){await page.mouse.move(X(at[i][0]),Y(at[i][1]),{steps:2});if(i===at.length-1&&(i>0||position)&&await ink()<60)fail('no preview');await page.mouse.click(X(at[i][0]),Y(at[i][1]));}if(free)await page.keyboard.press('Enter');}
+  else{for(let i=0;i<at.length;i++){await page.mouse.move(X(at[i][0]),Y(at[i][1]),{steps:2});if(i===at.length-1&&(i>0||position)&&kind!=='anchored-text'&&await ink()<60)fail('no preview');await page.mouse.click(X(at[i][0]),Y(at[i][1]));}if(free)await page.keyboard.press('Enter');}
   if(WRITTEN.includes(kind)){if(!await body.evaluate(()=>document.activeElement?.className==='chart-text-entry'))fail('does not ask for its text');await page.keyboard.type('Gold');await page.keyboard.press('Enter');if((await rows()).at(-1)?.style?.text!=='Gold')fail('text was not kept');}
   let all=await rows();if(all.length!==1){fail('created '+all.length);await page.keyboard.press('Escape');await body.evaluate(()=>{for(const r of window.fixtureDraw.rows())window.fixtureDraw.erase(r.id);});continue;}
   if(await ink()<60)fail('nothing painted');
   if(shots){await page.mouse.move(X(30),Y(600));await page.screenshot({path:path.join(shots,kind+'.png'),clip:{x:X(180),y:Y(90),width:640,height:430}});}
+  // Anchored text belongs to a place on the screen: one click, and moving it changes that place only.
+  if(kind==='anchored-text'){const place=async()=>(await rows())[0].style.screenAnchor,size=await body.evaluate(()=>window.fixtureChart.paneBounds()),a=await place();if(Math.abs(a[0]*size.width-at[0][0])>1.6||Math.abs(a[1]*size.height-at[0][1])>1.6)fail('placed at '+a);const points=JSON.stringify((await rows())[0].points);const g=await body.evaluate(()=>{const c=window.fixtureChart,b=c.paneBounds(),r=window.PSPChartCore.annotationGeometry(window.fixtureDraw.rows()[0],c.project,b.width,b.height,c.formatPresentationPrice);return {x:r.x+r.w/2,y:r.y+r.h/2};});await drag(g,{x:g.x+60,y:g.y-40});const b=await place();if(Math.abs((b[0]-a[0])*size.width-60)>3||Math.abs((b[1]-a[1])*size.height+40)>3)fail('moved to '+b);if(JSON.stringify((await rows())[0].points)!==points)fail('its chart points changed');await page.keyboard.press('Control+z');if(JSON.stringify(await place())!==JSON.stringify(a))fail('undo did not restore');await body.evaluate(()=>{const s=document.getElementById('draw-select');s.value=window.fixtureDraw.rows()[0].id;s.dispatchEvent(new Event('change'));});await page.keyboard.press('Delete');if((await rows()).length)fail('Delete key left it');continue;}
   let p=await px();if(!stroke&&!position&&!LOCKED_SIZE.includes(kind))at.forEach(([x,y],i)=>{if(!near(p[i],{x,y}))fail('anchor '+i+' at '+JSON.stringify(p[i])+' not '+[x,y]);});
   // One handle: exactly that anchor follows the pointer.
   if(!stroke&&!position&&!LOCKED_SIZE.includes(kind)){const i=at.length>1?1:0,to={x:p[i].x+34,y:p[i].y-23};await drag(p[i],to);const q=await px();if(!near(q[i],to))fail('handle went to '+JSON.stringify(q[i])+' not '+JSON.stringify(to));q.forEach((v,j)=>{if(j!==i&&!near(v,p[j],.6))fail('anchor '+j+' moved with the handle');});p=q;}

@@ -65,7 +65,7 @@ window.v90RefreshPage=refreshPage;
 var GROUPS=[
  ['Overview',['dashboard','revenue']],
  ['Members & Access',['users','verification','paymentreqs','course-enrollments','courses','subscriptions','payments']],
- ['Trading & Content',['trades','adsignals','adcharts','articles','news','newshub','adbanners','community','quiz']],
+ ['Trading & Content',['trades','adsignals','adcharts','premiumindicators','articles','news','newshub','adbanners','community','quiz']],
  ['Communication',['messages','chats','notifications','emails']],
  ['Growth & Team',['linkmanager','teamaccess','mentoraccess','accesssettings']],
  ['System',['sitetabs','admintabs','logs','settings','profile']]
@@ -166,6 +166,9 @@ function ensureSettingsMap(){var p=q('#page-settings');if(!p||q('#v90SettingsMap
 
 /* ---------- Pending operation counts ---------- */
 function setNavCount(page,count){var item=q('.menu-item[data-page="'+page+'"]');if(!item)return;var b=q('.v90-nav-badge',item);if(!b){b=document.createElement('span');b.className='v90-nav-badge';item.appendChild(b)}b.textContent=String(count||0);b.classList.toggle('zero',!(count>0))}
+// Requests for premium chart indicators; the count comes from admin-premium-indicators-v1.js and is 0 until that feature is active.
+function premiumPending(){var c=window.PSPPremiumRequests&&window.PSPPremiumRequests.counts();return c?c.pending:0}
+window.addEventListener('psp-premium-requests',function(){if(!V90.counts)return;V90.counts.premium=premiumPending();var c=V90.counts,dot=q('.topbar .notif-dot');if(dot)dot.style.display=(c.payments+c.access+c.general+c.premium)>0?'block':'none';if(activePage()==='notifications')renderNotificationOps()});
 async function refreshOpsCounts(force){
   if(!adminReady())return;
   var now=Date.now();
@@ -195,17 +198,17 @@ async function refreshOpsCounts(force){
         generalPending=general.filter(function(x){return String(x.status||'').toLowerCase()==='pending'}).length;
       }catch(_){}
     }
-    V90.counts={payments:coursePending,access:accessPending,general:generalPending};
+    V90.counts={payments:coursePending,access:accessPending,general:generalPending,premium:premiumPending()};
     setNavCount('course-enrollments',coursePending);
     setNavCount('verification',accessPending);
     setNavCount('paymentreqs',coursePending+generalPending);
     var dot=q('.topbar .notif-dot');
-    if(dot)dot.style.display=(coursePending+accessPending+generalPending)>0?'block':'none';
+    if(dot)dot.style.display=(coursePending+accessPending+generalPending+V90.counts.premium)>0?'block':'none';
     refreshOpsCounts._at=Date.now();
     if(activePage()==='notifications')renderNotificationOps();
   })().finally(function(){refreshOpsCounts._promise=null});
   return refreshOpsCounts._promise;
-} function renderNotificationOps(){var p=q('#page-notifications');if(!p)return;var signature=JSON.stringify(V90.counts),old=q('#v90OpSummary',p);if(old&&old.dataset.counts===signature)return;if(old)old.remove();var el=document.createElement('div');el.id='v90OpSummary';el.className='v90-op-summary';el.innerHTML='<div class="v90-op-tile" onclick="v90Go(\'course-enrollments\')"><span>Course Payments Pending</span><strong>'+V90.counts.payments+'</strong></div><div class="v90-op-tile" onclick="v90Go(\'verification\')"><span>Access Reviews Pending</span><strong>'+V90.counts.access+'</strong></div><div class="v90-op-tile" onclick="v90Go(\'paymentreqs\')"><span>General Payment Requests</span><strong>'+V90.counts.general+'</strong></div>';var strip=q('.v90-page-strip',p);if(strip&&strip.nextSibling)p.insertBefore(el,strip.nextSibling);else p.insertBefore(el,p.firstChild)}
+} function renderNotificationOps(){var p=q('#page-notifications');if(!p)return;var signature=JSON.stringify(V90.counts),old=q('#v90OpSummary',p);if(old&&old.dataset.counts===signature)return;if(old)old.remove();var el=document.createElement('div');el.id='v90OpSummary';el.className='v90-op-summary';el.innerHTML='<div class="v90-op-tile" onclick="v90Go(\'course-enrollments\')"><span>Course Payments Pending</span><strong>'+V90.counts.payments+'</strong></div><div class="v90-op-tile" onclick="v90Go(\'verification\')"><span>Access Reviews Pending</span><strong>'+V90.counts.access+'</strong></div><div class="v90-op-tile" onclick="v90Go(\'paymentreqs\')"><span>General Payment Requests</span><strong>'+V90.counts.general+'</strong></div>'+(window.PSPPremiumRequests&&window.PSPPremiumRequests.counts()?'<div class="v90-op-tile" onclick="PSPPremiumRequests.open()"><span>Indicator Requests Pending</span><strong>'+(V90.counts.premium||0)+'</strong></div>':'');var strip=q('.v90-page-strip',p);if(strip&&strip.nextSibling)p.insertBefore(el,strip.nextSibling);else p.insertBefore(el,p.firstChild)}
 
 /* ---------- Global search ---------- */
 async function searchNow(term){

@@ -1,6 +1,6 @@
 // Authenticated private editor bridge. Source is only sent to the nonce-bound sandbox.
 import {createPrivatePineStore} from './private-store.mjs?v=3-complete';
-import {mountPineEditor} from './editor.mjs?v=12-legend';
+import {mountPineEditor} from './editor.mjs?v=13-library';
 import {createPineAlerts} from './pine-alerts.mjs?v=1';
 const drawable=report=>report.kind==='strategy'?!!report.outputs:report.outputs?Object.values(report.outputs).some(n=>n>0):report.plots>0;
 export async function mountPrivatePineRuntime(root,{client,owner,isCurrent,requestPine}){
