@@ -2,7 +2,7 @@ import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=18-shared-drawings';
 import {createDrawingCoordinator} from './owner-drawing-port.mjs?v=2-shared-pane';
 import {createDrawingStore} from './owner-drawing-store.mjs?v=16-drawing-groups';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=45-indicator-parameters';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=46-indicator-intervals';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
@@ -28,7 +28,10 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  let pineEnabled=false,pineReady=false,pineSequence=0;const pinePending=new Map();
  function pineRequest(op,draft){if(!granted||!pineEnabled||!pineReady||!frame?.contentWindow)return Promise.reject(Error('Pine runtime unavailable.'));if(pinePending.size>=8)return Promise.reject(Error('Pine request limit reached.'));const id=++pineSequence;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pinePending.delete(id);reject(Error('Pine calculation timed out.'));},70000);pinePending.set(id,{resolve,reject,timer});frame.contentWindow.postMessage({type:'psp-pine-request',nonce:frameNonce,id,op,draft:{id:draft.id,source:draft.source,input_overrides:draft.input_overrides,display_settings:draft.display_settings,hidden:draft.hidden}},'*');});}
  let epoch=0,granted=false,owner=null,bridge=null,editorDispose=null,frame=null,timer=null,closed=false,checking=false,abort=null,authSubscription=null,editorLoading=false,frameNonce=null,resizeDrag=null;
- function collapseEditor(){editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
+ // A settings dialog opened from the chart legend needs its editor mounted, not shown.
+ function leaveSettings(){if(editor.classList.contains('settings-only')){editor.classList.remove('settings-only');editor.hidden=true;}}
+ editor.addEventListener('psp-pine-legend-done',leaveSettings);
+ function collapseEditor(){editor.classList.remove('settings-only');editor.hidden=true;resize.hidden=expand.hidden=true;toggle.setAttribute('aria-expanded','false');doc.getElementById('editor-chevron').textContent='⌃';}
  function sizeEditor(value){editor.style.height=Math.max(100,Math.min(win.innerHeight-100,value))+'px';}
  const archiveBridge=createOwnerArchiveBridge({client,readCentral:args=>centralEnabled?requestCentralNativeOlder({client,request,...args}):null});
  let seedRequest=null,lastSeedId=0;
@@ -79,7 +82,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){if(event.data.resolution!==primaryResolution)syncPane(pane);return;}
   }
   if(!granted||!frame||event.source!==frame.contentWindow||event.origin!=='null'||event.data?.nonce!==frameNonce)return;
-  if(pineEnabled&&event.data.type==='psp-pine-legend-action'&&typeof event.data.id==='string'&&['settings','more','remove'].includes(event.data.action)){const detail={id:event.data.id,action:event.data.action},n=epoch,id=owner;void (async()=>{if(editor.hidden)toggle.click();await mountEditor();for(let i=0;i<40&&editorLoading;i++)await new Promise(r=>setTimeout(r,50));if(active(n,id)&&editorDispose)editor.dispatchEvent(new CustomEvent('psp-pine-legend-action',{detail}));})();return;}
+  if(pineEnabled&&event.data.type==='psp-pine-legend-action'&&typeof event.data.id==='string'&&['settings','source','remove'].includes(event.data.action)){const detail={id:event.data.id,action:event.data.action},n=epoch,id=owner;void (async()=>{const open=!editor.hidden;if(detail.action==='source'){if(!open)toggle.click();}else if(!open)editor.classList.add('settings-only');editor.hidden=false;await mountEditor();for(let i=0;i<40&&editorLoading;i++)await new Promise(r=>setTimeout(r,50));if(active(n,id)&&editorDispose)editor.dispatchEvent(new CustomEvent('psp-pine-legend-action',{detail}));else leaveSettings();})();return;}
   if(pineEnabled&&event.data.type==='psp-pine-ready'){pineReady=true;void mountEditor();return;}
   if(pineEnabled&&event.data.type==='psp-pine-runtime-error'&&typeof event.data.error==='string'){editor.dispatchEvent(new CustomEvent('psp-pine-runtime-error',{detail:event.data.error.slice(0,240)}));return;}
   if(pineEnabled&&event.data.type==='psp-pine-alert'&&event.data.alert&&typeof event.data.alert==='object'){editor.dispatchEvent(new CustomEvent('psp-pine-alert',{detail:event.data.alert}));return;}
@@ -180,7 +183,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   editor.hidden=false;resize.hidden=expand.hidden=false;toggle.setAttribute('aria-expanded','true');doc.getElementById('editor-chevron').textContent='⌄';
   await mountEditor();
  };
- async function mountEditor(){if(!granted||editorLoading||editorDispose||pineEnabled&&!pineReady)return;const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';try{const mod=pineEnabled?await import('/development/pine-workspace/runtime-workspace.mjs?v=7-legend'):await loadEditor();if(!active(n,id))return;editor.replaceChildren();const args={client,owner:id,isCurrent:()=>active(n,id),requestPine:pineRequest};const dispose=pineEnabled?await mod.mountPrivatePineRuntime(editor,args):await mod.mountPrivateScriptStorage(editor,args);if(!active(n,id)){dispose();return;}editorDispose=dispose;}catch{if(active(n,id))editor.textContent='Private editor unavailable. Reopen to retry.';}finally{if(n===epoch)editorLoading=false;}}
+ async function mountEditor(){if(!granted||editorLoading||editorDispose||pineEnabled&&!pineReady)return;const n=epoch,id=owner;editorLoading=true;editor.textContent='Opening private editor…';try{const mod=pineEnabled?await import('/development/pine-workspace/runtime-workspace.mjs?v=9-legend'):await loadEditor();if(!active(n,id))return;editor.replaceChildren();const args={client,owner:id,isCurrent:()=>active(n,id),requestPine:pineRequest};const dispose=pineEnabled?await mod.mountPrivatePineRuntime(editor,args):await mod.mountPrivateScriptStorage(editor,args);if(!active(n,id)){dispose();return;}editorDispose=dispose;}catch{if(active(n,id))editor.textContent='Private editor unavailable. Reopen to retry.';}finally{if(n===epoch)editorLoading=false;}}
 
  fullscreen.onclick=async()=>{if(!granted)return;try{if(doc.fullscreenElement)await doc.exitFullscreen();else await workspace.requestFullscreen();}catch{}};
  retry.onclick=()=>void start();
