@@ -243,7 +243,15 @@ var ready=r.status==='ready'||r.status==='downloaded';
 return '<div class="eaiP-card"><div class="eaiP-head"><div><div class="eaiP-kicker">'+safe(r.ea_indicator_products?.platform||'MT5')+' · PRIVATE LICENSE</div><h3>'+safe(r.ea_indicator_products?.title||'PipSePaisa Indicator')+'</h3></div><span class="eaiP-status '+safe(r.status)+'">'+safe(label(r.status))+'</span></div><div class="eaiP-meta">'+safe(r.broker)+' · Account '+safe(r.trading_account_id)+'<br>Submitted '+safe(fmt(r.created_at))+' · Updated '+safe(fmt(r.updated_at))+'</div><div class="eaiP-bar"><span style="width:'+progress(r.status)+'%"></span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="eaiP-btn secondary" onclick="PSPEAIndicator.track(\''+safe(r.id)+'\')">Track Application</button>'+(ready?'<button type="button" class="eaiP-btn" onclick="PSPEAIndicator.download(\''+safe(r.id)+'\')">↓ Download EX File</button>':r.status==='rejected'?'<button type="button" class="eaiP-btn" onclick="PSPEAIndicator.request(\''+safe(r.product_id)+'\')">Correct & Resubmit</button>':'')+'</div></div>';
 }).join('')+'</div>';
 }
-api.load=async function(){var result=await oldLoad.apply(api,arguments);await syncData();return result};
+var chartApplicationOpened=false;
+api.load=async function(){
+ var result=await oldLoad.apply(api,arguments);await syncData();
+ if(!chartApplicationOpened&&/^\/eaindicator\/?$/.test(location.pathname)&&new URLSearchParams(location.search).get('apply')==='p-plus-matrix-pro-mt5'){
+  var product=api._getCatalog().find(function(x){return x.slug==='p-plus-matrix-pro-mt5'&&x.status==='published'});
+  if(product){chartApplicationOpened=true;await api.request(product.id);}
+ }
+ return result;
+};
 api.detail=function(id){oldDetail.apply(api,arguments);var req=P.requests.find(function(x){return x.product_id===id&&x.status!=='rejected'});var b=document.querySelector('#eaiModalBack .eai-request-btn.secondary');if(req&&b){var ready=['ready','downloaded'].includes(req.status);b.textContent=ready?'Download My Licensed File':'Track My Application';b.onclick=function(){ready?api.download(req.id):api.track(req.id)}}};
 function popup(content,cls){
 d('eaiModalBack')?.remove();
