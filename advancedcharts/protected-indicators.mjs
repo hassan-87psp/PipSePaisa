@@ -1,6 +1,6 @@
 // The premium indicator library of the chart. Scripts and calculation stay on the server: this module lists what the account may use,
 // sends access requests, relays calculations, applies the account's own style to the returned drawings and stores its settings.
-import {renderInputSettings} from '/development/pine-workspace/indicator-settings.mjs';
+import {renderInputSettings} from '../development/pine-workspace/indicator-settings.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,HEX=/^#[0-9a-f]{6}$/i;
 export const TIMEFRAMES=[['1','1m'],['2','2m'],['3','3m'],['5','5m'],['10','10m'],['15','15m'],['20','20m'],['30','30m'],['45','45m'],['60','1h'],['120','2h'],['180','3h'],['240','4h'],['360','6h'],['480','8h'],['720','12h'],['D','1D'],['W','1W'],['M','1M']];
 const GROUPS={boxes:['Zones',['bgcolor','border_color','text_color']],lines:['Lines',['color']],labels:['Labels',['color','textcolor']],shapes:['Markers',[]],tables:['Panels',null],fills:['Fills',null],linefills:['Line fills',['color']],polylines:['Shapes',['line_color','fill_color']],backgrounds:['Background',null],barColors:['Candle colours',null]};
@@ -21,38 +21,56 @@ export function styled(result,settings,resolution){
  return out;
 }
 const STATES={open:['Add to Chart','add'],approved:['Add to Chart','add'],locked:['Request Access','request'],pending:['Pending Approval',null],expired:['Request Access','request'],rejected:['Not approved',null],revoked:['Access ended',null]},NOTES={expired:'Your access has expired.',rejected:'Your request was not approved.',revoked:'An administrator ended your access.'};
+const pagePreviewId=globalThis.crypto?.randomUUID?.();
+const previewSlot='psp-p-plus-preview-on-chart',getIndicator='/eaindicator/?apply=p-plus-matrix-pro-mt5';
 export function createProtectedRelay({offered=true,call,rpc,scripts,runScript,requestPine,post,isCurrent,doc}){
- const jobs=new Map(),meta=new Map(),shown=new Map();let closed=false,library=[],own=[],active=new Map(),dialog=null,loaded=0,notice='';
+ const jobs=new Map(),meta=new Map(),shown=new Map(),offers=new Set(),timers=new Map(),cutoffs=new Map(),ended=new Set();let banner=null;let closed=false,library=[],own=[],active=new Map(),dialog=null,loaded=0,notice='';
  const live=()=>!closed&&isCurrent(),usable=r=>r.state==='open'||r.state==='approved',titleOf=id=>library.find(r=>r.id===id)?.title??'Indicator';
- async function refresh(){const [rows,mine]=await Promise.all([offered?rpc('psp_protected_library_v1',{}):[],scripts().catch(()=>[])]);if(!live())return;library=(Array.isArray(rows)?rows:[]).filter(r=>UUID.test(r?.id)&&typeof r.title==='string'&&Object.hasOwn(STATES,r.state));own=mine;loaded=Date.now();for(const id of [...active.keys()])if(!library.some(r=>r.id===id&&usable(r)))drop(id);await publish();}
+ async function refresh(){const [rows,mine,available]=await Promise.all([offered?rpc('psp_protected_library_v1',{}):[],scripts().catch(()=>[]),offered&&pagePreviewId?rpc('psp_premium_preview_offer_v1',{}).catch(()=>[]):[]]);if(!live())return;library=(Array.isArray(rows)?rows:[]).filter(r=>UUID.test(r?.id)&&typeof r.title==='string'&&Object.hasOwn(STATES,r.state));offers.clear();if(Array.isArray(available))for(const id of available)if(UUID.test(id))offers.add(id);own=mine;loaded=Date.now();for(const id of [...active.keys()])if(!library.some(r=>r.id===id&&(usable(r)||offers.has(id))))drop(id);await publish();}
  function publish(){
-  const row=r=>{const on=active.has(r.id)&&usable(r),[button,action]=on?['On chart',null]:STATES[r.state];return {id:r.id,title:r.title,state:r.state,locked:!usable(r),note:[notice&&notice.id===r.id?notice.text:NOTES[r.state],r.description,r.category].filter(Boolean).join(' · ').slice(0,400),button,action};};
+  const row=r=>{const on=active.has(r.id),[button,action]=on?['On chart',null]:offers.has(r.id)&&!usable(r)?ended.has(r.id)?['Get Access','request']:['Try P+','add']:STATES[r.state];return {id:r.id,title:r.title,state:r.state,locked:!usable(r),note:[notice&&notice.id===r.id?notice.text:NOTES[r.state],r.description,r.category].filter(Boolean).join(' · ').slice(0,400),button,action};};
   return requestPine('library',{items:{scripts:own.map(s=>({id:s.id,title:s.name,state:'own',locked:false,note:'Private to you. Edit it in the Pine Editor.',button:s.enabled?'On chart':'Add to Chart',action:s.enabled?null:'script'})),...(offered?{premium:library.map(row),approved:library.filter(r=>r.state==='approved').map(row)}:{})}}).catch(()=>{});
  }
  const show=id=>requestPine('protected-apply',{id:'protected:'+id,protected:id,name:titleOf(id),input_overrides:active.get(id).inputs});
  const store=(id,on)=>rpc('psp_protected_indicator_preferences_v1',{p_indicator:id,p_settings:on?active.get(id):null,p_on_chart:on});
- function drop(id){active.delete(id);meta.delete(id);shown.delete(id);if(dialog?.dataset.indicator===id)dialog.close();void requestPine('remove',{id:'protected:'+id}).catch(()=>{});}
- async function start(){try{await refresh();for(const r of library)if(live()&&usable(r)&&r.on_chart===true&&active.size<10){active.set(r.id,cleanSettings(r.settings));await show(r.id);}if(live())await publish();}catch{/* the chart works without the library */}}
+ function clearClock(id){clearTimeout(timers.get(id));timers.delete(id);}
+ function remember(id){try{id?doc.defaultView.sessionStorage.setItem(previewSlot,id):doc.defaultView.sessionStorage.removeItem(previewSlot);}catch{}}
+ function remembered(){try{return doc.defaultView.sessionStorage.getItem(previewSlot);}catch{return null;}}
+ function showOffer(id){
+  banner?.remove();
+  const box=banner=doc.createElement('aside');box.setAttribute('role','status');
+  box.style.cssText='position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:10010;width:max-content;max-width:90vw;display:flex;align-items:center;flex-wrap:wrap;gap:10px;background:#1c1e25;color:white;padding:12px;border:1px solid #444;border-radius:8px;font:14px system-ui';
+  const msg=doc.createElement('span');msg.textContent='Request access to use P+.';
+  const link=doc.createElement('a');link.textContent='Get Access';link.href=getIndicator;link.style.color='#ffba81';
+  const close=doc.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>{drop(id);remember(null);box.remove();if(banner===box)banner=null;};
+  box.append(msg,link,close);doc.body.append(box);
+ }
+ function expire(id){if(!active.has(id)||ended.has(id))return;ended.add(id);drop(id);if(live()){showOffer(id);void publish();}}
+ function arm(id,ms){const end=Math.min(cutoffs.get(id)??Infinity,performance.now()+ms);cutoffs.set(id,end);clearClock(id);if(end<=performance.now()){expire(id);return false;}timers.set(id,setTimeout(()=>expire(id),end-performance.now()));return true;}
+ function drop(id){clearClock(id);active.delete(id);meta.delete(id);shown.delete(id);if(dialog?.dataset.indicator===id)dialog.close();void requestPine('remove',{id:'protected:'+id}).catch(()=>{});}
+ async function start(){try{await refresh();for(const r of library)if(live()&&usable(r)&&r.on_chart===true&&active.size<10){active.set(r.id,cleanSettings(r.settings));await show(r.id);}const saved=library.find(r=>r.id===remembered()&&offers.has(r.id)&&!usable(r));if(live()&&saved&&active.size<10){active.set(saved.id,cleanSettings(saved.settings));await show(saved.id);}if(live())await publish();}catch{/* the chart works without the library */}}
  async function act(id,action){
   notice='';try{
    if(action==='script')await runScript(id);
+   else if(action==='request'&&offers.has(id)){if(live())doc.defaultView.location.assign(getIndicator);return;}
    else if(action==='request'){const state=await rpc('psp_protected_indicator_request_v1',{p_indicator:id});const r=library.find(x=>x.id===id);if(r&&Object.hasOwn(STATES,state))r.state=state;}
-   else if(action==='add'){const r=library.find(x=>x.id===id&&usable(x));if(!r)return;if(active.size>=10)throw Error('Ten indicators are already on the chart.');if(!active.has(id))active.set(id,cleanSettings(r.settings));await show(id);await store(id,true);}
+   else if(action==='add'){const r=library.find(x=>x.id===id&&(usable(x)||offers.has(id)));if(!r||ended.has(id)&&!usable(r))return;if(active.size>=10)throw Error('Ten indicators are already on the chart.');if(!active.has(id))active.set(id,cleanSettings(r.settings));await show(id);if(usable(r))await store(id,true);else remember(id);}
   }catch(e){notice={id,text:action==='add'&&active.has(id)?'On the chart, but this choice could not be saved.':e?.message==='Ten indicators are already on the chart.'?e.message:'This did not work. Please try again.'};}
   if(live()){if(action==='add'&&!notice)return publish();const keep=notice;await refresh().catch(()=>publish());if(keep){notice=keep;await publish();}}
  }
  async function run(m){
   if(!Number.isSafeInteger(m.id)||jobs.size>=12||!m.query||!UUID.test(m.query.id)||!active.has(m.query.id))return;const ctl=new AbortController(),{id,symbol,resolution,tag}=m.query;jobs.set(m.id,ctl);let out;
-  const send=withTag=>call({op:'run',id,symbol,resolution,inputs:active.get(id).inputs,...(withTag&&tag?{tag}:{})},AbortSignal.any([ctl.signal,AbortSignal.timeout(60000)]));
+  const preview=offers.has(id)&&!library.some(x=>x.id===id&&usable(x));
+  const send=withTag=>call({op:'run',id,symbol,resolution,inputs:active.get(id).inputs,...(preview?{previewPage:pagePreviewId}:{}),...(withTag&&tag?{tag}:{})},AbortSignal.any([ctl.signal,AbortSignal.timeout(60000)]));
   try{
    let r=await send(true);
    // A new version can rename or remove an input. Only the choices that still exist are kept.
    if(r.status===400&&Array.isArray(r.body?.inputs)&&active.has(id)){const s=active.get(id),defs=r.body.inputs;s.inputs=Object.fromEntries(Object.entries(s.inputs).filter(([k,v])=>{const d=defs.find(x=>x.key===k);return d&&typeof v===typeof d.def&&(!d.options||d.options.includes(v));}));void store(id,true).catch(()=>{});r=await send(false);}
-   if(r.status===200&&active.has(id)){if(r.body.inputs)meta.set(id,r.body.inputs);if(r.body.result)shown.set(id,r.body.result);out={ok:true,result:{tag:r.body.tag,...(r.body.result?{result:styled(r.body.result,active.get(id),resolution)}:{})}};}
+   if(r.status===200&&active.has(id)){if(preview&&Number.isFinite(r.body.previewRemainingMs)&&!arm(id,r.body.previewRemainingMs))return;if(r.body.inputs)meta.set(id,r.body.inputs);if(r.body.result)shown.set(id,r.body.result);out={ok:true,result:{tag:r.body.tag,...(r.body.result?{result:styled(r.body.result,active.get(id),resolution)}:{})}};}
    else out={ok:false,denied:r.status===403,error:typeof r.body?.error==='string'?r.body.error:'Indicator unavailable'};
   }catch{out={ok:false,error:'Indicator server not reachable. It retries by itself.'};}
   finally{jobs.delete(m.id);}
-  if(!live()||ctl.signal.aborted)return;post({type:'psp-protected-result',id:m.id,...out});if(out.denied){active.delete(id);meta.delete(id);shown.delete(id);if(dialog?.dataset.indicator===id)dialog.close();void refresh().catch(()=>{});}
+  if(!live()||ctl.signal.aborted||ended.has(id))return;post({type:'psp-protected-result',id:m.id,...out});if(out.denied){if(preview){expire(id);return;}active.delete(id);meta.delete(id);shown.delete(id);if(dialog?.dataset.indicator===id)dialog.close();void refresh().catch(()=>{});}
  }
  // Inputs, Style and Visibility of one indicator. Nothing changes before Apply.
  function settings(id){
@@ -77,7 +95,7 @@ export function createProtectedRelay({offered=true,call,rpc,scripts,runScript,re
   if(m.type==='psp-protected-request')void run(m);
   else if(m.type==='psp-protected-cancel')jobs.get(m.id)?.abort();
   else if(m.type==='psp-library'){if(m.action===undefined){if(Date.now()-loaded>3000)void refresh().catch(()=>{});}else if(UUID.test(m.id)&&['add','request','script'].includes(m.action))void act(m.id,m.action);}
-  else if(m.type==='psp-protected-legend-action'){const id=String(m.id).replace(/^protected:/,'');if(m.action==='settings')settings(id);else if(m.action==='remove'&&active.has(id)){drop(id);const r=library.find(x=>x.id===id);void store(id,false).catch(()=>{}).then(()=>refresh()).catch(()=>{});if(r)r.on_chart=false;void publish();}}
+  else if(m.type==='psp-protected-legend-action'){const id=String(m.id).replace(/^protected:/,'');if(m.action==='settings')settings(id);else if(m.action==='remove'&&active.has(id)){drop(id);if(remembered()===id)remember(null);const r=library.find(x=>x.id===id);void store(id,false).catch(()=>{}).then(()=>refresh()).catch(()=>{});if(r)r.on_chart=false;void publish();}}
  }
- return {start,message,refresh,close(){closed=true;for(const c of jobs.values())c.abort();jobs.clear();meta.clear();shown.clear();active=new Map();library=own=[];dialog?.remove();dialog=null;}};
+ return {start,message,refresh,close(){closed=true;for(const id of timers.keys())clearClock(id);banner?.remove();for(const c of jobs.values())c.abort();jobs.clear();meta.clear();shown.clear();active=new Map();library=own=[];dialog?.remove();dialog=null;}};
 }
