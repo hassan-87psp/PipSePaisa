@@ -1,8 +1,9 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
 import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=18-drawing-tools';
 import {createDrawingCoordinator} from './owner-drawing-port.mjs?v=18-drawing-tools';
-import {createDrawingStore} from './owner-drawing-store.mjs?v=18-drawing-tools';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=48-gold-focus';
+import {createDrawingStore} from './owner-drawing-store.mjs?v=19-professional-text';
+import {backgroundAlertRequest} from './owner-background-alerts.mjs?v=1';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=50-background-alerts';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';
@@ -70,6 +71,12 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
   finally{if(unifiedRequests.get(pane)===job)unifiedRequests.delete(pane);}
  }
  function chartMessage(event){
+  if(granted&&event.origin==='null'&&event.data?.type==='psp-background-alert-request'){
+   const pane=[frame,...extraFrames].find(p=>p&&p.contentWindow===event.source),nonce=pane===frame?frameNonce:paneNonces.get(pane),m=event.data;
+   if(!pane||!nonce||m.nonce!==nonce||typeof m.requestId!=='string'||m.requestId.length>80)return;
+   const n=epoch,id=owner,alive=()=>active(n,id)&&pane.isConnected&&(pane===frame?frameNonce:paneNonces.get(pane))===nonce;
+   void backgroundAlertRequest({client,request,base:BASE,key:KEY,owner:id,isCurrent:alive},m).then(result=>{if(alive())pane.contentWindow.postMessage({type:'psp-background-alert-result',nonce,requestId:m.requestId,...result},'*');});return;
+  }
   if(granted&&event.origin==='null'&&['psp-unified-gold-request','psp-unified-gold-cancel'].includes(event.data?.type)){
    const pane=[frame,...extraFrames].find(p=>p&&p.contentWindow===event.source),nonce=pane===frame?frameNonce:paneNonces.get(pane);
    if(pane&&nonce&&event.data.nonce===nonce)void unifiedHistory(event,pane,nonce);return;
