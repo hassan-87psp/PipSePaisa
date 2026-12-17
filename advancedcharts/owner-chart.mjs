@@ -1,8 +1,8 @@
 import {createOwnerArchiveBridge} from './owner-archive-bridge.mjs?v=4-catalogue';
-import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=18-shared-drawings';
-import {createDrawingCoordinator} from './owner-drawing-port.mjs?v=2-shared-pane';
-import {createDrawingStore} from './owner-drawing-store.mjs?v=16-drawing-groups';
-import {createOwnerPreferences} from './owner-preferences.mjs?v=46-indicator-intervals';
+import {prepareDrawingFrame} from './owner-drawing-bridge.mjs?v=19-position-tools';
+import {createDrawingCoordinator} from './owner-drawing-port.mjs?v=3-position-tools';
+import {createDrawingStore} from './owner-drawing-store.mjs?v=17-position-tools';
+import {createOwnerPreferences} from './owner-preferences.mjs?v=47-position-tools';
 import {mountGoldHistory,requestCentralNativeOlder,requestCentralNativeSeed,requestAutomaticGoldHistory} from './gold-history-bridge.mjs?v=24-auto-gold';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const BASE='https://etfolhinohgmskbfjoyh.supabase.co';

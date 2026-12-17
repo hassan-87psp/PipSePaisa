@@ -7,7 +7,7 @@ export const ORIGIN='https://www.pipsepaisa.com';
 const API='https://pipsepaisa-api.vercel.app/api/private-chart';
 const WIDTH={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000};
 const INSTRUMENTS=[
- {name:'XAUUSD',type:'Metals',description:'Gold / US Dollar',isActive:true,digits:2,base:3690,step:1.6},
+ {name:'XAUUSD',type:'Metals',description:'Gold / US Dollar',isActive:true,digits:2,tickSize:.01,contractSize:100,currency:'USD',base:3690,step:1.6},
  {name:'XAGUSD',type:'Metals',description:'Silver / US Dollar',isActive:true,digits:3,base:43.2,step:.03},
  {name:'EURUSD',type:'Forex',description:'Euro / US Dollar',isActive:true,digits:5,base:1.172,step:.0002},
  {name:'GBPUSD',type:'Forex',description:'British Pound / US Dollar',isActive:true,digits:5,base:1.335,step:.0003},
