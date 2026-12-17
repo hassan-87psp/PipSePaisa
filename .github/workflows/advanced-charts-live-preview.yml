@@ -66,6 +66,7 @@ jobs:
       - run: node tests/private-candle-countdown-browser.mjs
       - run: node tests/private-drawing-tools-browser.mjs
       - run: node tests/private-drawing-interaction-browser.mjs
+      - run: node tests/private-drawing-axis-browser.mjs
       - run: node tests/private-shared-stream-browser.mjs
       - run: node tests/private-replay-journal-browser.mjs
       - run: node tests/private-mobile-drawing-browser.mjs
