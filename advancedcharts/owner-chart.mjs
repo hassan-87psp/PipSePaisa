@@ -17,7 +17,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
  let extraFrames=[],gridEpoch=0,gridAbort=null,primaryResolution=null;const paneNonces=new Map(),paneBridges=new Map(),syncTimeframe=doc.getElementById('sync-timeframe');
  function syncPane(pane){const nonce=paneNonces.get(pane);if(granted&&!historyDispose&&syncTimeframe?.checked&&nonce&&primaryResolution&&pane.isConnected)pane.contentWindow.postMessage({type:'psp-chart-sync-timeframe',nonce,resolution:primaryResolution},'*');}
  if(syncTimeframe)syncTimeframe.onchange=()=>{for(const pane of extraFrames)syncPane(pane);saveShell();};
- let coordinator=null,sharedDrawingSupport=false,restoringShell=false;
+ let coordinator=null,sharedDrawingSupport=false,streamSharing=false,restoringShell=false;
  function shellKey(){return 'psp-private-chart-shell-v1:'+owner;}
  function saveShell(){if(!granted||!owner||restoringShell||historyDispose)return;try{win.localStorage.setItem(shellKey(),JSON.stringify({grid:[1,2,4].includes(Number(layout?.value))?Number(layout.value):1,sync:syncTimeframe?.checked===true}));}catch{}}
  async function restoreShell(){if(!layout||!granted)return;let value;try{const raw=win.localStorage.getItem(shellKey());if(raw&&raw.length<256)value=JSON.parse(raw);}catch{}if(!value||![1,2,4].includes(value.grid))return;restoringShell=true;try{if(syncTimeframe)syncTimeframe.checked=value.sync===true;layout.value=String(value.grid);if(value.grid!==1)await changeGrid();}finally{restoringShell=false;}}
@@ -77,6 +77,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
     if(alive())pane.contentWindow.postMessage({type:'psp-preferences-result',nonce,requestId:event.data.requestId,...result},'*');return;
    }
   }
+  if(granted&&event.origin==='null'&&event.data?.type==='psp-stream-want'){const pane=extraFrames.find(p=>p.contentWindow===event.source),nonce=paneNonces.get(pane);if(pane&&nonce&&event.data.nonce===nonce)shareStream(pane,nonce);return;}
   if(granted&&event.origin==='null'&&event.data?.type==='psp-chart-timeframe'){
    const pane=extraFrames.find(p=>p.contentWindow===event.source),nonce=paneNonces.get(pane);
    if(pane&&paneBridges.has(pane)&&nonce&&event.data.nonce===nonce){if(event.data.resolution!==primaryResolution)syncPane(pane);return;}
@@ -143,7 +144,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    const nonce=win.crypto.randomUUID();const {id,payload}=await call('workspace',nonce,local.signal);
    if(n!==epoch||closed)return;
    if(!validWorkspace(payload,nonce))throw Error('Invalid protected workspace response.');
-   owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;pineEnabled=payload.html.includes('<meta name="psp-pine-runtime-v1" content="1">');sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');
+   owner=id;granted=true;centralEnabled=payload.centralHistoryAvailable===true;frameNonce=nonce;pineEnabled=payload.html.includes('<meta name="psp-pine-runtime-v1" content="1">');sharedDrawingSupport=payload.html.includes('psp-shared-drawings-v1');streamSharing=payload.html.includes('psp-shared-stream-v1');
    frame=doc.createElement('iframe');frame.title='Private PipSePaisa Advanced Charts';frame.setAttribute('sandbox','allow-scripts allow-popups');frame.setAttribute('allowfullscreen','');frame.referrerPolicy='no-referrer';
    host.append(frame);
    if(sharedDrawingSupport)coordinator=createDrawingCoordinator({store:createDrawingStore(client),owner:id,isCurrent:()=>active(n,id)});
@@ -152,6 +153,8 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
    timer=setTimeout(heartbeat,15000);void restoreShell();
   }catch(e){if(n===epoch&&!closed){destroy(e.message||'Secure workspace unavailable.',!!e.signIn);if(e.sessionTimeout){login.hidden=false;retry.hidden=false;}}}
  }
+ // One provider connection for the whole workspace: the first chart serves the others through a private port.
+ function shareStream(pane,nonce){if(!streamSharing||!frame?.contentWindow||!pane.contentWindow)return;const channel=new win.MessageChannel();frame.contentWindow.postMessage({type:'psp-stream-serve',nonce:frameNonce},'*',[channel.port1]);pane.contentWindow.postMessage({type:'psp-stream-join',nonce},'*',[channel.port2]);}
  async function changeGrid(){
   if(!granted||closed||historyDispose||!layout||!gridStatus)return;
   const count=Number(layout.value);if(![1,2,4].includes(count))return;
@@ -168,7 +171,7 @@ export function mountOwnerChart({client,request=fetch,doc=document,win=window,pr
     const {nonce,id:actual,payload}=candidates[i-1];
     if(!valid())return;
     if(actual!==id||!validWorkspace(payload,nonce))throw Error('Additional pane authorization failed');
-    const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);
+    const pane=doc.createElement('iframe');pane.title='Analysis chart '+(i+1);pane.setAttribute('sandbox','allow-scripts allow-popups');pane.referrerPolicy='no-referrer';const shared=sharedDrawingSupport&&payload.html.includes('psp-shared-drawings-v1')&&coordinator;pane.dataset.analysisOnly=String(!shared);pane.name='psp-extra-chart';
     // Secondary panes receive drawing-only ports and separately scoped preferences, never credentials.
     extraFrames.push(pane);paneNonces.set(pane,nonce);pane.addEventListener('load',()=>{if(valid())syncPane(pane);},{once:true});host.append(pane);if(shared)paneBridges.set(pane,prepare({frame:pane,client,owner:id,isCurrent:()=>active(n,id)&&paneNonces.get(pane)===nonce&&pane.isConnected,nonce,coordinator,sourceUrl:new URL('/advanced-chart-preview/',win.location.href).href,windowObject:win}));pane.srcdoc=payload.html;
    }

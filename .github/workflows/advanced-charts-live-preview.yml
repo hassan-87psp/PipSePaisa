@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: 735acc18d54e474db263373d81b27334768982fb
+          ref: c716c6afbd0d3808df189bcb9a28c71ba32eed36
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
@@ -58,6 +58,7 @@ jobs:
       - run: node tests/private-candle-countdown-browser.mjs
       - run: node tests/private-drawing-tools-browser.mjs
       - run: node tests/private-drawing-interaction-browser.mjs
+      - run: node tests/private-shared-stream-browser.mjs
       - run: node tests/private-integrated-pane-browser.mjs
       - run: node tests/private-workspace-response-browser.mjs
       - run: node tests/private-viewport-stream-browser.mjs
