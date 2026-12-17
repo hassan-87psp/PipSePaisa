@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
-import {createProtectedRelay} from '../advancedcharts/protected-indicators.mjs';
+import {createProtectedRelay,cleanSettings,styled} from '../advancedcharts/protected-indicators.mjs';
 
 const id='44444444-4444-4444-8444-444444444444';
 function node(tag){return {tag,style:{},children:[],append(...x){this.children.push(...x);},setAttribute(){},remove(){this.removed=true;}};}
@@ -29,4 +29,14 @@ test('approved members run without a preview token or removal timer',async()=>{
  const {relay,calls,ops}=fixture('approved');
  try{await relay.start();click(relay);await wait(1);calculate(relay);await wait(30);assert.equal(calls[0].previewPage,undefined);assert.equal(ops.some(x=>x.op==='remove'),false);}
  finally{relay.close();}
+});
+
+test('hide P+ labels and zone captions without removing zones, lines, candles or panel',()=>{
+ const source={"plots":[],"candles":[],"boxes":[{"id":"z","text":"P+ Buying Zone","bgcolor":"#ff00ff"}],"labels":[{"id":"l","text":"P+"}],"lines":[{"id":"ln"}],"tables":[{"id":"panel"}],"barColors":[{"id":"bar"}]};
+ const saved=JSON.parse(JSON.stringify(cleanSettings({groups:{labels:{visible:false}}})));
+ for(const timeframe of ['1','60']){const out=styled(source,saved,timeframe);
+  assert.deepEqual(out.labels,[]);assert.deepEqual(out.boxes,[{...source.boxes[0],text:''}]);
+  for(const key of ['lines','tables','barColors','candles'])assert.deepEqual(out[key],source[key]);
+ }
+ assert.equal(source.boxes[0].text,'P+ Buying Zone');assert.deepEqual(styled(source,cleanSettings({}),'1').labels,source.labels);
 });
