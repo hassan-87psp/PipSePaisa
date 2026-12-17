@@ -606,6 +606,7 @@ select option{background:#0f1729;color:#e8eaf0}
       <div class="menu-item" data-page="news" onclick="showPage('news', this)"><span class="menu-icon">📰</span>News & Events</div>
       <div class="menu-item" data-page="adsignals" onclick="showPage('adsignals', this)"><span class="menu-icon">📊</span>Signals</div>
       <div class="menu-item" data-page="adcharts" onclick="showPage('adcharts', this)"><span class="menu-icon">📈</span>Charts</div>
+      <button type="button" class="menu-item" id="psp-indicators-nav" data-page="premiumindicators" hidden style="width:100%;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer"><span class="menu-icon">◈</span>Indicator Management</button>
       <div class="menu-item" data-page="articles" onclick="showPage('articles', this)"><span class="menu-icon">📖</span>Articles</div>
       <div class="menu-item" data-page="adbanners" onclick="showPage('adbanners', this)"><span class="menu-icon">🖼️</span>Banners</div>
       <div class="menu-item" data-page="community" onclick="showPage('community', this)"><span class="menu-icon">👥</span>Community</div>
@@ -662,6 +663,8 @@ select option{background:#0f1729;color:#e8eaf0}
       <div class="page active" id="page-dashboard" aria-label="Admin Command Center"></div>
       
       <!-- ========== USERS ========== -->
+      <style>#psp-indicators-nav[hidden]{display:none!important}</style>
+      <div class="page" id="page-premiumindicators"></div>
       <div class="page" id="page-users">
         <div class="stats-grid">
           <div class="stat-card"><div class="stat-header"><div class="stat-icon blue">👥</div><span class="stat-tag">Total</span></div><div class="stat-label">All Users</div><div class="stat-value" id="usersAllCount">0</div></div>
@@ -1899,7 +1902,7 @@ async function pspCreateNotificationAndPush(title, body, type, actionLink, audie
 <script defer src="/admin-workspaces-v440.js?v=20261003-v445-users-scroll"></script>
 <script defer src="admin-account-verification-v49.js?v=20261031-v508-indicator-proof"></script>
 <script defer src="/admin-dashboard-v181.js?v=20261102-v539-startup"></script>
-<script defer src="/admin-suite-v90.js?v=20261002-v440-on-demand"></script>
+<script defer src="/admin-suite-v90.js?v=20261217-premium-indicators"></script>
 
 
 <script id="pspV129CourseWorkspace">
@@ -2035,5 +2038,6 @@ window.addEventListener('load',function(){
 <script defer src="/psp-youtube-links-v1.js?v=20261030-v1"></script>
 
 <script defer src="/admin-eai-inline-correction-v512.js?v=20261031-v525-reject-presets"></script>
+<script defer src="/admin-premium-indicators-v1.js?v=1"></script>
 </body>
 </html>

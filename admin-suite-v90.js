@@ -65,7 +65,7 @@ window.v90RefreshPage=refreshPage;
 var GROUPS=[
  ['Overview',['dashboard','revenue']],
  ['Members & Access',['users','verification','paymentreqs','course-enrollments','courses','subscriptions','payments']],
- ['Trading & Content',['trades','adsignals','adcharts','articles','news','newshub','adbanners','community','quiz']],
+ ['Trading & Content',['trades','adsignals','adcharts','premiumindicators','articles','news','newshub','adbanners','community','quiz']],
  ['Communication',['messages','chats','notifications','emails']],
  ['Growth & Team',['linkmanager','teamaccess','mentoraccess','accesssettings']],
  ['System',['sitetabs','admintabs','logs','settings','profile']]

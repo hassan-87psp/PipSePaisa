@@ -9,6 +9,8 @@ on:
       - 'tests/private-integrated-pane-browser.mjs'
       - 'tests/workspace-evidence-fixture.mjs'
       - 'tests/private-*-browser.mjs'
+      - 'admin-premium-indicators-v1.js'
+      - 'tests/premium-indicator-admin-browser.mjs'
       - 'tests/advanced-charts-preview.test.cjs'
       - '.github/workflows/advanced-charts-live-preview.yml'
   workflow_dispatch:
@@ -34,7 +36,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: daec28c695b1b99a234280c152b941a00b0539c6
+          ref: 332fd331826b207c77f16521fbcb0408038f2c36
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
@@ -56,6 +58,11 @@ jobs:
       - run: node tests/private-position-tool-browser.mjs
       - run: node tests/private-gold-focus-browser.mjs
       - run: node tests/private-protected-indicator-browser.mjs
+      - name: Indicator management on the proposed migration in a throwaway PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser --superuser "$USER"
+          PGHOST=/var/run/postgresql PGUSER="$USER" node tests/premium-indicator-admin-browser.mjs
       - run: node tests/private-candle-countdown-browser.mjs
       - run: node tests/private-drawing-tools-browser.mjs
       - run: node tests/private-drawing-interaction-browser.mjs
