@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: 2d26057c028350db54f5a837f70fe776707fc775
+          ref: 95101e9cffc73c1167913b7a1659a42c736779af
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend

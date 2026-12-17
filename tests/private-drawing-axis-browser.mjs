@@ -125,7 +125,9 @@ try{
    d.select('horizontal');d.add({time:r.time,price:r.close+offset});
   }
  });
- state=await read();assert.equal(state.labels.length,8);assert.ok(state.clock);
+ // The countdown moves on every second: compare a picture with the text of the same second.
+ for(let i=0;i<6;i++){state=await read();if(state.paint.some(p=>p.text===state.clock?.text))break;await page.waitForTimeout(130);}
+ assert.equal(state.labels.length,8);assert.ok(state.clock);
  const painted=state.paint.filter(p=>['#000000','#ffffff'].includes(p.ink)).sort((a,b)=>a.y-b.y);
  assert.ok(painted.some(v=>v.text===(state.last+.17).toFixed(2)),JSON.stringify(painted));
  assert.ok(painted.some(v=>v.text===state.last.toFixed(2))&&painted.some(v=>v.text===state.clock.text),'price and countdown are painted');
