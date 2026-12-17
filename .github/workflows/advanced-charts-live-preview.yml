@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs tests/professional-text-storage.test.mjs tests/background-alert-bridge.test.mjs
+      - run: node --test tests/advanced-charts-preview.test.cjs tests/premium-owner-drawings.test.mjs tests/private-owner-preferences.test.mjs tests/private-pine-revisions.test.mjs tests/professional-text-storage.test.mjs tests/background-alert-bridge.test.mjs tests/p-plus-preview.test.mjs
       - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/private-owner-shell-browser.mjs
@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: a7ab848ff8338a470e20f68fb312cf57b6534684
+          ref: 42131fd4dfeabb3a13a76a733115bfcdce417c0c
           path: backend-candidate
           persist-credentials: false
       - name: Checkout checkpoint A before backend
