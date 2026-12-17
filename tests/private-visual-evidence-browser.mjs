@@ -5,6 +5,8 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {openWorkspace} from './workspace-evidence-fixture.mjs';
+// This test switches between provider symbols; the released chart offers Gold only.
+process.env.PSP_CHART_SYMBOLS='*';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const out=path.resolve(process.env.EVIDENCE_DIR||'premium-editor-evidence/before-after');await mkdir(out,{recursive:true});

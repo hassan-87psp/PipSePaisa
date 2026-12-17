@@ -63,5 +63,7 @@ export async function openWorkspace(browser,{frontendRoot='.',renderWorkspace,vi
  const ready=async i=>{await pane(i).locator('#history-status[data-state="available"]').waitFor({state:'attached',timeout:45000});await pane(i).locator('.drawing-note').filter({hasText:'Cloud saved'}).waitFor({state:'attached',timeout:30000});};
  const body=i=>pane(i).locator('body');
  const stream=i=>body(i).evaluate((_,{step})=>{clearInterval(window.fixtureStream);window.fixtureStream=setInterval(()=>{for(const hub of window.fixtureHubs){if(!hub.running)continue;const names=hub.calls.filter(c=>c[0]==='Subscribe').flatMap(c=>c[1]);for(const n of new Set(names)){const t=step[n];if(t)hub.emit('ReceiveTick',{...t,timestamp:new Date().toISOString()});}}},250);},{step:Object.fromEntries(INSTRUMENTS.map(m=>[m.name,fixtureTick(m.name)]))});
- return {page,context,errors,stats,pane,body,ready,stream};
+ // Hourly candles keep pixel checks independent of a new one-minute candle arriving during the test.
+ const hourly=async i=>{await body(i).evaluate(()=>{const select=document.getElementById('resolution');select.value='60';select.dispatchEvent(new Event('change'));});await pane(i).locator('#displayed-timeframe[data-displayed-resolution="60"]').waitFor({state:'attached'});await ready(i);await page.waitForTimeout(400);};
+ return {page,context,errors,stats,pane,body,ready,stream,hourly};
 }

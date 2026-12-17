@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {fixtureTick,openWorkspace} from './workspace-evidence-fixture.mjs';
+// This test switches between provider symbols; the released chart offers Gold only.
+process.env.PSP_CHART_SYMBOLS='*';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
 const browser=await chromium.launch({headless:true,args:['--js-flags=--expose-gc','--enable-precise-memory-info'],...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const report={};
@@ -23,7 +25,7 @@ for(const [state,frontendRoot,backend] of [['baseline',process.env.BASELINE_FRON
  const median=a=>a.slice().sort((p,q)=>p-q)[a.length>>1],round=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='number'?+v.toFixed(2):v]));
  report[state]={readyMs:Math.round(readyMs),large:round(large),timeframeSwitchMedianMs:Math.round(median(switching)),heapMb:{before:+heapBefore.toFixed(1),after38Switches:+heapAfter.toFixed(1)},activeStreams:hubs,dialogOpenMedianMs:+median(dialogs).toFixed(1),stream:round(stream),errors:x.errors.length};
  if(state==='candidate'){assert.equal(hubs,1,'superseded streams must be closed');assert.equal(stream.fullRedraws,0,'ticks must not redraw the full series');assert.ok(heapAfter-heapBefore<40,'heap growth '+(heapAfter-heapBefore));assert.deepEqual(x.errors,[]);}
- if(state==='candidate'){await x.page.locator('#workspace-grid').selectOption('4');for(const i of [2,3,4])await x.ready(i);const per=[];for(const i of [1,2,3,4]){await x.stream(i);per.push(await x.body(i).evaluate(()=>window.fixtureHubs.filter(h=>h.running).length));}await x.page.waitForTimeout(500);report.fourPanes={streamsPerPane:per,fps:+(await x.page.evaluate(()=>new Promise(r=>{let n=0;const t=performance.now();(function go(){n++;performance.now()-t<2000?requestAnimationFrame(go):r(n/2);})();}))).toFixed(1)};await x.page.locator('#workspace-grid').selectOption('1');await x.page.waitForTimeout(300);assert.equal(await x.page.locator('#private-chart-host iframe').count(),1);assert.deepEqual(per,[1,1,1,1]);}
+ if(state==='candidate'){await x.page.locator('#workspace-grid').selectOption('4');for(const i of [2,3,4])await x.ready(i);const per=[];for(const i of [1,2,3,4]){await x.stream(i);per.push(await x.body(i).evaluate(()=>window.fixtureHubs.filter(h=>h.running).length));}await x.page.waitForTimeout(500);report.fourPanes={streamsPerPane:per,fps:+(await x.page.evaluate(()=>new Promise(r=>{let n=0;const t=performance.now();(function go(){n++;performance.now()-t<2000?requestAnimationFrame(go):r(n/2);})();}))).toFixed(1)};await x.page.locator('#workspace-grid').selectOption('1');await x.page.waitForTimeout(300);assert.equal(await x.page.locator('#private-chart-host iframe').count(),1);assert.deepEqual(per,[1,0,0,0],'four charts share the connection of the first one');}
  await x.context.close();
 }
 await browser.close();console.log('PERFORMANCE_COMPARISON',JSON.stringify(report));
