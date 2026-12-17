@@ -9,6 +9,7 @@ button:disabled{opacity:.45;cursor:default}
 #owner-workspace{display:flex;flex-direction:column;flex:1;min-height:0}
 #private-chart-host{flex:1;min-height:0}
 #private-chart-host iframe{border:0}
+#private-editor.settings-only{position:absolute;width:0;height:0!important;min-height:0;padding:0;border:0;overflow:hidden}
 #private-editor{flex:none;height:clamp(160px,35vh,55vh);min-height:100px;overflow:auto;background:var(--panel);color:var(--text);padding:8px 12px}
 #private-editor textarea,#private-editor input,#private-editor select{color:var(--text);border:1px solid var(--line);border-radius:4px}
 #private-editor button{border:1px solid var(--line);padding:5px 9px}

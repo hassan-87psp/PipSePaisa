@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {openWorkspace} from './workspace-evidence-fixture.mjs';
 const {chromium}=await import(process.env.FIXTURE_PLAYWRIGHT||'playwright');
-const {renderWorkspace}=await import(pathToFileURL(path.join(path.resolve(process.env.BACKEND_ROOT||'backend-candidate'),'api/private-chart.js')));
+const {renderWorkspace}=await import(pathToFileURL(path.join(path.resolve(process.env.BACKEND_ROOT||'backend-candidate'),'api/private-chart.mjs')));
 const browser=await chromium.launch({headless:true,...(process.env.FIXTURE_CHROMIUM?{executablePath:process.env.FIXTURE_CHROMIUM}:{})});
 const out=path.resolve(process.env.EVIDENCE_DIR||'premium-editor-evidence')+'/responsive';await mkdir(out,{recursive:true});
 const sizes=[[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024,true],[430,932,true],[390,844,true],[360,800,true],[844,390,true],[932,430,true]];let passed=0;const failures=[];

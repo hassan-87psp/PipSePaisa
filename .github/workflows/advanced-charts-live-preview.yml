@@ -34,11 +34,26 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: hassan-87psp/pipsepaisa-api
-          ref: b254c9c84e1b00fd989bec78b683e4e91a88b961
+          ref: ee06ca3ea9acd5c84ec2193d31aab58865756f66
           path: backend-candidate
           persist-credentials: false
+      - name: Checkout checkpoint A before backend
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hassan-87psp/pipsepaisa-api
+          ref: 7006c78eca2a308e9f0fa59efc12f4226bb4f2a3
+          path: initial-before-backend
+          persist-credentials: false
+      - name: Checkout checkpoint A before frontend
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 92c68c7d956435536f1133cb525b0487616eeff5
+          path: initial-before-frontend
+          persist-credentials: false
+      - run: node tests/private-initial-render-browser.mjs
       - run: node tests/private-pine-runtime-browser.mjs
       - run: node tests/private-pine-workspace-browser.mjs
+      - run: node tests/private-position-tool-browser.mjs
       - run: node tests/private-integrated-pane-browser.mjs
       - run: node tests/private-workspace-response-browser.mjs
       - run: node tests/private-viewport-stream-browser.mjs
