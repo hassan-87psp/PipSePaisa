@@ -3702,6 +3702,21 @@
     resetAuthModalState();
   }
   
+function pspFriendlyAuthError(error,action='login'){
+  const code=String(error?.code||'').toLowerCase();
+  const status=Number(error?.status||0);
+  const message=String(error?.message||'').toLowerCase();
+  console.warn('[PSP auth]',action,{code:code||undefined,status:status||undefined,name:error?.name||'Error'});
+  if(status===429||/rate_limit|too_many/.test(code)||/rate limit|too many|try again later/.test(message))return 'Too many attempts. Try again later.';
+  if(code==='email_not_confirmed'||/email not confirmed|verify your email/.test(message))return 'Please verify your email.';
+  if(action==='login'&&(code==='invalid_credentials'||/invalid login credentials|incorrect email or password|email or password is incorrect|wrong email or password/.test(message)))return 'Incorrect email or password.';
+  if(action==='signup'&&(/^(user_already_exists|email_exists)$/.test(code)||/already registered|already exists|already been registered/.test(message)))return 'Email already registered. Please log in.';
+  if(action==='signup'&&(code==='weak_password'||/weak password|password must be at least/.test(message)))return 'Please choose a stronger password.';
+  if(/^(email_address_invalid|validation_failed)$/.test(code)&&/email/.test(message)||/invalid email|email address is invalid/.test(message))return 'Please enter a valid email.';
+  if(/failed to fetch|network|connection problem|connection lost|took too long|timeout|timed out/.test(message))return 'Connection lost. Please try again.';
+  return 'Something went wrong. Please try again.';
+}
+
   function showAuthMessage(type, message, container = 'authMessage') {
     const el = document.getElementById(container);
     if (!el) return;
@@ -3713,7 +3728,7 @@
     const c = colors[type] || colors.info;
     el.style.background = c.bg;
     el.style.color = c.color;
-    el.innerHTML = `${c.icon} ${message}`;
+    el.textContent = `${c.icon} ${message}`;
     el.style.display = 'block';
   }
   
@@ -3742,7 +3757,7 @@
       showAuthMessage('error', 'Please agree to the terms', 'authMessageSignup'); return;
     }
     if (!(await ensureSupabaseClient())) {
-      showAuthMessage('error', 'Connection problem. Please check internet and reload the page.', 'authMessageSignup'); return;
+      showAuthMessage('error', 'Connection lost. Please try again.', 'authMessageSignup'); return;
     }
 
     const btn = document.getElementById('signupBtn');
@@ -3778,10 +3793,7 @@
       },0);
       setTimeout(function(){ if (typeof window.pspApplyIntendedRoute === 'function') window.pspApplyIntendedRoute(); },0);
     } catch (error) {
-      console.error('Signup error:', error);
-      let msg = error?.message || 'Signup failed. Please try again.';
-      if (/already|registered|exists/i.test(msg)) msg = 'An account already exists with this email. Please sign in.';
-      showAuthMessage('error', msg, 'authMessageSignup');
+      showAuthMessage('error', pspFriendlyAuthError(error,'signup'), 'authMessageSignup');
     } finally {
       btn.disabled = false; btn.textContent = '✨ Create Free Account';
     }
@@ -3798,7 +3810,7 @@
     }
 
     if (!(await ensureSupabaseClient())) {
-      showAuthMessage('error', 'Supabase connection failed. Please reload and try again.');
+      showAuthMessage('error', 'Connection lost. Please try again.');
       return;
     }
 
@@ -3842,16 +3854,7 @@
       },0);
       setTimeout(function(){try{applyTabVisibility()}catch(_){ }if(typeof window.pspApplyIntendedRoute==='function')window.pspApplyIntendedRoute();try{var qp=new URLSearchParams(location.search);if(qp.get('payment')==='return'&&typeof window.pspOpenVipPlansForPayment==='function')window.pspOpenVipPlansForPayment();}catch(_){ }},0);
     } catch (error) {
-      console.error('Login error:', error);
-      let msg = error && error.message ? error.message : 'Login failed';
-      if (/email not confirmed|email.*confirm/i.test(msg)) {
-        msg = 'This older account is not active yet. Please contact PipSePaisa support.';
-      } else if (/invalid login credentials/i.test(msg) || /invalid/i.test(msg)) {
-        msg = 'Wrong email or password.';
-      } else if (/fetch|network/i.test(msg)) {
-        msg = 'Network/Supabase connection error. Test on your live website, not only a local File URL.';
-      }
-      showAuthMessage('error', msg);
+      showAuthMessage('error', pspFriendlyAuthError(error,'login'));
     } finally {
       btn.disabled = false;
       btn.textContent = '🔐 Login to Account';
@@ -3883,7 +3886,7 @@
     }
     
     if (!(await ensureSupabaseClient())) {
-      showAuthMessage('error', 'Connection problem. Please check internet and reload the page.', 'authMessageForgot');
+      showAuthMessage('error', 'Connection lost. Please try again.', 'authMessageForgot');
       return;
     }
 
@@ -3900,13 +3903,12 @@
       
       if (error) throw error;
       
-      showAuthMessage('success', `Reset link sent to ${email}! Check your inbox (and spam folder).`, 'authMessageForgot');
+      showAuthMessage('success', 'Password reset link sent.', 'authMessageForgot');
       setTimeout(() => {
         switchAuthTab('login');
       }, 4000);
     } catch (error) {
-      console.error('Forgot password error:', error);
-      showAuthMessage('error', error.message || 'Could not send reset link', 'authMessageForgot');
+      showAuthMessage('error', pspFriendlyAuthError(error,'reset'), 'authMessageForgot');
     } finally {
       btn.disabled = false;
       btn.textContent = '📧 Send Reset Link';
@@ -5756,11 +5758,8 @@
 
       return { ok: true, userId: user.id };
     } catch (error) {
-      const raw = error?.message || 'Login failed. Please try again.';
-      const friendly = /invalid login credentials|invalid/i.test(raw)
-        ? 'Email or password is incorrect.'
-        : raw;
-      throw new Error(friendly);
+      // Same-origin caller maps the original structured error to safe UI text.
+      throw error;
     } finally {
       window._pspDirectLoginBusy = false;
     }
@@ -5838,8 +5837,7 @@
       },0);
       return {ok:true,userId:data.user.id,postSignup,copy};
     } catch(error) {
-      const raw=error?.message||'Signup failed. Please try again.';
-      throw new Error(/already|registered|exists/i.test(raw)?'This email is already registered. Please log in.':raw);
+      throw error;
     } finally {
       window._pspDirectSignupBusy=false;
     }
@@ -5860,7 +5858,7 @@
       if(message.type!=='PIPSEPAISA_LOGIN_REQUEST')return;
 
       const frame=document.querySelector('#landingPage iframe');
-      if(frame&&event.source!==frame.contentWindow)return;
+      if(!frame||event.source!==frame.contentWindow)return;
 
       const requestId=message.requestId||'';
       const reply=function(payload){
@@ -5877,7 +5875,7 @@
 
       (async function(){
         if(window._pspParentLoginBusy){
-          throw new Error('Login is already processing. Please wait a moment.');
+          reply({ok:false,error:'Login is already processing.'});return;
         }
         window._pspParentLoginBusy=true;
 
@@ -5943,11 +5941,7 @@
             });
           },0);
         }catch(error){
-          const raw=error?.message||'Login failed. Please try again.';
-          const friendly=/invalid login credentials|invalid/i.test(raw)
-            ?'Email or password is incorrect.'
-            :raw;
-          reply({ok:false,error:friendly});
+          reply({ok:false,error:pspFriendlyAuthError(error,'login')});
         }finally{
           window._pspParentLoginBusy=false;
         }
