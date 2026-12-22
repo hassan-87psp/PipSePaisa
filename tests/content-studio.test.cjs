@@ -68,8 +68,27 @@ test('news source links and authorization are safe',()=>{
  assert.match(studio,/client\.rpc\('psp_content_permission_v1'\)/);
  assert.match(studio,/if\(!permission\)/);
  assert.match(studio,/\$\('studioApp'\)\.hidden=false/);
- assert.match(nav,/psp_content_permission_v1/);
- assert.match(nav,/!\['viewer','creator','editor','approver'\]\.includes\(permission\.data\)/);
+ assert.doesNotMatch(nav,/psp_content_permission_v1|createElement|insertAdjacentElement/);
+});
+
+test('Content Studio is hidden globally from user sidebars without changing permissions',()=>{
+ assert.match(dashboard,/content-studio\/private-user-nav-v1\.js\?v=20261222-hidden/);
+ for(const role of [null,'viewer','creator','editor','approver','admin']){
+  for(const existing of [false,true]){
+   let removed=false;
+   const document={getElementById(id){
+     assert.equal(id,'pspPrivateContentStudioNav');
+     return existing?{remove(){removed=true;}}:null;
+   }};
+   const window={__PSP_USER_SUPABASE_CLIENT_V217:{
+     auth:{getSession(){assert.fail('Hidden menu must not query session');}},
+     rpc(){assert.fail('Hidden menu must not query permission');}
+   }};
+   const context={document,window,role};
+   assert.doesNotThrow(()=>vm.runInNewContext(nav,context));
+   assert.equal(removed,existing);
+  }
+ }
 });
 
 test('permissions are managed from Admin only, not Studio or Mentor',()=>{
