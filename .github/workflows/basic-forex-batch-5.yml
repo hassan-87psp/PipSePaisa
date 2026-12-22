@@ -1,0 +1,32 @@
+name: Basic Forex Batch 5
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261222133000_basic_forex_batch_5.sql'
+      - 'tests/basic-forex-batch-5.sql'
+      - '.github/workflows/basic-forex-batch-5.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cohort:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify isolated cutoff, move, team and future enrollment
+        env:
+          PGPASSWORD: fixture-only
+        run: psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -1 -f tests/basic-forex-batch-5.sql
+      - name: Check affected browser scripts
+        run: |
+          for file in course-enrollment.js course-auth-path-v207.js course-post-auth-v207.js course-marketplace-v3.js psp-direct-signup-v1.js course-enrollments-admin.js; do
+            node --check "$file"
+          done
