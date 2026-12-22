@@ -24,10 +24,11 @@ const flow = context.window.PSPCourseAuthFlow;
 assert.ok(flow, 'Course auth flow must be available');
 
 const freeAliases = new Map([
-  ['basic', 'basic-b4'],
-  ['basic-b2', 'basic-b4'],
-  ['basic-b3', 'basic-b4'],
-  ['basic-b4', 'basic-b4'],
+  ['basic', 'basic-b5'],
+  ['basic-b2', 'basic-b5'],
+  ['basic-b3', 'basic-b5'],
+  ['basic-b4', 'basic-b5'],
+  ['basic-b5', 'basic-b5'],
   ['fundamental', 'fundamental-b3'],
   ['fundamental-b2', 'fundamental-b3'],
   ['fundamental-b3', 'fundamental-b3']
@@ -43,7 +44,7 @@ context.window.PSPTrack = {
 context.location.search = '?psp_course=basic-b4&psp_auth=signup&ref=samiyafx';
 const courseResume = new URL(flow.afterAuth(), 'https://pipsepaisa.com');
 assert.equal(courseResume.pathname, '/my-courses/');
-assert.equal(courseResume.searchParams.get('psp_enroll'), 'basic-b4');
+assert.equal(courseResume.searchParams.get('psp_enroll'), 'basic-b5');
 assert.equal(courseResume.searchParams.get('psp_course_from_auth'), '1');
 assert.equal(new URL(flow.authUrl('basic-b2', 'signup'), 'https://pipsepaisa.com')
   .searchParams.get('ref'), 'samiyafx', 'Manager referral must survive auth redirect');
@@ -52,7 +53,7 @@ const courses = fs.readFileSync('courses/index.html', 'utf8');
 const match = courses.match(/<script id="pspV207TrackedCourseAutoOpen">([\s\S]*?)<\/script>/i);
 assert.ok(match, 'Tracked link course auto-open script must exist');
 const allTrackedTargets = [
-  'basic', 'basic-b2', 'basic-b3', 'basic-b4',
+  'basic', 'basic-b2', 'basic-b3', 'basic-b4', 'basic-b5',
   'fundamental', 'fundamental-b2', 'fundamental-b3',
   'advanced', 'advance-fundamental', 'vsa'
 ];
@@ -79,6 +80,7 @@ assert.deepEqual(noTargetActions, [], 'Normal course visits must never auto-enro
 
 for (const path of ['sign-in/index.html', 'sign-up/index.html']) {
   const html = fs.readFileSync(path, 'utf8');
+  assert.match(html, /batch:'basic_b5'/, path + ' should write the active Basic cohort');
   assert.match(html, /await pspEnsureFreeSignupBatch\(data\.user,requestedCourse,fullName,phone\)/,
     path + ' should enroll the chosen free batch after signup');
   assert.match(html, /PSPTrack\?\.useAuthenticatedClient\?\.\(landingSb\)/,
