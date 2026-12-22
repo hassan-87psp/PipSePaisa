@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.10.1";
+import sanitizeHtml from "npm:sanitize-html@2.17.0";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
@@ -88,9 +89,9 @@ function enrollmentSegment(r: AnyRow): string {
   return "other";
 }
 
-async function resolveRecipients(audience: string, singleUserId?: string, singleEmail?: string): Promise<AnyRow[]> {
+async function resolveRecipients(audience: string, singleUserId?: string, singleEmail?: string, customIds?: string[], courseKey?: string): Promise<AnyRow[]> {
   const profiles = await fetchPaged("profiles", "*");
-  const unsubRows = await fetchPaged("email_unsubscribes", "email").catch(() => [] as AnyRow[]);
+  const unsubRows = await fetchPaged("email_unsubscribes", "email");
   const unsub = new Set(unsubRows.map((x) => lower(x.email)).filter(Boolean));
   const byId = new Map(profiles.map((p) => [String(p.id), p]));
   let selected: AnyRow[] = [];
@@ -98,6 +99,18 @@ async function resolveRecipients(audience: string, singleUserId?: string, single
   if (audience === "single") {
     if (singleUserId && byId.has(singleUserId)) selected = [byId.get(singleUserId)!];
     else if (singleEmail) selected = profiles.filter((p) => lower(p.email) === lower(singleEmail));
+  } else if (audience === "custom") {
+    if (!Array.isArray(customIds) || customIds.length > 5000) throw new Error("Invalid custom audience.");
+    const ids = new Set(customIds.map(String)); selected = profiles.filter(p => ids.has(String(p.id)));
+  } else if (audience === "active" || audience === "inactive" || audience === "new") {
+    const cutoff = Date.now() - 30*86400000;
+    selected = profiles.filter(p => audience === "new" ? Date.parse(p.created_at) >= cutoff : audience === "active" ? Date.parse(p.last_seen) >= cutoff : !(Date.parse(p.last_seen) >= cutoff));
+  } else if (audience === "verified") {
+    const ids = new Set<string>();
+    for (let page=1; page<=100;page++) { const r=await admin.auth.admin.listUsers({page,perPage:1000}); if(r.error) throw new Error(r.error.message); for(const u of r.data.users) if(u.email_confirmed_at) ids.add(u.id); if(r.data.users.length<1000) break; }
+    selected=profiles.filter(p=>ids.has(String(p.id)));
+  } else if (audience === "course") {
+    const rows=await fetchPaged("course_enrollments","user_id,course_key"); const ids=new Set(rows.filter(r=>!courseKey||String(r.course_key)===courseKey).map(r=>String(r.user_id))); selected=profiles.filter(p=>ids.has(String(p.id)));
   } else if (["sajid_b1","sajid_b2","sajid_b3","fund_b1","fund_b2","paid_students"].includes(audience)) {
     const enrollments = await fetchPaged("course_enrollments", "*");
     const ids = new Set<string>();
@@ -111,9 +124,9 @@ async function resolveRecipients(audience: string, singleUserId?: string, single
     selected = profiles.filter((p) => p.is_premium === true || ["premium","vip"].includes(lower(p.member_type)));
   } else if (audience === "free") {
     selected = profiles.filter((p) => !(p.is_premium === true || ["premium","vip"].includes(lower(p.member_type))));
-  } else {
+  } else if (audience === "all") {
     selected = profiles;
-  }
+  } else { throw new Error("Unknown audience."); }
 
   const seen = new Set<string>();
   return selected.filter((p) => {
@@ -125,7 +138,7 @@ async function resolveRecipients(audience: string, singleUserId?: string, single
 }
 
 function trackingUrls(recipient: AnyRow, campaign: AnyRow, test = false) {
-  if (test) return { cta: CTA_URL, unsubscribe: `${SITE_URL}/`, pixel: "" };
+  if (test) return { cta: String(campaign.cta_url || CTA_URL), unsubscribe: `${SITE_URL}/`, pixel: "" };
   const track = encodeURIComponent(String(recipient.tracking_token));
   const unsub = encodeURIComponent(String(recipient.unsubscribe_token));
   return {
@@ -168,7 +181,36 @@ function transporter() {
   });
 }
 
-async function sendOne(t: any, to: string, name: string, subject: string, urls: any, test = false) {
+
+const LEGACY_TEMPLATE={id:"batch3_free_course",name:"Sir Sajid — Free Technical Course Batch 3 (legacy)",subject:"Kya Aap Hamara Pichla Batch Miss Kar Gaye?",cta_url:CTA_URL,legacy:true};
+function safeUrl(v:unknown):string {
+ const u=new URL(String(v||"")); if(u.protocol!=="https:"||u.username||u.password) throw new Error("CTA must be a valid HTTPS link."); return u.href;
+}
+function cleanTemplate(input:AnyRow) {
+ const name=String(input.name||"").trim(),subject=String(input.subject||"").trim();
+ const raw=String(input.html||""), plain_text=String(input.plain_text||"").trim();
+ if(!name||name.length>120||!subject||subject.length>180||!plain_text||plain_text.length>15000||raw.length>100000) throw new Error("Name, subject, HTML and plain text are required; template must be under 100 KB.");
+ if(!raw.includes("{{unsubscribe_url}}")||!raw.includes("{{cta_url}}")) throw new Error("HTML must contain {{cta_url}} and {{unsubscribe_url}} links.");
+ const html=sanitizeHtml(raw,{allowedTags:["html","head","body","title","meta","style","div","span","table","tbody","thead","tfoot","tr","td","th","p","h1","h2","h3","h4","b","strong","i","em","a","img","br","hr","ul","ol","li","center","small"],allowedAttributes:{"*":["style","class","width","height","align","valign","bgcolor","colspan","rowspan","border","cellpadding","cellspacing","role","lang"],a:["href","target","rel"],img:["src","alt","width","height"],meta:["charset","name","content"]},allowedSchemes:["https","mailto"],allowedSchemesByTag:{img:["https"]},allowProtocolRelative:false,allowVulnerableTags:true});
+ if(!html.includes('href="{{unsubscribe_url}}"')||!html.includes('href="{{cta_url}}"')) throw new Error("CTA and unsubscribe must be actual hyperlink placeholders.");
+ return {name,subject,html,plain_text,cta_url:safeUrl(input.cta_url)};
+}
+async function getTemplate(id:unknown) {
+ if(!id||id===LEGACY_TEMPLATE.id)return LEGACY_TEMPLATE as AnyRow;
+ const r=await admin.from("email_templates").select("*").eq("id",String(id)).eq("archived",false).single();
+ if(r.error||!r.data)throw new Error("Template not found or archived.");return r.data as AnyRow;
+}
+function renderSaved(html:string,name:string,urls:AnyRow,test=false){
+ const rendered=html.replaceAll("{{first_name}}",esc(name.split(/\s+/)[0]||"Trader")).replaceAll("{{full_name}}",esc(name)).replaceAll("{{cta_url}}",esc(urls.cta)).replaceAll("{{unsubscribe_url}}",esc(urls.unsubscribe));
+ const pixel=!test&&urls.pixel?'<img src="'+esc(urls.pixel)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px">':"";
+ return /<\/body>/i.test(rendered)?rendered.replace(/<\/body>/i,pixel+"</body>"):rendered+pixel;
+}
+function renderText(text:string,name:string,urls:AnyRow){
+ return text.replaceAll("{{first_name}}",name.split(/\s+/)[0]||"Trader").replaceAll("{{full_name}}",name).replaceAll("{{cta_url}}",urls.cta).replaceAll("{{unsubscribe_url}}",urls.unsubscribe)+"\n\nUnsubscribe: "+urls.unsubscribe;
+}
+
+async function sendOne(t: any, to: string, name: string, subject: string, urls: any, test = false, snapshot:AnyRow={}) {
+ if(snapshot.template_html||snapshot.html) return await t.sendMail({from:{name:FROM_NAME,address:FROM_EMAIL},to,subject,text:renderText(String(snapshot.template_plain_text||snapshot.plain_text),name,urls),html:renderSaved(String(snapshot.template_html||snapshot.html),name,urls,test)});
   return await t.sendMail({
     from: { name: FROM_NAME, address: FROM_EMAIL },
     to,
@@ -207,41 +249,111 @@ async function publicGet(req: Request): Promise<Response> {
   return new Response(`<!doctype html><html><body style="font-family:Arial;background:#f5efe4;margin:0;padding:40px"><div style="max-width:520px;margin:auto;background:white;border-radius:18px;padding:30px;text-align:center"><h2 style="margin:0 0 10px">You’re unsubscribed</h2><p style="color:#667085">You will no longer receive PipSePaisa promotional emails at this address.</p><a href="${SITE_URL}" style="color:#F39522">Return to PipSePaisa</a></div></body></html>`, { headers: { "Content-Type":"text/html; charset=utf-8" } });
 }
 
+async function runBatch(campaignId:string) {
+      if (!campaignId) return json({ ok:false, error:"campaign_id is required." }, 400);
+      const campaignRes = await admin.from("email_campaigns").select("*").eq("id", campaignId).single();
+      if (campaignRes.error || !campaignRes.data) throw new Error(campaignRes.error?.message || "Campaign not found.");
+      const campaign = campaignRes.data as AnyRow;
+      if(campaign.auto_send && !campaign.queue_ready) throw new Error("Campaign queue is not ready.");
+      await admin.from("email_campaign_recipients").update({status:"failed",error:"Delivery state unknown; manual review required"}).eq("campaign_id",campaignId).eq("status","processing").lt("processing_started_at",new Date(Date.now()-15*60000).toISOString());
+      await admin.from("email_campaigns").update({ status:"sending", started_at:campaign.started_at || new Date().toISOString() }).eq("id", campaignId);
+      const tCheck=transporter();tCheck.close();
+      const pendingRes = await admin.rpc("claim_email_campaign_batch",{p_campaign:campaignId,p_limit:BATCH_SIZE});
+      if (pendingRes.error) throw new Error(pendingRes.error.message);
+      const rows = (pendingRes.data ?? []) as AnyRow[];
+      if (rows.length) {
+        const t = transporter();
+        for (let i=0;i<rows.length;i+=5) {
+          const group=rows.slice(i,i+5);
+          const unsub=await admin.from("email_unsubscribes").select("email").in("email",group.map(r=>lower(r.email)));if(unsub.error)throw new Error(unsub.error.message);const excluded=new Set((unsub.data||[]).map(r=>lower(r.email)));
+          const results=await Promise.allSettled(group.map((r)=>excluded.has(lower(r.email))?Promise.reject(new Error("Unsubscribed before delivery")):sendOne(t,String(r.email),String(r.full_name||"Trader"),String(campaign.subject),trackingUrls(r,campaign,false),false,campaign)));
+          for (let j=0;j<results.length;j++) {
+            const r=group[j], result=results[j];
+            if (result.status === "fulfilled") await admin.from("email_campaign_recipients").update({status:"sent",sent_at:new Date().toISOString(),error:null}).eq("id",r.id);
+            else await admin.from("email_campaign_recipients").update({status:"failed",error:String((result as PromiseRejectedResult).reason?.message || (result as PromiseRejectedResult).reason || "Send failed").slice(0,800)}).eq("id",r.id);
+          }
+          if (i+5<rows.length) await sleep(350);
+        }
+        t.close();
+      }
+      const [sentQ, failedQ, pendingQ] = await Promise.all([
+        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).eq("status","sent"),
+        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).eq("status","failed"),
+        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).in("status",["pending","processing"]),
+      ]);
+      if(sentQ.error||failedQ.error||pendingQ.error) throw new Error("Cannot reconcile campaign progress.");
+      const sent=sentQ.count||0, failed=failedQ.count||0, remaining=pendingQ.count||0;
+      const status = remaining ? "sending" : (failed && !sent ? "failed" : failed ? "partial" : "sent");
+      await admin.from("email_campaigns").update({sent_count:sent,failed_count:failed,status,completed_at:remaining?null:new Date().toISOString()}).eq("id",campaignId);
+      return json({ok:true,campaign_id:campaignId,sent,failed,remaining,status,processed:rows.length});
+    }
+
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method === "GET") return await publicGet(req);
   if (req.method !== "POST") return json({ ok:false, error:"Method not allowed." }, 405);
   try {
     if (!SUPABASE_URL || !SERVICE_KEY) throw new Error("Supabase server secrets are missing.");
-    const user = await requireAdmin(req);
     const input = await req.json() as AnyRow;
     const action = String(input.action || "");
+    if(action==="worker_tick"){
+      const key=req.headers.get("x-campaign-worker-key")||"";
+      const r=await admin.from("email_campaign_worker_config").select("worker_token").eq("id",true).single();
+      if(!key||r.error||r.data.worker_token!==key)return json({ok:false,error:"Unauthorized worker"},401);
+      const q=await admin.from("email_campaigns").select("id").eq("auto_send",true).eq("queue_ready",true).in("status",["queued","sending"]).order("created_at").limit(1).maybeSingle();
+      if(q.error)throw new Error(q.error.message);if(!q.data)return json({ok:true,idle:true});return await runBatch(q.data.id);
+    }
+    const user = await requireAdmin(req);
+    if(action==="list_templates"){
+      const r=await admin.from("email_templates").select("*").eq("archived",false).order("updated_at",{ascending:false});if(r.error)throw new Error(r.error.message);return json({ok:true,templates:[LEGACY_TEMPLATE,...r.data]});
+    }
+    if(action==="save_template"){
+      const data={...cleanTemplate(input),updated_at:new Date().toISOString()};
+      const r=input.id?await admin.from("email_templates").update(data).eq("id",String(input.id)).eq("archived",false).select("*").single():await admin.from("email_templates").insert({...data,created_by:user.id}).select("*").single();
+      if(r.error)throw new Error(r.error.message);return json({ok:true,template:r.data});
+    }
+    if(action==="archive_template"){
+      const r=await admin.from("email_templates").update({archived:true,updated_at:new Date().toISOString()}).eq("id",String(input.id));if(r.error)throw new Error(r.error.message);return json({ok:true});
+    }
+    if(action==="search_members"){
+      const q=lower(input.query);if(q.length<2)return json({ok:true,members:[]});
+      const profiles=await fetchPaged("profiles","id,email,full_name,client_id");
+      return json({ok:true,members:profiles.filter(p=>[p.email,p.full_name,p.client_id].some(v=>lower(v).includes(q))).filter(p=>validEmail(p.email)).slice(0,50)});
+    }
+    if(action==="list_courses"){
+      const rows=await fetchPaged("course_enrollments","course_key,course_name");const courses=Array.from(new Map(rows.filter(r=>r.course_key).map(r=>[String(r.course_key),String(r.course_name||r.course_key)])).entries()).map(([key,name])=>({key,name}));return json({ok:true,courses});
+    }
 
     if (action === "send_test") {
       const email = String(input.email || "").trim();
       if (!validEmail(email)) return json({ ok:false, error:"Enter a valid test email." }, 400);
-      const subject = String(input.subject || "Kya Aap Hamara Pichla Batch Miss Kar Gaye?").trim().slice(0,180);
+      const template=await getTemplate(input.template_id);
+      const subject = String(input.subject || template.subject).trim().slice(0,180);
       const t = transporter();
-      await sendOne(t, email, String(input.name || "Trader"), subject, trackingUrls({}, {}, true), true);
+      await sendOne(t, email, String(input.name || "Trader"), subject, trackingUrls({}, template, true), true,template);
       t.close();
       return json({ ok:true, sent:1, sender:FROM_EMAIL });
     }
 
     if (action === "count") {
       const audience = String(input.audience || "all");
-      const rows = await resolveRecipients(audience, input.single_user_id, input.single_email);
+      const rows = await resolveRecipients(audience, input.single_user_id, input.single_email,input.custom_ids,input.course_key);
       return json({ ok:true, count:rows.length });
     }
 
     if (action === "create_campaign") {
       const audience = String(input.audience || "all");
-      const name = String(input.name || "Batch 3 Campaign").trim().slice(0,120);
-      const subject = String(input.subject || "Kya Aap Hamara Pichla Batch Miss Kar Gaye?").trim().slice(0,180);
+      const template=await getTemplate(input.template_id);
+      const name = String(input.name || template.name).trim().slice(0,120);
+      const subject = String(input.subject || template.subject).trim().slice(0,180);
       if (!subject) return json({ ok:false, error:"Subject is required." }, 400);
-      const recipients = await resolveRecipients(audience, input.single_user_id, input.single_email);
+      const recipients = await resolveRecipients(audience, input.single_user_id, input.single_email,input.custom_ids,input.course_key);
       if (!recipients.length) return json({ ok:false, error:"No eligible recipients found for this audience." }, 400);
+      if(input.expected_count!==undefined && Number(input.expected_count)!==recipients.length)return json({ok:false,error:"Audience count changed; refresh and confirm again."},409);
       const c = await admin.from("email_campaigns").insert({
-        name, audience, subject, message:"batch3_free_course", template_key:"batch3_free_course", cta_url:CTA_URL,
+        name, audience, subject, message:String(template.id), template_key:String(template.id), cta_url:template.cta_url,
+        template_html:template.html||null,template_plain_text:template.plain_text||null,auto_send:true,queue_ready:false,
         sender_email:FROM_EMAIL, status:"queued", total_count:recipients.length,
         sent_count:0, failed_count:0, created_by:user.id,
       }).select("*").single();
@@ -255,43 +367,11 @@ Deno.serve(async (req) => {
         const ins = await admin.from("email_campaign_recipients").insert(chunk);
         if (ins.error) throw new Error(ins.error.message);
       }
+      const ready=await admin.from("email_campaigns").update({queue_ready:true}).eq("id",campaignId);if(ready.error)throw new Error(ready.error.message);
       return json({ ok:true, campaign_id:campaignId, total:recipients.length });
     }
 
-    if (action === "send_batch") {
-      const campaignId = String(input.campaign_id || "");
-      if (!campaignId) return json({ ok:false, error:"campaign_id is required." }, 400);
-      const campaignRes = await admin.from("email_campaigns").select("*").eq("id", campaignId).single();
-      if (campaignRes.error || !campaignRes.data) throw new Error(campaignRes.error?.message || "Campaign not found.");
-      const campaign = campaignRes.data as AnyRow;
-      await admin.from("email_campaigns").update({ status:"sending", started_at:campaign.started_at || new Date().toISOString() }).eq("id", campaignId);
-      const pendingRes = await admin.from("email_campaign_recipients").select("*").eq("campaign_id", campaignId).eq("status","pending").order("created_at",{ascending:true}).limit(BATCH_SIZE);
-      if (pendingRes.error) throw new Error(pendingRes.error.message);
-      const rows = (pendingRes.data ?? []) as AnyRow[];
-      if (rows.length) {
-        const t = transporter();
-        for (let i=0;i<rows.length;i+=5) {
-          const group=rows.slice(i,i+5);
-          const results=await Promise.allSettled(group.map((r)=>sendOne(t,String(r.email),String(r.full_name||"Trader"),String(campaign.subject),trackingUrls(r,campaign,false),false)));
-          for (let j=0;j<results.length;j++) {
-            const r=group[j], result=results[j];
-            if (result.status === "fulfilled") await admin.from("email_campaign_recipients").update({status:"sent",sent_at:new Date().toISOString(),error:null}).eq("id",r.id);
-            else await admin.from("email_campaign_recipients").update({status:"failed",error:String((result as PromiseRejectedResult).reason?.message || (result as PromiseRejectedResult).reason || "Send failed").slice(0,800)}).eq("id",r.id);
-          }
-          if (i+5<rows.length) await sleep(350);
-        }
-        t.close();
-      }
-      const [sentQ, failedQ, pendingQ] = await Promise.all([
-        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).eq("status","sent"),
-        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).eq("status","failed"),
-        admin.from("email_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",campaignId).eq("status","pending"),
-      ]);
-      const sent=sentQ.count||0, failed=failedQ.count||0, remaining=pendingQ.count||0;
-      const status = remaining ? "sending" : (failed && !sent ? "failed" : failed ? "partial" : "sent");
-      await admin.from("email_campaigns").update({sent_count:sent,failed_count:failed,status,completed_at:remaining?null:new Date().toISOString()}).eq("id",campaignId);
-      return json({ok:true,campaign_id:campaignId,sent,failed,remaining,status,processed:rows.length});
-    }
+    if (action === "send_batch") return await runBatch(String(input.campaign_id||""));
 
     return json({ ok:false, error:"Unknown action." }, 400);
   } catch (error) {
