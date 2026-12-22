@@ -1686,8 +1686,8 @@ body.dark-theme .hero-quote p{color:#d9e0ea!important}
 <link href="psp-public-v40.css?v=20260805-v44" rel="stylesheet"/><script defer src="/psp-link-tracking-v42.js?v=20261211-referral-isolation"></script>
 <link rel="canonical" href="https://www.pipsepaisa.com/sign-up/">
 <link href="/psp-nav-v44.css?v=20260805-v44" rel="stylesheet"/><link href="/psp-mobile-reference-v46.css?v=20260805-v48" rel="stylesheet"/>
-<script src="/psp-direct-signup-v1.js?v=20261211-referral-isolation"></script>
-<script src="/course-auth-path-v207.js?v=20261211-referral-isolation"></script>
+<script src="/psp-direct-signup-v1.js?v=20261222-batch5"></script>
+<script src="/course-auth-path-v207.js?v=20261222-batch5"></script>
 <script>try{window.PSPCourseAuthFlow?.read?.();}catch(_){}</script>
 </head>
 <body class="page-home">
@@ -2188,8 +2188,8 @@ async function landingForgotPassword(){
 // leaving a successfully created account without the selected enrollment.
 async function pspEnsureFreeSignupBatch(user, courseKey, fullName, phone){
   const k=window.PSPCourseAuthFlow?.cleanKey?.(courseKey)||'';
-  const cfg=k==='basic-b4'
-    ?{key:'basic',batch:'basic_b4',name:'Basic Forex Course — Batch 4'}
+  const cfg=k==='basic-b5'
+    ?{key:'basic',batch:'basic_b5',name:'Basic Forex Course — Batch 5'}
     :k==='fundamental-b3'
       ?{key:'fundamental',batch:'fundamental_b3',name:'Fundamental Forex Course — Batch 3'}
       :null;
@@ -2238,7 +2238,7 @@ async function landingSignupUser(){
     try{await window.PSPTrack?.signup?.(data.user.id);}catch(_){}
     const courseNext=window.PSPCourseAuthFlow?.afterAuth?.()||'';
     if(courseNext){
-      if(['basic-b4','fundamental-b3'].includes(requestedCourse)){
+      if(['basic-b5','fundamental-b3'].includes(requestedCourse)){
         try{
           const enrolled=await pspEnsureFreeSignupBatch(data.user,requestedCourse,fullName,phone);
           if(enrolled?.id){

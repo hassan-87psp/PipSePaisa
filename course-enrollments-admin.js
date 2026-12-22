@@ -58,6 +58,12 @@ function inject(){
   const content=document.getElementById('content');if(false&&content&&!document.getElementById('page-course-enrollments')){const p=document.createElement('div');p.className='page';p.id='page-course-enrollments';p.innerHTML='<div class="card"><div class="card-header"><div><div class="card-title">🧾 Course Enrollments</div><div class="card-meta">Review payment receipts, approve, edit, reject or revoke paid-course access</div></div></div><div class="ace-filters"><button class="active" data-filter="all">All <span class="ace-count" id="aceCountAll">0</span></button><button data-filter="free">Free <span class="ace-count" id="aceCountFree">0</span></button><button data-filter="paid-pending">Payment Pending <span class="ace-count" id="aceCountPending">0</span></button><button data-filter="paid-approved">Paid Approved <span class="ace-count" id="aceCountApproved">0</span></button><button data-filter="rejected">Rejected / Revoked <span class="ace-count" id="aceCountRejected">0</span></button></div><div id="aceStandalone">Loading…</div></div>';content.appendChild(p)}
   if(!document.getElementById('aceEditOverlay')){const o=document.createElement('div');o.className='ace-edit-overlay';o.id='aceEditOverlay';o.innerHTML='<div class="ace-edit-card"><div class="ace-edit-head"><div><h2 style="margin:0">Edit Payment Receipt</h2><p style="margin:6px 0 0;color:var(--text-muted);font-size:11px">Update payment details, status or course access.</p></div><button type="button" class="psp-v20-modal-x" onclick="closeCoursePaymentEditor()">×</button></div><div class="ace-edit-body"><input type="hidden" id="aceEditId"><label>Payment Method<input id="aceEditMethod"></label><label>Transaction ID<input id="aceEditTxn"></label><label>Amount<input id="aceEditAmount" type="number" min="0"></label><label>Receipt URL<input id="aceEditReceipt"></label><label>Status<select id="aceEditStatus"><option value="pending">Payment Receipt Under Review</option><option value="approved">Approved / Course Unlocked</option><option value="rejected">Rejected</option><option value="revoked">Revoked / Course Locked</option></select></label><label>Reason<textarea id="aceEditReason" rows="3"></textarea></label></div><div class="ace-edit-actions"><button type="button" onclick="closeCoursePaymentEditor()">Cancel</button><button type="button" class="primary" onclick="saveCoursePaymentEdit()">Save Changes</button></div></div>';document.body.appendChild(o)}
   if(!document.getElementById('aceReceiptOverlay')){const o=document.createElement('div');o.className='ace-receipt-overlay';o.id='aceReceiptOverlay';o.innerHTML='<div class="ace-receipt-card"><div class="ace-receipt-head"><span>Payment Slip / Receipt</span><button type="button" class="psp-v20-modal-x" onclick="closeCourseReceipt()">×</button></div><div class="ace-receipt-body" id="aceReceiptBody"></div></div>';o.addEventListener('click',e=>{if(e.target===o)window.closeCourseReceipt()});document.body.appendChild(o)}
+  const filters=document.querySelector('#page-course-enrollments .ace-filters');
+  if(filters&&!filters.querySelector('[data-filter="basic-b5"]')){
+    const button=document.createElement('button');button.type='button';button.dataset.filter='basic-b5';
+    button.innerHTML='Basic Batch 5 <span class="ace-count" id="aceCountBasicBatch5">0</span>';
+    filters.appendChild(button);
+  }
   document.querySelectorAll('#page-course-enrollments [data-filter]').forEach(b=>b.onclick=()=>{document.querySelectorAll('#page-course-enrollments [data-filter]').forEach(x=>x.classList.remove('active'));b.classList.add('active');render(b.dataset.filter)});
 }
 function pill(v,labelOverride){const x=String(v||'pending').toLowerCase(),c=['approved','enrolled','not_required','accepted','success','successful','completed','complete','paid','captured','confirmed'].includes(x)?'ok':['rejected','declined','failed','failure','cancelled','canceled','revoked','expired','void','reversed'].includes(x)?'bad':'wait';const label=labelOverride||(x==='pending'?'Pending':x.replaceAll('_',' '));return `<span class="ace-pill ${c}">${esc(label)}</span>`}
@@ -117,8 +123,8 @@ window.openCourseReceipt=async function(url){
   }
 };
 window.closeCourseReceipt=function(){document.getElementById('aceReceiptOverlay')?.classList.remove('open');const b=document.getElementById('aceReceiptBody');if(b)b.innerHTML=''};
-function filtered(f){if(f==='free')return rows.filter(r=>{const k=String(r.course_key||'').trim().toLowerCase();return String(r.course_type||'').trim().toLowerCase()==='free'||(!['advanced','advance-fundamental','advance_fundamental','advanced-fundamental','advanced_fundamental'].includes(k)&&Number(r.price||0)<=0)});if(f==='paid-pending')return rows.filter(r=>(r.course_type==='paid'||r.course_key==='advanced')&&r.payment_status==='pending');if(f==='paid-approved')return rows.filter(r=>(r.course_type==='paid'||r.course_key==='advanced')&&r.payment_status==='approved');if(f==='rejected')return rows.filter(r=>['rejected','revoked'].includes(r.payment_status)||['rejected','cancelled'].includes(r.enrollment_status));return rows}
-function counts(){const vals={aceCountAll:rows.length,aceCountFree:filtered('free').length,aceCountPending:filtered('paid-pending').length,aceCountApproved:filtered('paid-approved').length,aceCountRejected:filtered('rejected').length,aceNavCount:rows.length};Object.entries(vals).forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=v})}
+function filtered(f){if(f==='basic-b5')return rows.filter(r=>r.psp_batch_key==='basic_b5'&&r.enrollment_status==='enrolled');if(f==='free')return rows.filter(r=>{const k=String(r.course_key||'').trim().toLowerCase();return String(r.course_type||'').trim().toLowerCase()==='free'||(!['advanced','advance-fundamental','advance_fundamental','advanced-fundamental','advanced_fundamental'].includes(k)&&Number(r.price||0)<=0)});if(f==='paid-pending')return rows.filter(r=>(r.course_type==='paid'||r.course_key==='advanced')&&r.payment_status==='pending');if(f==='paid-approved')return rows.filter(r=>(r.course_type==='paid'||r.course_key==='advanced')&&r.payment_status==='approved');if(f==='rejected')return rows.filter(r=>['rejected','revoked'].includes(r.payment_status)||['rejected','cancelled'].includes(r.enrollment_status));return rows}
+function counts(){const vals={aceCountAll:rows.length,aceCountFree:filtered('free').length,aceCountBasicBatch5:new Set(filtered('basic-b5').map(r=>r.user_id||r.id)).size,aceCountPending:filtered('paid-pending').length,aceCountApproved:filtered('paid-approved').length,aceCountRejected:filtered('rejected').length,aceNavCount:rows.length};Object.entries(vals).forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.textContent=v})}
 function actionHtml(r){
   const paid=r.course_type==='paid'||r.course_key==='advanced';
   if(!paid)return '<span style="color:var(--text-muted)">Free enrollment</span>';
@@ -146,6 +152,15 @@ function actionHtml(r){
 function render(filter='all'){
   const box=document.getElementById('aceStandalone');if(!box)return;
   const data=filtered(filter);counts();
+  let batchStats=document.getElementById('aceBasicBatch5Summary');
+  if(!batchStats){
+    batchStats=document.createElement('button');batchStats.type='button';batchStats.id='aceBasicBatch5Summary';
+    batchStats.className='btn';batchStats.style.marginBottom='12px';
+    box.insertAdjacentElement('beforebegin',batchStats);
+  }
+  batchStats.textContent='Basic Batch 5: '+new Set(filtered('basic-b5').map(r=>r.user_id||r.id)).size+' enrolled';
+  batchStats.setAttribute('aria-pressed',String(filter==='basic-b5'));
+  batchStats.onclick=()=>render(filter==='basic-b5'?'all':'basic-b5');
 
   if(!data.length){
     box.innerHTML='<div style="padding:40px;text-align:center;color:var(--text-muted)">No matching enrollments.</div>';
