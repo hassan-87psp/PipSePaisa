@@ -138,7 +138,7 @@ async function resolveRecipients(audience: string, singleUserId?: string, single
 }
 
 function trackingUrls(recipient: AnyRow, campaign: AnyRow, test = false) {
-  if (test) return { cta: String(campaign.cta_url || CTA_URL), unsubscribe: `${SITE_URL}/`, pixel: "" };
+  if (test) return { cta: String(campaign.cta_url || CTA_URL), unsubscribe: `${SITE_URL}/email-unsubscribe.html?status=test`, pixel: "" };
   const track = encodeURIComponent(String(recipient.tracking_token));
   const unsub = encodeURIComponent(String(recipient.unsubscribe_token));
   return {
@@ -220,10 +220,18 @@ async function sendOne(t: any, to: string, name: string, subject: string, urls: 
   });
 }
 
+function unsubscribeRedirect(status: "success" | "invalid" | "error"): Response {
+  return new Response(null, { status: 303, headers: {
+    "Location": `${SITE_URL}/email-unsubscribe.html?status=${status}`,
+    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
+  } });
+}
+
 async function publicGet(req: Request): Promise<Response> {
   const u = new URL(req.url);
   const action = u.searchParams.get("action") || "";
   const token = u.searchParams.get("token") || "";
+  if (action === "unsubscribe" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) return unsubscribeRedirect("invalid");
   if (!token || !["open","click","unsubscribe"].includes(action)) return new Response("Not found", { status: 404 });
   if (action === "open") {
     const r = await admin.from("email_campaign_recipients").select("id,opened_at").eq("tracking_token", token).maybeSingle();
@@ -241,12 +249,27 @@ async function publicGet(req: Request): Promise<Response> {
     }
     return Response.redirect(target, 302);
   }
-  const r = await admin.from("email_campaign_recipients").select("id,user_id,email,campaign_id,unsubscribe_token").eq("unsubscribe_token", token).maybeSingle();
-  if (r.data?.email) {
-    await admin.from("email_unsubscribes").upsert({ email: lower(r.data.email), user_id: r.data.user_id || null, source_campaign_id: r.data.campaign_id || null, reason: "user_unsubscribe", created_at: new Date().toISOString() }, { onConflict: "email" });
-    await admin.from("email_campaign_recipients").update({ unsubscribed_at: new Date().toISOString() }).eq("id", r.data.id);
+  try {
+    const r = await admin.from("email_campaign_recipients").select("id,user_id,email,campaign_id,unsubscribed_at").eq("unsubscribe_token", token).maybeSingle();
+    if (r.error) return unsubscribeRedirect("error");
+    if (!r.data?.email) return unsubscribeRedirect("invalid");
+    const saved = await admin.from("email_unsubscribes").upsert({
+      email: lower(r.data.email), user_id: r.data.user_id || null,
+      source_campaign_id: r.data.campaign_id || null, reason: "user_unsubscribe",
+      created_at: new Date().toISOString()
+    }, { onConflict: "email", ignoreDuplicates: true });
+    if (saved.error) return unsubscribeRedirect("error");
+    if (!r.data.unsubscribed_at) {
+      const marked = await admin.from("email_campaign_recipients").update({ unsubscribed_at: new Date().toISOString() }).eq("id", r.data.id).is("unsubscribed_at", null);
+      if (marked.error) {
+        console.error("Unable to record unsubscribe campaign analytics");
+        // Suppression was saved successfully; do not misrepresent opt-out status.
+      }
+    }
+    return unsubscribeRedirect("success");
+  } catch (_) {
+    return unsubscribeRedirect("error");
   }
-  return new Response(`<!doctype html><html><body style="font-family:Arial;background:#f5efe4;margin:0;padding:40px"><div style="max-width:520px;margin:auto;background:white;border-radius:18px;padding:30px;text-align:center"><h2 style="margin:0 0 10px">You’re unsubscribed</h2><p style="color:#667085">You will no longer receive PipSePaisa promotional emails at this address.</p><a href="${SITE_URL}" style="color:#F39522">Return to PipSePaisa</a></div></body></html>`, { headers: { "Content-Type":"text/html; charset=utf-8" } });
 }
 
 async function runBatch(campaignId:string) {
