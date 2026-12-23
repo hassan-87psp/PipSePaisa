@@ -8,7 +8,7 @@ const assets={
   revenue:['/finance-management-v179.js?v=20261002-v439-page-loading'],
   teamperformance:['/admin-team-performance-v206.js?v=20261002-v440-on-demand'],
   adsignals:['/signals-workspace-v154.js?v=20260909-v216-pairs'],
-  emails:['/email-campaign-admin-v296.js?v=20261222-template-library']
+  emails:['/email-campaign-admin-v296.js?v=20261223-analytics']
 };
 const scripts=new Map(),prefetched=new Set();
 let intent='',navigation=0;
