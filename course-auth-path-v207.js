@@ -39,8 +39,11 @@ function appUrl(key){key=cleanKey(key);const q=new URLSearchParams();q.set('open
 function getClient(){
   if(window.sb?.auth)return window.sb;
   if(client)return client;
+  // Public course catalog and auth CTA share the same persisted session client.
+  if(window.__pspCourseUserAuthClientV1?.auth)return client=window.__pspCourseUserAuthClientV1;
   if(!window.supabase?.createClient)return null;
   client=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{storageKey:'pipsepaisa-user-auth-v2',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  window.__pspCourseUserAuthClientV1=client;
   return client;
 }
 async function hasSession(){try{const sb=getClient();if(!sb)return false;const {data}=await sb.auth.getSession();return !!data?.session?.user;}catch(_){return false}}
