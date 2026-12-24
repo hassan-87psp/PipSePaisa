@@ -44,10 +44,13 @@
       if(typeof sb!=='undefined'&&sb){client=sb;return client;}
     }catch(_){ }
     if(window.sb){client=window.sb;return client;}
+    // Reuse the public course CTA client rather than starting a second refresh loop.
+    if(window.__pspCourseUserAuthClientV1?.auth)return client=window.__pspCourseUserAuthClientV1;
     if(!window.supabase?.createClient)return null;
     client=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{
       auth:{storageKey:'pipsepaisa-user-auth-v2',persistSession:true,autoRefreshToken:true}
     });
+    window.__pspCourseUserAuthClientV1=client;
     return client;
   }
 

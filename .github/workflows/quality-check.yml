@@ -51,6 +51,8 @@ jobs:
         run: node --test tests/ad-current-cohort-routing.test.cjs
       - name: Verify team referral course signup and enrollment routing
         run: node tests/team-referral-enrollment.test.mjs
+      - name: Verify a single shared course authentication session client
+        run: node --test tests/course-auth-shared-client.test.mjs
       - name: Verify OneSignal identity recovery on PWA reopen and account changes
         run: node --test tests/notification-identity-v544.test.cjs
       - name: Verify User Panel fast guest boot and saved PWA recovery
