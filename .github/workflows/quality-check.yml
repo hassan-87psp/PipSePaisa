@@ -49,6 +49,8 @@ jobs:
         run: node --test tests/advanced-batch2-payment-center.test.cjs
       - name: Verify active free-course Ad Link cohorts
         run: node --test tests/ad-current-cohort-routing.test.cjs
+      - name: Verify team history timeout and monthly fallback
+        run: node --test tests/team-history-timeout.test.mjs
       - name: Verify team referral course signup and enrollment routing
         run: node tests/team-referral-enrollment.test.mjs
       - name: Verify a single shared course authentication session client
