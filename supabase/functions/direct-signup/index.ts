@@ -131,56 +131,18 @@ Deno.serve(async (req) => {
     // Public signup intentionally bypasses the normal Auth signup flow so the
     // account can be immediately enrolled. Protect this service-role path from
     // both targeted email abuse and bulk IP abuse.
-    const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const emailHash = await sha256Hex(`email:${email}|pipsepaisa-direct-signup-v484`);
-    const emailRecent = await admin
-      .from("psp_direct_signup_rate_v353")
-      .select("id", { count: "exact", head: true })
-      .eq("ip_hash", emailHash)
-      .gte("created_at", since);
-
-    if (!emailRecent.error && (emailRecent.count ?? 0) >= 6) {
-      return json(
-        {
-          ok: false,
-          error: "Too many signup attempts for this email. Please wait a few minutes and try again.",
-        },
-        429,
-      );
-    }
-
-    const emailRateWrite = await admin
-      .from("psp_direct_signup_rate_v353")
-      .insert({ ip_hash: emailHash });
-    if (emailRateWrite.error) {
-      console.warn("direct-signup email rate log warning", emailRateWrite.error);
-    }
-
     const ip = publicIp(req);
-    if (ip) {
-      const ipHash = await sha256Hex(`${ip}|pipsepaisa-direct-signup-v353`);
-      const recent = await admin
-        .from("psp_direct_signup_rate_v353")
-        .select("id", { count: "exact", head: true })
-        .eq("ip_hash", ipHash)
-        .gte("created_at", since);
-
-      if (!recent.error && (recent.count ?? 0) >= 25) {
-        return json(
-          {
-            ok: false,
-            error: "Too many signup attempts. Please wait a few minutes and try again.",
-          },
-          429,
-        );
-      }
-
-      const rateWrite = await admin
-        .from("psp_direct_signup_rate_v353")
-        .insert({ ip_hash: ipHash });
-      if (rateWrite.error) {
-        console.warn("direct-signup rate log warning", rateWrite.error);
-      }
+    const ipHash = ip ? await sha256Hex(`${ip}|pipsepaisa-direct-signup-v353`) : null;
+    const reservation = await admin.rpc("psp_direct_signup_reserve_v6", {
+      p_email_hash: emailHash, p_ip_hash: ipHash
+    });
+    if (reservation.error || !["ok", "email_limit", "ip_limit"].includes(reservation.data)) {
+      console.error("direct-signup rate reservation unavailable");
+      return json({ok:false,error:"Registration is temporarily unavailable. Please try again shortly."},503);
+    }
+    if (reservation.data !== "ok") {
+      return json({ok:false,error:"Too many signup attempts. Please wait a few minutes and try again."},429);
     }
 
     await admin
@@ -200,6 +162,11 @@ Deno.serve(async (req) => {
       const raw = result.error.message || "Account could not be created.";
       if (/already|registered|exists|duplicate/i.test(raw)) {
         return json({ ok: false, code: "already_registered", error: "An account already exists with this email. Please sign in." }, 409);
+      }
+      // GoTrue rejected the submitted registration details; this is a client
+      // validation error, not a service outage. Keep the message generic.
+      if (result.error.status === 400 && result.error.code === "validation_failed") {
+        return json({ ok: false, code: "validation_failed", error: "Please check your email address and registration details and try again." }, 400);
       }
       throw result.error;
     }
