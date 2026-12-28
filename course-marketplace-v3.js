@@ -548,7 +548,18 @@ function ensureShell(){
   }
   return page;
 }
+// The free Fundamental course is retired from discovery, but existing
+// approved students keep their original access through My Learning.
+function retiredFreeCourse(c){return c?.key==='fundamental';}
+function courseDiscoverable(c){return !!c&&c.published!==false&&!retiredFreeCourse(c);}
+function courseDetailAccessible(c){return !!c&&(!retiredFreeCourse(c)||enrollmentState[c.key]==='approved');}
+function marketplaceCourses(filter){
+  return Object.values(courseData).filter(c=>filter==='learning'
+    ? c.published!==false&&enrollmentState[c.key]==='approved'
+    : courseDiscoverable(c));
+}
 function marketplaceFilterMatch(c){
+  if(retiredFreeCourse(c))return marketplaceFilter==='learning'&&enrollmentState[c.key]==='approved';
   const state=enrollmentState[c.key]||'not_enrolled';
   if(marketplaceFilter==='learning')return state==='approved';
   if(marketplaceFilter==='free')return c.type==='free';
@@ -587,8 +598,8 @@ function renderMarketplace(){
   const grid=page.querySelector('#pspCourseCardGrid');
   if(!grid)return;
 
-  const all=Object.values(courseData).filter(c=>c.published!==false);
-  const learningAll=all.filter(c=>enrollmentState[c.key]==='approved');
+  const all=marketplaceCourses('all');
+  const learningAll=marketplaceCourses('learning');
   const freeCount=all.filter(c=>c.type==='free').length;
   const paidCount=all.filter(c=>c.type==='paid').length;
 
@@ -599,7 +610,7 @@ function renderMarketplace(){
   const freeEl=page.querySelector('#pspCourseFreeCount');if(freeEl)freeEl.textContent=String(freeCount);
   const paidEl=page.querySelector('#pspCoursePaidCount');if(paidEl)paidEl.textContent=String(paidCount);
 
-  const filtered=marketplaceSortRows(all.filter(marketplaceFilterMatch).filter(marketplaceSearchMatch));
+  const filtered=marketplaceSortRows(marketplaceCourses(marketplaceFilter).filter(marketplaceFilterMatch).filter(marketplaceSearchMatch));
   grid.innerHTML=filtered.map(tileMarkup).join('');
   bindMarketplaceCards(grid);
 
@@ -775,7 +786,7 @@ function moduleRows(c,unlocked){
 }
 function detailMarkup(c){
   const state=enrollmentState[c.key];const unlocked=c.type==='free'||state==='approved';
-  const others=Object.values(courseData).filter(x=>x.key!==c.key&&x.published!==false).sort((a,b)=>Number(a.displayOrder??99)-Number(b.displayOrder??99)).slice(0,2);
+  const others=Object.values(courseData).filter(x=>x.key!==c.key&&courseDiscoverable(x)).sort((a,b)=>Number(a.displayOrder??99)-Number(b.displayOrder??99)).slice(0,2);
   const totalMinutes=c.modules.reduce((sum,m)=>sum+(parseInt(m.duration,10)||0),0);
   const totalHours=c.key==='basic'?7.5:(totalMinutes>0?Math.max(1,Math.round((totalMinutes/60)*10)/10):0);
   const totalTimeLabel=totalHours?`${totalHours}+ hrs`:(c.modules.length?`${c.modules.length} Sessions`:'');
@@ -831,6 +842,7 @@ window.pspCoursePrimaryAction=function(event){if(event){event.preventDefault();e
 function handleAction(){
   if(!currentCourse)return;
   const key=currentCourse.key,state=enrollmentState[key];
+  if(!courseDetailAccessible(currentCourse)){window.backToCourseMarketplace();renderMarketplace();return;}
   if(state==='approved'){
     const section=document.querySelector('#pspCourseDetail .psp-course-content-card');
     const first=document.querySelector('#pspCourseDetail .psp-module-row');
@@ -849,6 +861,7 @@ function refreshCourseAccessOnly(courseKey){
   if(!key||!courseData[key])return;
   if(!currentCourse||currentCourse.key!==key){renderMarketplace();return;}
   const c=courseData[key],state=enrollmentState[key];
+  if(!courseDetailAccessible(c)){window.backToCourseMarketplace();renderMarketplace();return;}
   const content=document.querySelector('#pspCourseDetail .psp-course-content-card');
   const oldRows=[...(content?.querySelectorAll('.psp-module-row')||[])];
   const openIndex=oldRows.findIndex(row=>row.classList.contains('open'));
@@ -891,6 +904,7 @@ function bindClassPanel(){
   });
 }
 function renderCurrentDetail(key){
+  if(!courseDetailAccessible(courseData[key])){window.backToCourseMarketplace();renderMarketplace();return;}
   const page=ensureShell();if(!page)return;
   const market=page.querySelector('.psp-course-marketplace');const detail=page.querySelector('#pspCourseDetail');
   market.classList.add('is-hidden');
@@ -907,6 +921,7 @@ window.openCourseDetail=async function(key){
   // This prevents a stale 15-second cache from showing Locked after payment/access changed.
   await loadCourseData(true);
   if(token!==detailRenderToken||!currentCourse||currentCourse.key!==key)return;
+  if(!courseDetailAccessible(courseData[key])){window.backToCourseMarketplace();renderMarketplace();return;}
   renderCurrentDetail(key);
   try{history.replaceState(null,'',location.pathname.replace(/index\.html$/,'')+'?open='+encodeURIComponent(key));}catch(_){}
   window.scrollTo({top:0,behavior:'smooth'});
