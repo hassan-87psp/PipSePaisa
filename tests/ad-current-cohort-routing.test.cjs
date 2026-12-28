@@ -32,7 +32,8 @@ test('Closed Fundamental course does not offer a live form and Ad API guards bef
  assert.ok(edge.indexOf('availability.data?.enrollment_open !== true')<edge.indexOf('admin.auth.admin.createUser('));
  const catalog=read('courses/index.html');
  assert.doesNotMatch(catalog,/FUNDAMENTAL FOUNDATION|free-fundamental-analysis\//);
- assert.match(catalog,/pspPublicCourseCTA\('advance-fundamental'\)/);
+ assert.doesNotMatch(catalog,/pspPublicCourseCTA\('advance-fundamental'\)|advanced-fundamental-analysis\//);
+ assert.match(read('courses/advanced-fundamental-analysis/index.html'),/name="robots" content="noindex,follow"/);
  const retired=read('courses/free-fundamental-analysis/index.html');
  assert.match(retired,/name="robots" content="noindex,follow"/);
  assert.doesNotMatch(retired,/psp_enroll=|<form\b/);
