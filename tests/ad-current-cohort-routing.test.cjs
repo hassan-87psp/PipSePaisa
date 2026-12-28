@@ -22,3 +22,15 @@ test('Sajid landing page displays Batch 5; other landing and compatibility widge
   const src=read(file);assert.match(src,/Batch 4/);assert.match(src,/Batch 3/);
  }
 });
+
+test('Closed Fundamental course does not offer a live form and Ad API guards before account creation',()=>{
+ const landing=read('ghulam-abbas/index.html');
+ assert.match(landing,/Fundamental Enrollment Closed/);
+ assert.doesNotMatch(landing,/<form[^>]+id="adForm"/);
+ const edge=read('supabase/functions/ad-enroll/index.ts');
+ assert.ok(edge.indexOf('availability.data?.enrollment_open !== true')>=0);
+ assert.ok(edge.indexOf('availability.data?.enrollment_open !== true')<edge.indexOf('admin.auth.admin.createUser('));
+ const catalog=read('courses/index.html');
+ assert.match(catalog,/disabled aria-disabled="true">Fundamental Enrollment Closed/);
+ assert.match(catalog,/pspPublicCourseCTA\('basic-b5'\)/);
+});

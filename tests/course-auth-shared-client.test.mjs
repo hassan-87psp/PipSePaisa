@@ -6,17 +6,17 @@ import test from 'node:test';
 const authSource = fs.readFileSync('course-auth-path-v207.js','utf8');
 const enrollmentSource = fs.readFileSync('course-enrollment.js','utf8');
 const storage = () => { const data = new Map(); return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)}; };
-function fixture(signedIn=false,existing=false) {
-  const clients=[], queries=[], redirects=[], sessionReads=[];
+function fixture(signedIn=false,existing=false,fundamentalOpen=true) {
+  const clients=[], queries=[], redirects=[], sessionReads=[], alerts=[];
   function newClient() {
     const id=clients.length;
-    const client={auth:{async getSession(){sessionReads.push(id);return {data:{session:signedIn?{user:{id:'test-fixture'}}:null}};}},from(table){queries.push({id,table});return {select(){return {async order(){return {data:[],error:null}}}}};}};
+    const client={auth:{async getSession(){sessionReads.push(id);return {data:{session:signedIn?{user:{id:'test-fixture'}}:null}};}},from(table){queries.push({id,table});return {select(){return {async order(){return {data:[],error:null}},eq(){return {async maybeSingle(){return {data:{enrollment_open:fundamentalOpen},error:null}}}}}}};}};
     clients.push(client);return client;
   }
-  const window={supabase:{createClient(){return newClient();}}};
+  const window={alert:message=>alerts.push(message),supabase:{createClient(){return newClient();}}};
   if(existing)window.sb=newClient();
   const context=vm.createContext({window,document:{readyState:'complete',addEventListener(){},querySelectorAll(){return [];}},location:{pathname:'/courses/',search:'',assign:(url)=>redirects.push(url)},sessionStorage:storage(),localStorage:storage(),URLSearchParams,console});
-  return {context,window,clients,queries,redirects,sessionReads};
+  return {context,window,clients,queries,redirects,sessionReads,alerts};
 }
 const run=(src,f)=>vm.runInContext(src,f.context,{timeout:1000});
 test('catalog initializes first; anonymous CTA reuses the catalog session client and preserves active batch',async()=>{
@@ -48,6 +48,14 @@ test('standalone auth route continues to work without catalog script',async()=>{
 });
 test('course page refreshes both asset versions together',()=>{
   const html=fs.readFileSync('courses/index.html','utf8');
-  assert.match(html,/course-enrollment\.js\?v=20261224-shared-auth/);
-  assert.match(html,/course-auth-path-v207\.js\?v=20261224-shared-auth/);
+  assert.match(html,/course-enrollment\.js\?v=20261228-fundamental-closed/);
+  assert.match(html,/course-auth-path-v207\.js\?v=20261228-fundamental-closed/);
+});
+
+test('closed Fundamental alias cannot auto-open or redirect into enrollment',async()=>{
+ const f=fixture(true,false,false);run(authSource,f);
+ const opened=[];f.window.openCourseEnrollment=k=>opened.push(k);
+ assert.equal(await f.window.PSPCourseAuthFlow.cta('fundamental-b2'),false);
+ assert.deepEqual(opened,[]);assert.deepEqual(f.redirects,[]);
+ assert.match(f.alerts[0],/currently closed/);
 });

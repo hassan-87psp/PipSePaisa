@@ -1162,6 +1162,12 @@
     accountWasCreated=false;paidProfileConfirmed=false;activeUser=null;activeProfile=null;activeEnrollmentFallback=null;
     const sessionPromise=currentSession();
     const normalizedKey=normalizeCurrentFreeCourseKey(courseKey);
+    // Only Technical Batch 5 may use the fast path. Fundamental must check current availability.
+    if(normalizedKey==='fundamental-b3'){
+      let open=false;
+      try{const sb=getClient();const {data,error}=await sb.from('courses').select('enrollment_open').eq('course_key','fundamental').maybeSingle();open=!error&&data?.enrollment_open===true;}catch(_){}
+      if(!open){await sessionPromise;window.alert('Fundamental course enrollment is currently closed. Existing students can access My Courses.');return;}
+    }
     const isCurrentFree=['basic-b5','fundamental-b3'].includes(normalizedKey);
     // Current free batches have fixed public pricing/config. Use the local config
     // immediately and let the database enrollment rules remain the authority.

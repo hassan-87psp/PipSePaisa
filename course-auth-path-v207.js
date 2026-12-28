@@ -49,6 +49,11 @@ function getClient(){
 async function hasSession(){try{const sb=getClient();if(!sb)return false;const {data}=await sb.auth.getSession();return !!data?.session?.user;}catch(_){return false}}
 async function cta(key){
   key=cleanKey(key);if(!key)return false;
+  if(key==='fundamental-b3'){
+    let open=false;
+    try{const sb=getClient();if(sb){const {data,error}=await sb.from('courses').select('enrollment_open').eq('course_key','fundamental').maybeSingle();open=!error&&data?.enrollment_open===true;}}catch(_){}
+    if(!open){clear();window.alert('Fundamental course enrollment is currently closed. Existing students can access My Courses.');return false;}
+  }
   const intent=remember(key);restoreAttribution(intent);
   if(await hasSession()){
     if(typeof window.openCourseEnrollment==='function'){window.openCourseEnrollment(key);return true;}
