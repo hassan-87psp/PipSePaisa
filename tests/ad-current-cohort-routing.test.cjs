@@ -31,6 +31,14 @@ test('Closed Fundamental course does not offer a live form and Ad API guards bef
  assert.ok(edge.indexOf('availability.data?.enrollment_open !== true')>=0);
  assert.ok(edge.indexOf('availability.data?.enrollment_open !== true')<edge.indexOf('admin.auth.admin.createUser('));
  const catalog=read('courses/index.html');
- assert.match(catalog,/disabled aria-disabled="true">Fundamental Enrollment Closed/);
+ assert.doesNotMatch(catalog,/FUNDAMENTAL FOUNDATION|free-fundamental-analysis\//);
+ assert.match(catalog,/pspPublicCourseCTA\('advance-fundamental'\)/);
+ const retired=read('courses/free-fundamental-analysis/index.html');
+ assert.match(retired,/name="robots" content="noindex,follow"/);
+ assert.doesNotMatch(retired,/psp_enroll=|<form\b/);
+ assert.match(retired,/href="\/my-courses\/"/);
+ for(const path of ['sitemap.xml','mentors/ghulam-abbas/index.html','courses/free-forex-trading-course/index.html','courses/advanced-fundamental-analysis/index.html','courses/advanced-forex-trading-course/index.html']){
+  assert.doesNotMatch(read(path),/\/courses\/free-fundamental-analysis\//);
+ }
  assert.match(catalog,/pspPublicCourseCTA\('basic-b5'\)/);
 });
