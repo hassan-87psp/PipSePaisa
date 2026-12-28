@@ -12,8 +12,11 @@ test('Edge Function confirmation and submission use current cohorts',()=>{
  assert.ok(!s.includes('Sir Sajid’s Batch 3'));
  assert.ok(!s.includes('Sir Malik Ghulam Abbas’s Batch 2'));
 });
-test('Current Ad Link landing pages and compatibility widgets use B4/B3',()=>{
- assert.match(read('sajid-khan-ghori/index.html'),/5 Live Sessions · Batch 4/);
+test('Sajid landing page displays Batch 5; other landing and compatibility widgets stay unchanged',()=>{
+ const sajid=read('sajid-khan-ghori/index.html');
+ assert.match(sajid,/5 Live Sessions · Batch 5/);
+ assert.match(sajid,/Sir Sajid's Batch 5 \(Client ID/);
+ assert.doesNotMatch(sajid,/5 Live Sessions · Batch 4/);
  assert.match(read('ghulam-abbas/index.html'),/Free Course Enrollment · Batch 3/);
  for(const file of ['ad-enroll-v259.js','ad-enroll-v260.js','ad-enroll-v261.js']){
   const src=read(file);assert.match(src,/Batch 4/);assert.match(src,/Batch 3/);
