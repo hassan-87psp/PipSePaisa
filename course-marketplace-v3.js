@@ -548,18 +548,19 @@ function ensureShell(){
   }
   return page;
 }
-// The free Fundamental course is retired from discovery, but existing
-// approved students keep their original access through My Learning.
-function retiredFreeCourse(c){return c?.key==='fundamental';}
-function courseDiscoverable(c){return !!c&&c.published!==false&&!retiredFreeCourse(c);}
-function courseDetailAccessible(c){return !!c&&(!retiredFreeCourse(c)||enrollmentState[c.key]==='approved');}
+// Both Fundamental courses are hidden from discovery. Existing approved
+// students retain My Learning; existing paid payment attempts remain in Payment Pending.
+function retiredCourse(c){return ['fundamental','advance-fundamental','advanced-fundamental'].includes(c?.key);}
+function retiredPaidPayment(c){return retiredCourse(c)&&c.type==='paid'&&['processing','pending','expired','rejected'].includes(enrollmentState[c.key]);}
+function courseDiscoverable(c){return !!c&&c.published!==false&&!retiredCourse(c);}
+function courseDetailAccessible(c){return !!c&&(!retiredCourse(c)||enrollmentState[c.key]==='approved'||retiredPaidPayment(c));}
 function marketplaceCourses(filter){
   return Object.values(courseData).filter(c=>filter==='learning'
     ? c.published!==false&&enrollmentState[c.key]==='approved'
-    : courseDiscoverable(c));
+    : courseDiscoverable(c)||(filter==='pending'&&retiredPaidPayment(c)));
 }
 function marketplaceFilterMatch(c){
-  if(retiredFreeCourse(c))return marketplaceFilter==='learning'&&enrollmentState[c.key]==='approved';
+  if(retiredCourse(c))return (marketplaceFilter==='learning'&&enrollmentState[c.key]==='approved')||(marketplaceFilter==='pending'&&retiredPaidPayment(c));
   const state=enrollmentState[c.key]||'not_enrolled';
   if(marketplaceFilter==='learning')return state==='approved';
   if(marketplaceFilter==='free')return c.type==='free';
