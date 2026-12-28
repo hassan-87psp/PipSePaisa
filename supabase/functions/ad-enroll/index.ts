@@ -160,6 +160,14 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Respect the current free Fundamental catalog availability before any account creation.
+    if (course === "fundamental") {
+      const availability = await admin.from("courses").select("enrollment_open").eq("course_key", "fundamental").maybeSingle();
+      if (availability.error || availability.data?.enrollment_open !== true) {
+        return json({ ok: false, error: "Fundamental course enrollment is currently closed." }, 409);
+      }
+    }
+
     const name = clean(body.name, 120);
     const email = clean(body.email, 180).toLowerCase();
     const whatsapp = cleanPhone(body.whatsapp);
