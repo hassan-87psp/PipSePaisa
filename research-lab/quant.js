@@ -44,7 +44,7 @@ async function start(){
   data.quant={index,reports:Object.fromEntries(years.map((y,i)=>[y,reports[i]]))};
   if(n!==epoch)return;
   if(!Array.isArray(data.research)||!Array.isArray(data.validation)||data.research.length!==data.validation.length||!data.tradeColumns)throw Error('Invalid report');
-  mountDashboard(data);granted=true;root.hidden=false;panel.hidden=true;
+  mountDashboard(data);mountV6(index.v6);granted=true;root.hidden=false;panel.hidden=true;
  }catch(e){if(n===epoch)denied(e.login?'Sign in with the owner account.':e.access?'Owner-only access denied.':'Research Lab temporarily unavailable.',!!e.login)}
  finally{checking=false}
 }
@@ -144,4 +144,38 @@ function updateRisk(){
 riskInputs.forEach(id=>$(id).onchange=updateRisk);
 $('monteRun').onclick=()=>{if(sample.length<10)return;const p=sample.map(z=>z.stress),n=p.length;let seed=123456789;const rnd=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296};const totals=[],dds=[];for(let i=0;i<1000;i++){let path=[];while(path.length<n){const start=Math.floor(rnd()*n);for(let j=0;j<5&&path.length<n;j++)path.push(p[(start+j)%n])}const s=stats(path);totals.push(s.s);dds.push(s.dd)}totals.sort((a,b)=>a-b);dds.sort((a,b)=>a-b);const q=(a,p)=>a[Math.floor(p*(a.length-1))];$('monteStats').replaceChildren();for(const [k,v] of [['5th percentile net R',q(totals,.05)],['Median net R',q(totals,.5)],['95th percentile net R',q(totals,.95)],['95th percentile drawdown R',q(dds,.95)],['Negative ending paths %',100*totals.filter(x=>x<0).length/totals.length]])$('monteStats').append(metric(k,fmt(v)))};
 $('historyDetail').append(el('p','Select a configuration to view each tested year.','labnote'));$('loadTrades').disabled=true;render();
+}
+
+
+// Private research data is delivered exclusively inside the existing owner-checked report.
+function mountV6(report){
+ if(!report || !report.families) return;
+ const nav=document.querySelector('nav.labnav');
+ const link=document.createElement('a');link.href='#v6walkforward';link.textContent='V6 Walk-forward';nav?.append(link);
+ const sec=document.createElement('section');sec.id='v6walkforward';sec.className='panel';
+ function make(tag,txt,cl){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cl)e.className=cl;return e}
+ const head=make('h2','V6 · Walk-forward optimization');sec.append(head,make('p',report.status,'warning'),make('p',report.selection+' · Data through '+report.last_data,'labnote'));
+ const metrics=make('div',undefined,'grid');
+ for(const [k,v] of [['Configuration slots / family',report.configuration_slots_per_family],['Signal event rows',report.event_rows],['Stop families',Object.keys(report.families).length],['Validation years','2024–2026']]){const m=make('div',undefined,'metric');m.append(make('div',k,'muted'),make('strong',typeof v==='number'?v.toLocaleString():v));metrics.append(m)}
+ sec.append(metrics);
+ const ctrls=make('div',undefined,'controls');ctrls.style.margin='14px 0';
+ function select(label,opts){const d=make('div'),s=make('select');const id='v6'+label.replace(/\W/g,'');s.id=id;const l=make('label',label);l.htmlFor=id;d.append(l,s);opts.forEach(o=>{const x=make('option',o);x.value=o;s.append(x)});ctrls.append(d);return s}
+ const family=select('Stop family',Object.keys(report.families));const period=select('Performance period',['2024-2026','2024','2025','2026']);const profile=select('Monthly and rule detail',['Frequency','Precision','Balance']);
+ sec.append(ctrls);
+ const summary=make('div',undefined,'scroll'),monthly=make('div',undefined,'scroll'),rules=make('div',undefined,'scroll'),vol=make('div',undefined,'scroll');sec.append(summary,make('h3','Monthly results'),monthly,make('h3','Frozen rule selection by year'),rules,make('h3','Observed M1 volatility by year'),vol);
+ function num(v,d=2){return typeof v==='number'?v.toLocaleString('en-US',{maximumFractionDigits:d}):String(v??'—')}
+ function table(target,headers,rows){const t=make('table'),th=make('thead'),tr=make('tr'),tb=make('tbody');headers.forEach(h=>tr.append(make('th',h)));th.append(tr);for(const row of rows){const r=make('tr');row.forEach(v=>r.append(make('td',num(v),typeof v==='number'&&v<0?'negative':'')));tb.append(r)}t.append(th,tb);target.replaceChildren(t)}
+ function draw(){
+  const f=report.families[family.value],p=period.value,g=profile.value;
+  table(summary,['Profile','Trades','Avg monthly trades','Win %','Net pips','PF','DD pips','Avg SL pips','Positive months','Negative months','4-pip cost net','Max loss streak'],f.summary.filter(r=>r.period===p).map(r=>[r.profile,r.trades,r.trades/(p==='2024-2026'?36:12),r.win_pct,r.net_pips,r.profit_factor,r.realized_dd_pips,r.average_sl_pips,r.positive_months,r.negative_months,r.stress_net_pips,r.max_loss_streak]));
+  table(monthly,['Year','Month','Net pips','Stress pips'],f.months.filter(r=>r.profile===g&&(p==='2024-2026'||String(r.year)===p)).map(r=>[r.year,r.month,r.net_pips,r.stress_net_pips]));
+  const ys=p==='2024-2026'?['2024','2025','2026']:[p];
+  table(rules,['Test year','Priority','TF','Zone','Entry','Side','Alignment','Structure','UTC session','Volatility','SL definition','RR','Management'],ys.flatMap(y=>(f.rules[y]?.[g]?.rules??[]).map((r,i)=>[y,i+1,r.tf,r.zone,r.entry,r.side,r.alignment,r.structure?'ON':'OFF',r.session,r.volatility,r.sl_pips!==undefined?r.sl_pips+' pips':r.atr_multiple+'× M1 ATR, cap '+r.max_sl_pips+' pips',r.rr,r.management])));
+ }
+ for(const s of [family,period,profile])s.onchange=draw;
+ table(vol,['Year','Observed candles','Median range (pips)','90th percentile (pips)','Range ≥ 50 pips (%)'],report.volatility.map(r=>[r.year,r.rows,r.median_pips,r.p90_pips,r.pct_range_50]));
+ const exp=make('button','Export V6 report JSON','primary');exp.style.width='auto';exp.style.margin='14px 0';exp.onclick=async()=>{try{await assertOwner();if(!granted)return;const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=make('a');a.href=u;a.download='Matrix_PRO_V6_Walk_Forward.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){if(granted)exp.textContent='Export unavailable; retry'}};
+ sec.append(exp,make('h3','Methodology and limitations'));
+ const ul=make('ul',undefined,'labnote');for(const x of report.limitations)ul.append(make('li',x));sec.append(ul);
+ const anchor=document.getElementById('researchOverview');anchor.after(sec);draw();
 }
