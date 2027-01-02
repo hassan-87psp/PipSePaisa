@@ -137,30 +137,51 @@
     }
     location.href='/free-access/'+(resubmit?'?resubmit=1':'');
   }
+  // Coalesce session restoration before the RPC single-flight. A missing
+  // session must not spawn an unbounded retry loop for every caller.
+  let sessionCheckPromise=null,sessionRetryTimer=null,sessionRetryCount=0,sessionRetryNotBefore=0;
+  function resetSessionRetry(){
+    if(sessionRetryTimer!==null)clearTimeout(sessionRetryTimer);
+    sessionRetryTimer=null;sessionRetryCount=0;sessionRetryNotBefore=0;
+  }
+  function rateLimited(e){return String(e?.status)==='429'||e?.code==='over_request_rate_limit'}
+  function deferSessionRetry(error){
+    lastLoadedAt=0;
+    const delay=rateLimited(error)?30000:sessionRetryCount===0?550:2000;
+    sessionRetryNotBefore=Date.now()+delay;
+    if(sessionRetryTimer!==null||sessionRetryCount>=2)return;
+    sessionRetryCount++;
+    sessionRetryTimer=setTimeout(()=>{
+      sessionRetryTimer=null;
+      load(true,true);
+    },delay);
+  }
+  async function ensureSession(c){
+    if(sessionCheckPromise)return sessionCheckPromise;
+    if(Date.now()<sessionRetryNotBefore)return false;
+    sessionCheckPromise=(async()=>{
+      try{
+        let result=await c.auth.getSession();
+        if(!result?.data?.session&&!result?.error){
+          await new Promise(resolve=>setTimeout(resolve,260));
+          result=await c.auth.getSession();
+        }
+        if(result?.data?.session){resetSessionRetry();return true}
+        deferSessionRetry(result?.error);
+      }catch(error){deferSessionRetry(error)}
+      return false;
+    })();
+    try{return await sessionCheckPromise}finally{sessionCheckPromise=null}
+  }
   async function load(silent=false,force=false){
     const c=client();
     if(!c||!loggedIn()){
+      resetSessionRetry();
       state=null;lastLoadedAt=0;renderMini();markLocks();renderCard();return null
     }
-    // V467B: wait through a short session-restore race before asking the API.
-    // The Access page can open immediately after login, while Supabase is still
-    // restoring the persistent token in this tab.
-    try{
-      let sessionResult=await c.auth.getSession();
-      if(!sessionResult?.data?.session){
-        await new Promise(resolve=>setTimeout(resolve,260));
-        sessionResult=await c.auth.getSession();
-      }
-      if(!sessionResult?.data?.session){
-        lastLoadedAt=0;
-        setTimeout(()=>load(true,true),550);
-        return state;
-      }
-    }catch(_){
-      lastLoadedAt=0;
-      setTimeout(()=>load(true,true),550);
-      return state;
-    }
+    if(loadPromise)return loadPromise;
+    if(!await ensureSession(c))return state;
+    if(!loggedIn())return null;
     if(!force&&state&&Date.now()-lastLoadedAt<8000)return state;
     if(loadPromise)return loadPromise;
 
@@ -253,7 +274,7 @@
   function intercept(e){if(!state||canAccess())return;const el=e.target.closest('[data-page],[data-tabkey="addtrade"],[onclick*="openAddTradeModal"]');if(!el)return;const key=el.dataset.page||el.dataset.tabkey||(el.getAttribute('onclick')?.includes('openAddTradeModal')?'addtrade':'');if(!PROTECTED.has(key))return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();showLock()}
   function renameUI(){const nav=q('#sidebar .menu-item[data-page="settings"]');if(nav)nav.innerHTML='<span class="menu-icon">👤</span>Profile';const h=q('#page-settings .settings-tabs');if(h)h.style.display='none';const sec=q('#settings-security');if(sec)sec.style.display='block';const prof=q('#settings-profile .card-title');if(prof)prof.textContent='Profile Details'}
   function wrapShowPage(){if(window._pspAvShowWrapped||typeof window.showPage!=='function')return;window._pspAvShowWrapped=true;const old=window.showPage;window.showPage=function(page,el){if(state&&!canAccess()&&PROTECTED.has(page)){showLock();return}const out=old.apply(this,arguments);if(page==='settings'){const t=q('#pageTitle');if(t)t.textContent='Profile';setTimeout(renderCard,0)}return out}}
-  function subscribeAuth(){const c=client();if(!c||authSub)return;try{const out=c.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){state=null;renderMini();markLocks();renderCard()}else if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED'||event==='USER_UPDATED'){setTimeout(()=>load(true,true).then(subscribe),80)}});authSub=out?.data?.subscription||true}catch(_){}}
+  function subscribeAuth(){const c=client();if(!c||authSub)return;try{const out=c.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'){resetSessionRetry();state=null;renderMini();markLocks();renderCard()}else if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED'||event==='USER_UPDATED'){if(session)resetSessionRetry();setTimeout(()=>load(true,true).then(subscribe),80)}});authSub=out?.data?.subscription||true}catch(_){}}
   function subscribe(){const c=client(),p=profile();if(!c||!p?.id||channel)return;try{channel=c.channel('psp-account-verification-'+p.id).on('postgres_changes',{event:'*',schema:'public',table:'account_verifications',filter:'user_id=eq.'+p.id},()=>load(true,true)).on('postgres_changes',{event:'*',schema:'public',table:'account_verification_settings'},()=>load(true,true)).subscribe()}catch(e){console.warn('Verification realtime unavailable',e)}}
   function init(){if(installed)return;installed=true;renameUI();ensureMini();ensureModal();wrapShowPage();document.addEventListener('click',intercept,true);const timer=setInterval(()=>{renameUI();wrapShowPage();if(client())subscribeAuth();if(client()&&profile()){clearInterval(timer);load().then(subscribe)}},180);setTimeout(()=>clearInterval(timer),8000);setTimeout(()=>{subscribeAuth();load(true).then(subscribe)},500);const params=new URLSearchParams(location.search);if(params.get('profile')==='1')setTimeout(goProfile,800)}
   window.PSPAccountVerification={load,sendEmail,openFreeAccess,openVipPayment,goProfile,getState:()=>state,showLock};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();window.addEventListener('pageshow',()=>setTimeout(()=>load(true),250));
