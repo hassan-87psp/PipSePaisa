@@ -114,6 +114,23 @@ $('reset').onclick=()=>{defaults();page=0;render()};$('prev').onclick=()=>{page-
 function csv(v){return '"'+String(v??'').replaceAll('"','""')+'"'}
 $('download').onclick=()=>{const hdr=['config','tf','model','entry','trend','direction','structure','buffer','rr','management',...years.flatMap(y=>index.columns.slice(1).map(k=>y+'_'+k))];const content=hdr.map(csv).join(',')+'\n'+filtered.map(x=>hdr.map(k=>{const m=k.match(/^(20\d\d)_(.+)$/);return csv(m?x.stats[m[1]]?.[m[2]]:x[k])}).join(',')).join('\n');const u=URL.createObjectURL(new Blob([content],{type:'text/csv'})),a=el('a');a.href=u;a.download='quant_research_comparison.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
 async function cached(key){if(!cache.has(key)){const value=await readBlob(key);cache.set(key,value)}return cache.get(key)}
+if(window.PSPAutoResearch){
+ const container=$('autoResearch');
+ try{window.PSPAutoResearch.mount({container,all,recorded,assertOwner,isGranted:()=>granted&&container.isConnected,
+ onSelect:config=>{const x=byId.get(config);if(x){select(x);$('detail').scrollIntoView({block:'start'})}},
+ loadRecords:async(x,period,ok)=>{
+  await assertOwner();if(!ok())throw Error('Stopped');
+  const [info,map]=await Promise.all([cached(period+'_info'),cached(period+'_map')]);
+  const ids=map[x.config]||[];if(!Number.isInteger(info.chunk_size)||info.chunk_size<=0||!Array.isArray(ids))throw Error('Invalid index');
+  const chunks=[...new Set(ids.map(i=>Math.floor(i/info.chunk_size)))],loaded=new Map();
+  for(let j=0;j<chunks.length;j+=4){
+   if(!ok())throw Error('Stopped');
+   await Promise.all(chunks.slice(j,j+4).map(async i=>{loaded.set(i,await cached(period+'_rows_'+String(i).padStart(3,'0')))}))
+  }
+  return ids.map(i=>{const row=loaded.get(Math.floor(i/info.chunk_size))?.[i%info.chunk_size];if(!row)throw Error('Invalid record');return Object.fromEntries(data.tradeColumns.map((k,n)=>[k,row[n]]))})
+ }});}catch(e){container.textContent='Auto research is unavailable; strategy explorer remains available.'}
+}else if($('autoResearch')){$('autoResearch').textContent='Auto research component unavailable. Reload to retry.'}
+
 function clearRisk(){for(const id of ['riskMetrics','monthStats','sessionStats','monteStats'])$(id).replaceChildren();for(const id of ['equityChart','ddChart']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}$('monteRun').disabled=true}
 $('loadTrades').onclick=async()=>{
  if(!selected)return;const config=selected,x=byId.get(config),period=$('tradePeriod').value,token=++tradeEpoch;if(!recorded.has(period+'/'+x.tf))return;
