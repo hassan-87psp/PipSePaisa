@@ -6067,7 +6067,68 @@ function renderHistoryErrorV384(msg){
   if($('historyRows'))$('historyRows').innerHTML='<tr><td colspan="8"><div class="history-error-v384"><b>Could not load monthly history</b><span>'+esc(msg||'Please retry this section.')+'</span><button type="button" class="copy-btn" onclick="window.pspRetryHistoryV384&&window.pspRetryHistoryV384()">Retry History</button></div></td></tr>'
 }
 window.pspRetryHistoryV384=async function(){renderHistoryLoadingV384();S.loaded.history=false;await loadHistory(true)};
-async function loadHistory(force=false){if(S.loaded.history&&!force)return;const my=selectedMY();renderHistoryLoadingV384();try{const currentMetrics=S.historyCurrent&&S.metricsAvailable?S.historyCurrent:null;let historyMonth=my.month,historyYear=my.year,historyMonths=6,prependCurrent=false;if(currentMetrics){const prev=new Date(Date.UTC(my.year,my.month-2,1));historyMonth=prev.getUTCMonth()+1;historyYear=prev.getUTCFullYear();historyMonths=5;prependCurrent=true}let r=await db.rpc('psp_team_history_v385',{p_session_token:S.token,p_months:historyMonths,p_month:historyMonth,p_year:historyYear});if(r.error&&/psp_team_history_v385|function.*not found|schema cache/i.test(String(r.error.message||''))){console.warn('V385 history fallback:',r.error);r=await db.rpc('psp_team_history_v208',{p_session_token:S.token,p_months:historyMonths,p_month:historyMonth,p_year:historyYear});}if(r.error){throw r.error}if(r.error)throw r.error;const raw=rpcObj(r.data),data=Array.isArray(raw?.history)?raw.history:raw,list=Array.isArray(data)?data:(Array.isArray(r.data)?r.data:[]);S.history=prependCurrent?[currentMetrics,...list].slice(0,6):list;S.loaded.history=true;renderTrend('overviewTrend');renderTrend('performanceTrend');renderHistory()}catch(e){console.warn('History unavailable:',e);if(handleTeamAuthFailureV365(e))return;S.loaded.history=false;renderHistoryErrorV384(e&&e.message||'Please retry this section.')}}
+function historyRowsV548(result) {
+  const raw=rpcObj(result.data), data=Array.isArray(raw?.history)?raw.history:raw;
+  return Array.isArray(data)?data:(Array.isArray(result.data)?result.data:[]);
+}
+function historyTimeoutV548(error) {
+  return String(error?.code||'')==='57014'||/statement timeout|canceling statement due to statement timeout/i.test(String(error?.message||''));
+}
+async function requestTeamHistoryV548(token,month,year,months,isCurrent) {
+  const args={p_session_token:token,p_months:months,p_month:month,p_year:year};
+  let r=await db.rpc('psp_team_history_v385',args);
+  if(!isCurrent())return null;
+  if(r.error&&/psp_team_history_v385|function.*not found|schema cache/i.test(String(r.error.message||''))&&!historyTimeoutV548(r.error)){
+    console.warn('V385 history fallback:',r.error);
+    r=await db.rpc('psp_team_history_v208',args);
+    if(!isCurrent())return null;
+    if(r.error)throw r.error;
+    return historyRowsV548(r);
+  }
+  if(!r.error)return historyRowsV548(r);
+  if(!historyTimeoutV548(r.error)||months<=1)throw r.error;
+  // The anonymous Team RPC has a 3s statement timeout. A multi-month cold-cache
+  // calculation rolls back the entire batch on timeout. Retry each month
+  // sequentially so successful cache entries can commit without changing the
+  // authorization checks, cache logic, or commission formulas.
+  const rows=[];
+  for(let i=0;i<months;i++){
+    if(!isCurrent())return null;
+    const d=new Date(Date.UTC(year,month-1-i,1));
+    const one=await db.rpc('psp_team_history_v385',{
+      p_session_token:token,p_months:1,p_month:d.getUTCMonth()+1,p_year:d.getUTCFullYear()
+    });
+    if(!isCurrent())return null;
+    if(one.error)throw one.error;
+    const list=historyRowsV548(one);
+    if(list.length!==1||!list[0]||typeof list[0]!=='object'||Array.isArray(list[0]))throw new Error('Monthly history response was incomplete. Please retry this section.');
+    rows.push(list[0]);
+  }
+  return rows;
+}
+let teamHistoryRequestSeqV548=0;
+async function loadHistory(force=false){
+  if(S.loaded.history&&!force)return;
+  const my=selectedMY(),token=S.token,seq=++teamHistoryRequestSeqV548;
+  const isCurrent=()=>seq===teamHistoryRequestSeqV548&&S.token===token&&selectedMY().month===my.month&&selectedMY().year===my.year;
+  renderHistoryLoadingV384();
+  try{
+    const currentMetrics=S.historyCurrent&&S.metricsAvailable?S.historyCurrent:null;
+    let historyMonth=my.month,historyYear=my.year,historyMonths=6,prependCurrent=false;
+    if(currentMetrics){const prev=new Date(Date.UTC(my.year,my.month-2,1));historyMonth=prev.getUTCMonth()+1;historyYear=prev.getUTCFullYear();historyMonths=5;prependCurrent=true}
+    const list=await requestTeamHistoryV548(token,historyMonth,historyYear,historyMonths,isCurrent);
+    if(!isCurrent()||list===null)return;
+    S.history=prependCurrent?[currentMetrics,...list].slice(0,6):list;
+    S.loaded.history=true;
+    renderTrend('overviewTrend');renderTrend('performanceTrend');renderHistory();
+  }catch(e){
+    if(!isCurrent())return;
+    console.warn('History unavailable:',e);
+    if(handleTeamAuthFailureV365(e))return;
+    S.loaded.history=false;
+    renderHistoryErrorV384(e&&e.message||'Please retry this section.');
+  }
+}
 function performanceRangeKeyV394(mode,d){d=d||performanceDates(mode);return String(mode||'today')+'|'+d.start+'|'+d.end}
 async function loadPerformanceRange(opts={}){
   const mode=opts.mode||S.performanceMode,d=performanceDates(mode),key=performanceRangeKeyV394(mode,d),seq=++S.performanceRequestSeq;

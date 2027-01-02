@@ -51,6 +51,8 @@ jobs:
         run: node --test tests/ad-current-cohort-routing.test.cjs
       - name: Verify direct signup validation and rate reservation without live credentials
         run: node --test tests/direct-signup.test.mjs
+      - name: Verify team history timeout and monthly fallback
+        run: node --test tests/team-history-timeout.test.mjs
       - name: Verify team referral course signup and enrollment routing
         run: node tests/team-referral-enrollment.test.mjs
       - name: Verify a single shared course authentication session client
